@@ -33,6 +33,7 @@ third_party/ghidra/ghidraRun       # open work/ghidra/MinecraftX360.gpr
 | Extract `default.xex` from the arcade package (`000D0000`) and `default.xexp` from the TU package | `tools/stfs.py` | STFS reader; every block is SHA-1 checked against the package hash tables |
 | Apply the TU delta patch, decrypt, decompress | `tools/xexpatch` | CLI over XenonRecomp's `XexPatcher`, with local fixes in `xex_patcher-fixes.patch` (buffer sizing when the base image is larger than the patched one; overlapping copies) |
 | Verify | `tools/xexinfo.py` | Walks the page-descriptor SHA-1 chain anchored in the signed header: a pass means the image is byte-identical to the signed TU75 executable |
+| VMX128 support | `tools/vmx128/` | Ghidra's PowerPC language lacks the Xbox 360's VMX128 vector instructions, so disassembly stopped at every one. `gen_vmx128_sinc.py` generates SLEIGH for all 90 (128 vector registers, exact aligned loads/stores, named p-code ops for the rest) from the binutils-derived opcode table fetched with XenonRecomp; `install.sh` adds it to the local Ghidra (run by `setup_ghidra.sh`). Generated files stay in `third_party/` |
 | Analyse | Ghidra + XEXLoaderWV | Auto-analysis, kernel/XAM import naming, RTTI labelling (`EnableXexAnalyzers.java` turns the RTTI analyzer on) |
 | Recover classes | `tools/ghidra_scripts/RecoverRttiClasses.java` | One Ghidra class per RTTI type (namespaced, with base classes), labelled vtables, virtual functions moved into the most-base class that holds them as `vfunc_<slot>`; writes `work/rtti_classes.tsv`. Classes in anonymous namespaces or local to a function go under `local_classes::` |
 | Name constructors/destructors | `tools/ghidra_scripts/RecoverCtorsDtors.java` | Finds functions that build a vtable address (lis + addi/subi/ori) and classifies them as constructors, destructors and virtual (deleting) destructors per class |
@@ -58,7 +59,8 @@ after the symbol database grows to get the improved names.
 ## Symbol database
 
 `symbols/tu75.tsv` is the tracked record of the decompilation: one line per function or
-label we have identified (address, kind, `Namespace::name`, optional C signature, note). It
+label we have identified (address, kind, `Namespace::name`, optional C signature, note,
+optional flags such as `noreturn`, which also repairs the false fall-through after calls). It
 holds names only, never game code. Workflow: name things in the Ghidra GUI, close it, run
 `tools/export_symbols.sh`, review `git diff symbols/` and commit. Generated names
 (`vfunc_N`, constructors, destructors) are not stored there; the pipeline recreates them.

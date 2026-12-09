@@ -27,20 +27,22 @@ public class ExportSymbols extends GhidraScript {
             if (t != SymbolType.FUNCTION && t != SymbolType.LABEL) continue;
             // Ghidra's decompiler call-site override markers are not names.
             if (t == SymbolType.LABEL && s.getParentNamespace().getName().equals("override") && s.getName().startsWith("prt_")) continue;
-            String sig = "";
+            String sig = "", flags = "";
             if (t == SymbolType.FUNCTION) {
                 Function f = (Function) s.getObject();
                 if (f.getSignatureSource() == SourceType.USER_DEFINED) sig = f.getSignature().getPrototypeString();
+                if (f.hasNoReturn()) flags = "noreturn";
             }
             String comment = oneLine(getPlateComment(s.getAddress()));
             rows.put(s.getAddress().getOffset() * 2 + (t == SymbolType.FUNCTION ? 0 : 1),
-                    String.format("%08X\t%s\t%s\t%s\t%s", s.getAddress().getOffset(),
-                            t == SymbolType.FUNCTION ? "func" : "label", s.getName(true), oneLine(sig), comment));
+                    (String.format("%08X\t%s\t%s\t%s\t%s\t%s", s.getAddress().getOffset(),
+                            t == SymbolType.FUNCTION ? "func" : "label", s.getName(true), oneLine(sig), comment, flags))
+                            .replaceAll("\t+$", ""));
         }
         try (PrintWriter w = new PrintWriter(out)) {
             w.println("# Hand-made names for Minecraft: Xbox 360 Edition TU75 (default.xex 0.0.80.1).");
             w.println("# Applied by tools/ghidra_scripts/ImportSymbols.java; regenerate with ExportSymbols.java.");
-            w.println("address\tkind\tname\tsignature\tcomment");
+            w.println("address\tkind\tname\tsignature\tcomment\tflags");
             for (String r : rows.values()) w.println(r);
         }
         println("symbols: exported " + rows.size() + " entries to " + out);

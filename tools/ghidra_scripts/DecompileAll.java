@@ -60,6 +60,10 @@ public class DecompileAll extends GhidraScript {
         DecompileConfigurer cfg = d -> {
             DecompileOptions o = new DecompileOptions();
             o.grabFromProgram(currentProgram);
+            // A handful of huge functions (tens of KB of code) exceed the default 50 MB result
+            // buffer and the default instruction limit.
+            o.setMaxPayloadMBytes(1024);
+            o.setMaxInstructions(1_000_000);
             d.setOptions(o);
             d.toggleCCode(true);
             d.toggleSyntaxTree(true);

@@ -1,13 +1,18 @@
 // Applies the hand-made symbol database (symbols/*.tsv) to the program.
 // Columns: address, kind (func | label), name (Namespace::Name, '::' separated), signature
 // (optional C prototype; the function's name in it is ignored), comment (optional, becomes
-// the plate comment). Lines starting with '#' and blank lines are skipped.
+// the plate comment), flags (optional, comma separated: noreturn). Lines starting with '#'
+// and blank lines are skipped. For noreturn functions the false fall-through after every call
+// to them is cleared and the callers' bodies are repaired.
 // Names from the database win over analysis names; namespaces that already exist as classes
 // stay classes, new ones are created as plain namespaces unless the entry ends in a
 // constructor/destructor name for them. Run last in the pipeline.
 // Script arguments: one or more .tsv paths.
 //@category MCX
 import ghidra.app.cmd.function.ApplyFunctionSignatureCmd;
+import ghidra.app.cmd.function.CreateFunctionCmd;
+import ghidra.app.plugin.core.clear.ClearFlowAndRepairCmd;
+import ghidra.program.model.listing.Instruction;
 import ghidra.app.script.GhidraScript;
 import ghidra.app.util.parser.FunctionSignatureParser;
 import ghidra.program.model.address.Address;
@@ -31,10 +36,26 @@ public class ImportSymbols extends GhidraScript {
         return parent;
     }
 
+    // Calls to a function that never returns must not fall through into whatever follows.
+    int clearFallThroughs(Function f) throws Exception {
+        int n = 0;
+        for (Reference r : getReferencesTo(f.getEntryPoint())) {
+            if (!r.getReferenceType().isCall()) continue;
+            Instruction call = getInstructionAt(r.getFromAddress());
+            if (call == null || call.getFallThrough() == null) continue;
+            Address ft = call.getFallThrough();
+            call.setFlowOverride(ghidra.program.model.listing.FlowOverride.CALL_RETURN);
+            new ClearFlowAndRepairCmd(ft, true, false, true).applyTo(currentProgram, monitor);
+            CreateFunctionCmd.fixupFunctionBody(currentProgram, call, monitor);
+            n++;
+        }
+        return n;
+    }
+
     @Override
     public void run() throws Exception {
         st = currentProgram.getSymbolTable();
-        int funcs = 0, labels = 0, sigs = 0, errors = 0;
+        int funcs = 0, labels = 0, sigs = 0, errors = 0, noret = 0, cleared = 0;
         for (String file : getScriptArgs()) {
             int lineNo = 0;
             for (String line : Files.readAllLines(Path.of(file))) {
@@ -50,6 +71,8 @@ public class ImportSymbols extends GhidraScript {
                     Namespace ns = namespaceFor(path);
                     String sig = c.length > 3 ? c[3].trim() : "";
                     String comment = c.length > 4 ? c[4].trim() : "";
+                    Set<String> flags = new HashSet<>();
+                    if (c.length > 5) for (String fl : c[5].split(",")) if (!fl.isBlank()) flags.add(fl.trim());
                     if (kind.equals("func")) {
                         Function f = getFunctionAt(a);
                         if (f == null) {
@@ -67,6 +90,11 @@ public class ImportSymbols extends GhidraScript {
                             else throw new IllegalStateException("signature not applied: " + sig);
                             f.setName(name, SourceType.USER_DEFINED);
                         }
+                        if (flags.contains("noreturn")) {
+                            f.setNoReturn(true);
+                            noret++;
+                            cleared += clearFallThroughs(f);
+                        }
                         funcs++;
                     } else if (kind.equals("label")) {
                         Symbol s = st.createLabel(a, name, ns, SourceType.USER_DEFINED);
@@ -82,7 +110,8 @@ public class ImportSymbols extends GhidraScript {
                 }
             }
         }
-        println(String.format("symbols: applied %d functions (%d signatures), %d labels, %d errors", funcs, sigs, labels, errors));
+        println(String.format("symbols: applied %d functions (%d signatures, %d noreturn, %d call sites repaired), %d labels, %d errors",
+                funcs, sigs, noret, cleared, labels, errors));
         if (errors > 0) throw new IllegalStateException(errors + " symbol entries failed");
     }
 }

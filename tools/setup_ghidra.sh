@@ -30,6 +30,9 @@ fi
 
 # Point Ghidra at the bundled JDK.
 sed -i "s|^#\?JAVA_HOME_OVERRIDE=.*|JAVA_HOME_OVERRIDE=$tp/jdk|" "$tp/ghidra/support/launch.properties"
+# Xbox 360 VMX128 vector instructions for the PowerPC language XEXLoaderWV uses.
+"$root/tools/vmx128/install.sh"
+
 "$tp/jdk/bin/java" -version 2>&1 | head -1
 ls "$tp/ghidra/Ghidra/Extensions"
 echo "Ghidra ready: $tp/ghidra/ghidraRun"
