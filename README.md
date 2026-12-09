@@ -46,6 +46,15 @@ destructors.
 Verified build: title `584111F7`, XEX version `0.0.80.1`, image `0x82000000`–`0x84720000`,
 entry point `0x82B5FB50`.
 
+## Decompiled output
+
+`tools/decompile_all.sh` decompiles every function with Ghidra's parallel decompiler into
+`work/decomp/` (one `.c` file per class or namespace under `classes/`, global functions by
+64 KB page under `global/`, plus `failures.tsv` and `summary.txt`). `tools/decompile_all.sh
+retry [seconds]` retries only the failures with a longer limit. This output is the game's
+code: it stays in the git-ignored `work/` folder and is never committed or pushed. Rerun it
+after the symbol database grows to get the improved names.
+
 ## Symbol database
 
 `symbols/tu75.tsv` is the tracked record of the decompilation: one line per function or
