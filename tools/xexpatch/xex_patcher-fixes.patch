@@ -1,0 +1,52 @@
+diff --git a/XenonUtils/xex_patcher.cpp b/XenonUtils/xex_patcher.cpp
+index 8492a5d..0443e8b 100644
+--- a/XenonUtils/xex_patcher.cpp
++++ b/XenonUtils/xex_patcher.cpp
+@@ -298,7 +298,7 @@ XexPatcher::Result XexPatcher::apply(const uint8_t* xexBytes, size_t xexBytesSiz
+     Xex2Header *newXexHeader = (Xex2Header *)(outBytes.data());
+     if (patchDescriptor->deltaHeadersSourceOffset > 0)
+     {
+-        memcpy(&outBytes[patchDescriptor->deltaHeadersTargetOffset], &outBytes[patchDescriptor->deltaHeadersSourceOffset], patchDescriptor->deltaHeadersSourceSize);
++        memmove(&outBytes[patchDescriptor->deltaHeadersTargetOffset], &outBytes[patchDescriptor->deltaHeadersSourceOffset], patchDescriptor->deltaHeadersSourceSize);
+     }
+ 
+     int resultCode = lzxDeltaApplyPatch(&patchDescriptor->info, patchDescriptor->size, ((const Xex2FileNormalCompressionInfo*)(patchFileFormatInfo + 1))->windowSize, outBytes.data());
+@@ -313,7 +313,11 @@ XexPatcher::Result XexPatcher::apply(const uint8_t* xexBytes, size_t xexBytesSiz
+ 
+     // Copy the rest of the data.
+     const Xex2SecurityInfo *newSecurityInfo = (const Xex2SecurityInfo *)(&outBytes[newXexHeader->securityOffset]);
+-    outBytes.resize(outBytes.size() + newSecurityInfo->imageSize);
++    // The base image is decompressed into this buffer before the delta is applied, so it
++    // must fit whichever of the base and patched images is larger; trimmed at the end.
++    const uint32_t baseImageSizeForBuffer = ((const Xex2SecurityInfo *)(&xexBytes[xexHeader->securityOffset]))->imageSize;
++    const uint32_t newImageSize = newSecurityInfo->imageSize;
++    outBytes.resize(outBytes.size() + std::max<size_t>(std::max<size_t>(newImageSize, baseImageSizeForBuffer), xexBytesSize - xexHeader->headerSize));
+     memset(&outBytes[headerTargetSize], 0, outBytes.size() - headerTargetSize);
+     memcpy(&outBytes[headerTargetSize], &xexBytes[xexHeader->headerSize], xexBytesSize - xexHeader->headerSize);
+     newXexHeader = (Xex2Header *)(outBytes.data());
+@@ -452,7 +456,7 @@ XexPatcher::Result XexPatcher::apply(const uint8_t* xexBytes, size_t xexBytesSiz
+ 
+         int resultCode = 0;
+         uint32_t uncompressedSize = originalSecurityInfo->imageSize;
+-        uint8_t* buffer = outBytes.data() + newXexHeaderSize;
++        uint8_t* buffer = outBytes.data() + headerTargetSize;
+ 
+         resultCode = lzxDecompress(compressBuffer.get(), d - compressBuffer.get(), buffer, uncompressedSize, ((const Xex2FileNormalCompressionInfo*)(fileFormatInfo + 1))->windowSize, nullptr, 0);
+ 
+@@ -497,7 +501,7 @@ XexPatcher::Result XexPatcher::apply(const uint8_t* xexBytes, size_t xexBytesSiz
+     uint8_t *outExe = &outBytes[newXexHeader->headerSize];
+     if (patchDescriptor->deltaImageSourceOffset > 0)
+     {
+-        memcpy(&outExe[patchDescriptor->deltaImageTargetOffset], &outExe[patchDescriptor->deltaImageSourceOffset], patchDescriptor->deltaImageSourceSize);
++        memmove(&outExe[patchDescriptor->deltaImageTargetOffset], &outExe[patchDescriptor->deltaImageSourceOffset], patchDescriptor->deltaImageSourceSize);
+     }
+ 
+     static const uint32_t DigestSize = 20;
+@@ -530,6 +534,7 @@ XexPatcher::Result XexPatcher::apply(const uint8_t* xexBytes, size_t xexBytesSiz
+         currentBlock = nextBlock;
+     }
+ 
++    outBytes.resize(headerTargetSize + newImageSize);
+     return Result::Success;
+ }
+ 

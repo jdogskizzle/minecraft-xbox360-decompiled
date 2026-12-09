@@ -1,0 +1,16 @@
+# Machine-specific config
+config.env
+
+# Everything derived from the game files: extracted packages, decrypted/patched
+# binaries, Ghidra projects, exports. Never commit game code or Mojang assets.
+work/
+*.xex
+*.xexp
+*.gpr
+*.rep/
+
+# Downloaded third-party tools (fetched by scripts, not vendored)
+third_party/
+
+__pycache__/
+tools/xexpatch/xexpatch
