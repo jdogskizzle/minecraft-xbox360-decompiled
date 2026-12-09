@@ -35,13 +35,24 @@ third_party/ghidra/ghidraRun       # open work/ghidra/MinecraftX360.gpr
 | Verify | `tools/xexinfo.py` | Walks the page-descriptor SHA-1 chain anchored in the signed header: a pass means the image is byte-identical to the signed TU75 executable |
 | Analyse | Ghidra + XEXLoaderWV | Auto-analysis, kernel/XAM import naming, RTTI labelling (`EnableXexAnalyzers.java` turns the RTTI analyzer on) |
 | Recover classes | `tools/ghidra_scripts/RecoverRttiClasses.java` | One Ghidra class per RTTI type (namespaced, with base classes), labelled vtables, virtual functions moved into the most-base class that holds them as `vfunc_<slot>`; writes `work/rtti_classes.tsv`. Classes in anonymous namespaces or local to a function go under `local_classes::` |
+| Name constructors/destructors | `tools/ghidra_scripts/RecoverCtorsDtors.java` | Finds functions that build a vtable address (lis + addi/subi/ori) and classifies them as constructors, destructors and virtual (deleting) destructors per class |
+| Apply hand-made names | `tools/ghidra_scripts/ImportSymbols.java` | Applies `symbols/tu75.tsv` last, so our names and signatures win over generated ones |
 
 Current result for TU75: 41,679 functions, 3,439 classes, 3,701 vtables, 16,536 virtual
 functions attributed to their class (244 left unassigned because the linker folded identical
-code across unrelated classes).
+code across unrelated classes), 3,360 constructors, 225 destructors and 507 virtual
+destructors.
 
 Verified build: title `584111F7`, XEX version `0.0.80.1`, image `0x82000000`–`0x84720000`,
 entry point `0x82B5FB50`.
+
+## Symbol database
+
+`symbols/tu75.tsv` is the tracked record of the decompilation: one line per function or
+label we have identified (address, kind, `Namespace::name`, optional C signature, note). It
+holds names only, never game code. Workflow: name things in the Ghidra GUI, close it, run
+`tools/export_symbols.sh`, review `git diff symbols/` and commit. Generated names
+(`vfunc_N`, constructors, destructors) are not stored there; the pipeline recreates them.
 
 ## Roadmap
 

@@ -1,0 +1,6 @@
+# Hand-made names for Minecraft: Xbox 360 Edition TU75 (default.xex 0.0.80.1).
+# Applied by tools/ghidra_scripts/ImportSymbols.java; regenerate with ExportSymbols.java.
+address	kind	name	signature	comment
+82B8E638	func	operator_delete	void operator_delete(void * p)	Stub jumping to free; called by every scalar deleting destructor (4390 callers).
+82B8E6F0	func	operator_delete_array	void operator_delete_array(void * p)	Second stub to free; called by vector deleting destructors.
+82B8FCC0	func	free	void free(void * p)	CRT heap free: takes the heap critical section, may release pages with NtFreeVirtualMemory.
