@@ -14,11 +14,11 @@ export JAVA_HOME="$root/third_party/jdk" PATH="$root/third_party/jdk/bin:$PATH"
 export GHIDRA_HEADLESS_MAXMEM="${GHIDRA_HEADLESS_MAXMEM:-16G}"
 "$root/third_party/ghidra/support/analyzeHeadless" "$work/ghidra" MinecraftX360 \
     -import "$xex" -overwrite -loader XEXLoaderWVLoader \
-    -scriptPath "$root/tools/ghidra_scripts" -preScript EnableXexAnalyzers.java -postScript RecoverRttiClasses.java "$work/rtti_classes.tsv" -postScript ProgramStats.java \
+    -scriptPath "$root/tools/ghidra_scripts" -preScript EnableXexAnalyzers.java -postScript RecoverRttiClasses.java "$work/rtti_classes.tsv" -postScript RecoverCtorsDtors.java -postScript ProgramStats.java \
     -log "$work/ghidra/analyze.log" -scriptlog "$work/ghidra/script.log" 2>&1 | tee "$work/ghidra/headless.out"
 # analyzeHeadless exits 0 even when a script throws; treat that as a failure.
 if grep -aq 'SCRIPT ERROR' "$work/ghidra/headless.out"; then
     grep -a -A3 'SCRIPT ERROR' "$work/ghidra/headless.out" >&2
     exit 1
 fi
-grep -ah -E 'rtti:|functions=' "$work/ghidra/script.log" | tail -3
+grep -ah -E 'rtti:|ctor/dtor:|functions=' "$work/ghidra/script.log" | tail -6
