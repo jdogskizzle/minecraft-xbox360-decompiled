@@ -32,6 +32,8 @@ fi
 sed -i "s|^#\?JAVA_HOME_OVERRIDE=.*|JAVA_HOME_OVERRIDE=$tp/jdk|" "$tp/ghidra/support/launch.properties"
 # Xbox 360 VMX128 vector instructions for the PowerPC language XEXLoaderWV uses.
 "$root/tools/vmx128/install.sh"
+# __thiscall prototype so class methods get a typed `this` parameter.
+python3 -I "$root/tools/cspec/add_thiscall.py" "$tp/ghidra/Ghidra/Processors/PowerPC/data/languages/ppc_64_32.cspec"
 
 "$tp/jdk/bin/java" -version 2>&1 | head -1
 ls "$tp/ghidra/Ghidra/Extensions"

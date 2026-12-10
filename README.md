@@ -43,7 +43,8 @@ third_party/ghidra/ghidraRun       # open work/ghidra/MinecraftX360.gpr interact
 | Name constructors/destructors | `tools/ghidra_scripts/RecoverCtorsDtors.java` | Finds functions that build a vtable address (lis + addi/subi/ori) and classifies them as constructors, destructors and virtual (deleting) destructors per class |
 | Name runtime helpers | `tools/ghidra_scripts/NameRuntimeHelpers.java` | Recognises the MSVC prologue/epilogue chains by pattern and names every entry `__savegprlr_N`, `__restgprlr_N`, `__savefpr_N`, `__restfpr_N` |
 | Name virtual slots | `tools/ghidra_scripts/ApplyVslotNames.java` | Applies `symbols/tu75_vslots.tsv`: a name for a base class's vtable slot renames that slot in the class and every override |
-| Apply symbol database | `tools/ghidra_scripts/ImportSymbols.java` | Applies `symbols/tu75.tsv` last, so hand-identified names and signatures take precedence over generated ones |
+| Apply symbol database | `tools/ghidra_scripts/ImportSymbols.java` | Applies `symbols/tu75.tsv`, so hand-identified names and signatures take precedence over generated ones |
+| Class and vtable types | `tools/ghidra_scripts/BuildClassTypes.java` | A `<Class>_vtbl` structure per class with a field per slot named after its function, a `vtbl` pointer at offset 0 of each class structure, and the `__thiscall` convention on methods with default signatures so `this` is typed (needs the prototype added by `tools/cspec/add_thiscall.py`, run by `setup_ghidra.sh`) |
 
 Current result for TU75: 43,490 functions, 3,439 classes, 3,701 vtables, 16,536 virtual
 functions attributed to their class (244 left unassigned because the linker folded identical
