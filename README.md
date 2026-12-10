@@ -37,6 +37,7 @@ third_party/ghidra/ghidraRun       # open work/ghidra/MinecraftX360.gpr
 | Analyse | Ghidra + XEXLoaderWV | Auto-analysis, kernel/XAM import naming, RTTI labelling (`EnableXexAnalyzers.java` turns the RTTI analyzer on) |
 | Recover classes | `tools/ghidra_scripts/RecoverRttiClasses.java` | One Ghidra class per RTTI type (namespaced, with base classes), labelled vtables, virtual functions moved into the most-base class that holds them as `vfunc_<slot>`; writes `work/rtti_classes.tsv`. Classes in anonymous namespaces or local to a function go under `local_classes::` |
 | Name constructors/destructors | `tools/ghidra_scripts/RecoverCtorsDtors.java` | Finds functions that build a vtable address (lis + addi/subi/ori) and classifies them as constructors, destructors and virtual (deleting) destructors per class |
+| Name runtime helpers | `tools/ghidra_scripts/NameRuntimeHelpers.java` | Recognises the MSVC prologue/epilogue chains by pattern and names every entry `__savegprlr_N`, `__restgprlr_N`, `__savefpr_N`, `__restfpr_N` |
 | Apply hand-made names | `tools/ghidra_scripts/ImportSymbols.java` | Applies `symbols/tu75.tsv` last, so our names and signatures win over generated ones |
 
 Current result for TU75: 43,490 functions, 3,439 classes, 3,701 vtables, 16,536 virtual

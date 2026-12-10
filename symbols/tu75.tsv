@@ -1,13 +1,24 @@
 # Hand-made names for Minecraft: Xbox 360 Edition TU75 (default.xex 0.0.80.1).
 # Applied by tools/ghidra_scripts/ImportSymbols.java; regenerate with ExportSymbols.java.
 address	kind	name	signature	comment	flags
+82223410	func	std::tr1::_Ref_count_base::_Decref		Atomic decrement of the use count at +4; on zero calls _Destroy (vtable slot 0), then drops the weak count at +8.
+82226D38	func	std::wstring::_Tidy		Frees the heap buffer when capacity > 7 (small-string buffer holds 8 wchar_t), resets size/capacity; used as the wstring destructor.
+82228648	func	std::wstring::assign		assign(const wchar_t*, size_t); called by the wstring(const wchar_t*) constructor with wcslen's result.
+8222B530	func	std::wstring::wstring		wstring(const wchar_t*): zero-initialises, then assign(s, wcslen(s)).
+82231858	func	Block::registerBlock		registerBlock(int id, const wstring& name, Block*): builds a ResourceLocation from the name and calls the block registry's registerMapping (vtable +0x14). IDs match Java's (75/76 = unlit/lit redstone torch).
+827D37D8	func	std::vector_ptr::push_back		vector<T*>::push_back(const T*&) with the standard check for an element that already lives inside the vector.
+82AE5180	func	operator_new		Loops malloc / _callnewh; throws std::bad_alloc ("bad allocation") when the new-handler gives up.
 82B606E0	func	crt_endthread		Ends the current thread: calls a cleanup routine, then ExTerminateThread.	noreturn
 82B8E638	func	operator_delete	void operator_delete(void * p)	Stub jumping to free; called by every scalar deleting destructor (4390 callers).
 82B8E6F0	func	operator_delete_array	void operator_delete_array(void * p)	Second stub to free; called by vector deleting destructors.
+82B8EEA0	func	wcslen
 82B8FCC0	func	free	void free(void * p)	CRT heap free: takes the heap critical section, may release pages with NtFreeVirtualMemory.
+82B917A8	func	malloc		Called by operator_new.
 82B95AE0	func	crt_doexit		C runtime exit path; never returns (ends in KeBugCheck).	noreturn
 82B95CA8	func	crt_exit_a		Tail-jumps to crt_doexit (one of exit/_exit).	noreturn
 82B95CB8	func	crt_exit_b		Tail-jumps to crt_doexit (one of exit/_exit).	noreturn
+82B97160	func	_callnewh		Called by operator_new after a failed malloc; returning 0 makes operator_new throw.
+82B971A8	func	_CxxThrowException		Called by operator_new with the bad_alloc object and its throw info.	noreturn
 82C0B5BC	func	ExTerminateThread		Kernel import stub.	noreturn
 82C0B6AC	func	KeBugCheckEx		Kernel import stub.	noreturn
 82C0B7DC	func	KeBugCheck		Kernel import stub.	noreturn
