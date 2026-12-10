@@ -154,3 +154,6 @@ Layer	3	getInts	Implemented by all 29 Layer subclasses with long bodies (avg 94 
 RenderLayer	1	render	All 28 RenderLayer classes implement it with long bodies (avg 70 lines) that make model draw calls through vtables.
 RenderLayer	2	colorsOnDamage	All 28 RenderLayer classes implement it as a short function returning a literal true/false: the layer's damage-tint flag (Java shouldCombineTextures / colorsOnDamage).
 Block	27	getRenderShape	Overrides return Java's legacy block render-type ids: -1 invisible, 0 standard, 22 chest, 25 brewing stand, 34 beacon, 38 hopper (checked in the 22 BaseEntityBlock implementations).
+Enchantment	3	getMaxLevel	All 26 enchantment classes return a constant here, and every value matches Java's maximum level (Sharpness/Damage 5, Protection 4, Infinity 1, Unbreaking 3, ...).
+Enchantment	4	getMinCost	Where constant, returns Java's minimum enchanting cost: 25 for Curse of Binding, Curse of Vanishing and Channeling, 20 for Infinity.
+Enchantment	5	getMaxCost	Where constant, returns 50 for Curse of Binding, Curse of Vanishing, Infinity and Channeling, Java's maximum enchanting cost for them.
