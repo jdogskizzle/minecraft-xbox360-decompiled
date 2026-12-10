@@ -1,0 +1,28 @@
+# XenonRecomp configuration for TU75 (generated into $MCX_WORK_DIR/recomp by tools/recomp/run.sh).
+# Helper addresses were located by their instruction patterns (see tools/recomp/run.sh).
+[main]
+file_path = "../default_tu75.xex"
+out_directory_path = "ppc"
+switch_table_file_path = "switch_tables.toml"
+
+skip_lr = false
+skip_msr = false
+ctr_as_local = false
+xer_as_local = false
+reserved_as_local = false
+cr_as_local = false
+non_argument_as_local = false
+non_volatile_as_local = false
+
+restgprlr_14_address = 0x82B8E690
+savegprlr_14_address = 0x82B8E640
+restfpr_14_address = 0x82B8F37C
+savefpr_14_address = 0x82B8F330
+restvmx_14_address = 0x82B953F8
+savevmx_14_address = 0x82B95160
+restvmx_64_address = 0x82B9548C
+savevmx_64_address = 0x82B951F4
+
+invalid_instructions = [
+    { data = 0x00000000, size = 4 }, # padding
+]
