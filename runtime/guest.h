@@ -46,6 +46,12 @@ void log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 
 } // namespace mcx
 
+// Replaces a recompiled game function: the generated sub_XXXXXXXX are weak aliases, and both
+// direct calls and the indirect-call table resolve through them, so a definition here takes
+// over every call. Use for the graphics layer (Direct3D) and other subsystems reimplemented on
+// the PC. The original stays callable as __imp__sub_XXXXXXXX.
+#define MCX_HOOK(address) PPC_FUNC(sub_##address)
+
 // Defines the implementation of a kernel/XAM import (overriding the generated weak stub).
 // Arguments arrive in ctx.r3..r10; the result goes in ctx.r3.
 #define MCX_IMPORT(name) PPC_FUNC(__imp__##name)
