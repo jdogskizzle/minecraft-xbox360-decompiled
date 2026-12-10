@@ -55,7 +55,7 @@ public class BuildClassTypes extends GhidraScript {
             if (n.equals("vftable")) primary.put(c, s.getAddress());
         }
 
-        int vtbls = 0, classes = 0, thiscalls = 0;
+        int vtbls = 0, classes = 0, thiscalls = 0, typed = 0;
         for (Map.Entry<GhidraClass, Address> e : primary.entrySet()) {
             monitor.checkCancelled();
             GhidraClass c = e.getKey();
@@ -70,7 +70,17 @@ public class BuildClassTypes extends GhidraScript {
                 Function f = getFunctionAt(target);
                 String name = f == null ? "slot_" + i : f.getName();
                 if (!used.add(name)) name = name + "_" + i;
-                vt.add(vcallPtr, 4, name, null);
+                // a function with a real signature (prototype or symbol database) gets a typed
+                // field, so calls through the vtable see its parameter and return types
+                DataType fieldType = vcallPtr;
+                if (f != null && f.getSignatureSource() != SourceType.DEFAULT) {
+                    FunctionDefinitionDataType def = new FunctionDefinitionDataType(f.getSignature(), dtm);
+                    def.setCategoryPath(new CategoryPath("/MCX/vfuncs"));
+                    def.setName(typeName(c).replace("_vtbl", "") + "__" + name.replaceAll("[^A-Za-z0-9_]", "_"));
+                    fieldType = new PointerDataType(dtm.addDataType(def, DataTypeConflictHandler.REPLACE_HANDLER), dtm);
+                    typed++;
+                }
+                vt.add(fieldType, 4, name, null);
             }
             if (vt.getNumComponents() == 0) continue;
             DataType vtType = dtm.addDataType(vt, DataTypeConflictHandler.REPLACE_HANDLER);
@@ -95,7 +105,7 @@ public class BuildClassTypes extends GhidraScript {
                 thiscalls++;
             }
         }
-        println(String.format("types: %d vtable structures, %d class structures, %d methods set to __thiscall",
-                vtbls, classes, thiscalls));
+        println(String.format("types: %d vtable structures, %d class structures, %d methods set to __thiscall, %d typed vtable fields",
+                vtbls, classes, thiscalls, typed));
     }
 }
