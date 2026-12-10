@@ -150,3 +150,4 @@ Feature	1	place	Implemented by 41 of the 42 direct Feature subclasses (abstract 
 Biome	1	getTreeFeature	Overridden by 10 biomes, and every override constructs a Feature object (the tree generator that biome uses).
 DataFix	1	getFixVersion	All 33 DataFix classes return a constant data version here, matching Java's per-fix versions (ItemShulkerBoxColorFix 813, EntityZombieVillagerTypeFix 502, EntitySkeletonSplitFix 701, EntityPaintingItemFrameDirectionFix 111, OptionsLowerCaseLanguageFix 816, ...).
 DataFix	2	fixTagCompound	The only other method all 33 DataFix classes implement, with long bodies (avg 62 lines): the tag rewrite itself.
+Layer	3	getInts	Implemented by all 29 Layer subclasses with long bodies (avg 94 lines); 17 of them call slot 3 on their parent layer, as Java's biome-generation layers chain getInts through their parents (the other 12 are root layers).
