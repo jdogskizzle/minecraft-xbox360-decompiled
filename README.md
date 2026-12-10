@@ -122,6 +122,10 @@ recreates them.
      load routines
    - `tools/analysis/holder_map.py ADDRESS PREFIX`: label rows for a function that stores
      registered objects in globals by name
+   - `tools/java/fetch.sh` + `tools/java/align.py`: Java Edition's official names and
+     declaration order (client jar + Mojang mappings, downloaded to `third_party/java/`, read
+     only for names). Between two named slots whose distance matches Java's, the slots in
+     between get Java's names; only runs whose members all agree with their bodies are kept.
 2. Collect a batch of confirmed names in `symbols/tu75.tsv` / `symbols/tu75_vslots.tsv`.
 3. Apply them with `tools/apply_names.sh` (about 15 seconds, no re-import); a full
    `tools/ghidra_analyze.sh` is only needed when the analysis scripts change.

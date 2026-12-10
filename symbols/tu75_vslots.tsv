@@ -192,3 +192,15 @@ AgableMob	449	setAge	AgableMob::readAdditionalSaveData calls it right after read
 Ocelot	467	setCatType	Ocelot::readAdditionalSaveData calls it right after reading CatType.
 Minecart	271	setDisplayOffset	Minecart::readAdditionalSaveData calls it right after reading DisplayOffset.
 Tag	3	getId	All 12 constant returns across the tag classes equal the Java NBT type id (End 0, ByteArray 7, String 8, List 9, Compound 10, IntArray 11, ...).
+Entity	32	getSwimHighSpeedSplashSound	Java 1.14.4 declaration order: between anchors getSwimSplashSound (slot 31) and setSilent (slot 41), same distance in Java 1.14.4
+Entity	33	checkInsideBlocks	Java 1.14.4 declaration order: between anchors getSwimSplashSound (slot 31) and setSilent (slot 41), same distance in Java 1.14.4
+Entity	34	onInsideBlock	Java 1.14.4 declaration order: between anchors getSwimSplashSound (slot 31) and setSilent (slot 41), same distance in Java 1.14.4
+Entity	35	playStepSound	Java 1.14.4 declaration order: between anchors getSwimSplashSound (slot 31) and setSilent (slot 41), same distance in Java 1.14.4
+Entity	36	playSwimSound	Java 1.14.4 declaration order: between anchors getSwimSplashSound (slot 31) and setSilent (slot 41), same distance in Java 1.14.4
+Entity	37	playFlySound	Java 1.14.4 declaration order: between anchors getSwimSplashSound (slot 31) and setSilent (slot 41), same distance in Java 1.14.4
+Entity	38	makeFlySound	Java 1.14.4 declaration order: between anchors getSwimSplashSound (slot 31) and setSilent (slot 41), same distance in Java 1.14.4
+Entity	39	playSound	Java 1.14.4 declaration order: between anchors getSwimSplashSound (slot 31) and setSilent (slot 41), same distance in Java 1.14.4
+Entity	40	isSilent	Java 1.14.4 declaration order: between anchors getSwimSplashSound (slot 31) and setSilent (slot 41), same distance in Java 1.14.4
+Entity	42	isNoGravity	Java 1.14.4 declaration order: between anchors setSilent (slot 41) and setNoGravity (slot 43), same distance in Java 1.14.4
+Entity	78	repositionEntityAfterLoad	Java 1.14.4 declaration order: between anchors load (slot 77) and readAdditionalSaveData (slot 80), same distance in Java 1.14.4
+Entity	79	getEncodeId	Java 1.14.4 declaration order: between anchors load (slot 77) and readAdditionalSaveData (slot 80), same distance in Java 1.14.4
