@@ -14,3 +14,16 @@ export GHIDRA_HEADLESS_MAXMEM="$MCX_GHIDRA_MAXMEM"
 # launch.properties passes an empty -Dcpu.core.override=, so it must come later on the JVM
 # command line: analyzeHeadless appends GHIDRA_HEADLESS_JAVA_OPTIONS after it.
 export GHIDRA_HEADLESS_JAVA_OPTIONS="-Dcpu.core.override=$MCX_GHIDRA_THREADS ${GHIDRA_HEADLESS_JAVA_OPTIONS:-}"
+
+# Hard caps enforced by the OS (systemd user scope), whatever Ghidra does internally:
+#   MCX_CPU_QUOTA   total CPU time across all cores, e.g. 200% = two cores' worth
+#   MCX_MEMORY_MAX  memory ceiling for everything the run starts (JVM + native decompilers)
+# The run also gets the lowest CPU and I/O priority. Two machine crashes under combined GPU
+# and CPU load led to these; keep them conservative.
+: "${MCX_CPU_QUOTA:?set MCX_CPU_QUOTA in config.env (see config.example.env)}"
+: "${MCX_MEMORY_MAX:?set MCX_MEMORY_MAX in config.env (see config.example.env)}"
+run_limited() {
+    systemd-run --user --scope --quiet \
+        -p CPUQuota="$MCX_CPU_QUOTA" -p MemoryMax="$MCX_MEMORY_MAX" -p MemorySwapMax=0 \
+        nice -n 19 ionice -c 3 "$@"
+}

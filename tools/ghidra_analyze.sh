@@ -7,7 +7,7 @@ set -euo pipefail
 xex="${1:-$work/default_tu75.xex}"
 [ -f "$xex" ] || { echo "missing $xex: run tools/build_xex.sh first" >&2; exit 1; }
 mkdir -p "$work/ghidra"
-"$root/third_party/ghidra/support/analyzeHeadless" "$work/ghidra" MinecraftX360 \
+run_limited "$root/third_party/ghidra/support/analyzeHeadless" "$work/ghidra" MinecraftX360 \
     -import "$xex" -overwrite -loader XEXLoaderWVLoader \
     -scriptPath "$root/tools/ghidra_scripts" -preScript EnableXexAnalyzers.java -postScript RecoverRttiClasses.java "$work/rtti_classes.tsv" -postScript RecoverCtorsDtors.java -postScript NameRuntimeHelpers.java -postScript ApplyVslotNames.java "$root/symbols/tu75_vslots.tsv" -postScript ImportSymbols.java "$root/symbols/tu75.tsv" -postScript BuildClassTypes.java -postScript BuildClassLayouts.java -postScript ProgramStats.java \
     -log "$work/ghidra/analyze.log" -scriptlog "$work/ghidra/script.log" 2>&1 | tee "$work/ghidra/headless.out"

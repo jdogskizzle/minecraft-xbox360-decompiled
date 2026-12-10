@@ -13,7 +13,7 @@ if [ "${1:-}" = retry ]; then
 else
     args+=("${1:-120}")
 fi
-"$root/third_party/ghidra/support/analyzeHeadless" "$work/ghidra" MinecraftX360 \
+run_limited "$root/third_party/ghidra/support/analyzeHeadless" "$work/ghidra" MinecraftX360 \
     -process default_tu75.xex -noanalysis -readOnly \
     -scriptPath "$root/tools/ghidra_scripts" -postScript DecompileAll.java "${args[@]}" 2>&1 \
     | tee "$work/decomp.log" | grep -a --line-buffered -E 'decompile:|SCRIPT ERROR' | sed -u 's/ (GhidraScript).*//'
