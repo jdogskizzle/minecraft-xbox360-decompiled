@@ -103,6 +103,7 @@ address	kind	name	signature	comment	flags
 82380448	func	EvocationFangs::create		Static factory passed to EntityList::register (entity id 33); constructs a EvocationFangs.
 823804A0	func	Entity::create		Static factory passed to EntityList::register (entity id 21); constructs a Entity.
 82380860	func	Entity::create		Static factory passed to EntityList::register (entity id 200); constructs a Entity.
+8239FAA0	func	GoalSelector::addGoal		Called 315 times from the 34 Mob::registerGoals implementations that build goals, always as (selector, constant priority, goal, flag).
 823ED2F0	func	Item::registerItemBlock_withItem		registerItemBlock(Block*, Item*): id from Block::getId (+0x300 for ids above 255), name from the block registry (vtable +0x18), then registers the item.
 823ED3B8	func	Item::registerItem		registerItem(int id, const wstring& name, Item*): ResourceLocation from the name, then the item registry's register (vtable +4).
 823ED440	func	Item::registerItemBlock		registerItemBlock(Block*): allocates a BlockItem for the block and passes it to registerItemBlock_withItem.
