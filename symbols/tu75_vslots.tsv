@@ -1,0 +1,8 @@
+# Virtual-slot names for Minecraft: Xbox 360 Edition TU75, applied across each class hierarchy
+# by tools/ghidra_scripts/ApplyVslotNames.java (the slot's implementation in the class and
+# every override in derived classes). Slot = index in the class's primary vtable.
+class	slot	name	comment
+Block	17	setSoundType	Block registry: called for 221 of 301 blocks with one of 12 adjacent runtime-set globals (the SoundType constants; Java has 12).
+Block	20	setExplodeable	Block registry: float argument, 75 blocks; matches the frequency of Java's setResistance.
+Block	31	setDestroyTime	Block registry: float argument, 238 blocks; matches the frequency of Java's setHardness.
+Block	127	setIconName	Block registry: called with the block's texture name (e.g. redstone_torch_off for unlit_redstone_torch).
