@@ -128,3 +128,6 @@ PacketListener	124	handleDebugOptions	Called by DebugOptionsPacket::handle, the 
 PacketListener	126	handleGameCommand	Called by GameCommandPacket::handle, the only packet that uses this slot.
 PacketListener	127	handleVote	Called by VotePacket::handle, the only packet that uses this slot.
 PacketListener	128	handleClientboundSetPlayerTeam	Called by ClientboundSetPlayerTeamPacket::handle, the only packet that uses this slot.
+Entity	77	load	Reads the base entity keys (Motion, Rotation, FallDistance, Fire, OnGround, CustomName, ...) without constructing any tags, then calls slot 80.
+Entity	80	readAdditionalSaveData	Called by Entity::load; overrides read subclass keys (LivingEntity: Health, HurtTime, DeathTime, Attributes, ActiveEffects) without constructing tags.
+Entity	81	addAdditionalSaveData	Called by Entity::saveWithoutId; overrides write subclass keys and construct CompoundTag/Tag objects.

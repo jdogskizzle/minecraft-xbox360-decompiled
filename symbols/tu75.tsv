@@ -10,6 +10,7 @@ address	kind	name	signature	comment	flags
 8225D368	func	Block::registerBlocks		Static block registry: constructs every block, chains its setters (setSoundType, setDestroyTime, setIconName, ...) and calls Block::registerBlock with Java-compatible ids. Largest function in the game (64 KB).
 8232E080	func	Boat::create		Static factory passed to EntityList::register (entity id 41); constructs a Boat.
 8232E148	func	ItemFrame::create		Static factory passed to EntityList::register (entity id 18); constructs a ItemFrame.
+8235EDF8	func	Entity::saveWithoutId		Writes the base entity keys (constructs CompoundTag/ListTag/StringTag for Motion, Rotation, Tags, ...) and calls addAdditionalSaveData (Entity slot 81).
 8236F1C0	func	EntityList::addSpawnInfo		Creates the spawn-egg info (0x60 bytes, with the egg colours) for an entity name and stores it in the egg table at 82C6B534.
 823716B0	func	EntityList::register		register(factory, int id, name, type flags, old name): adds the entity to the registry at 82C6B47C (vtable +4) and the factory map; ids match Java's.
 82371898	func	EntityList::init		Static entity registry: 91 EntityList::register calls (each passing the class's static create function) and 51 addSpawnInfo calls.
