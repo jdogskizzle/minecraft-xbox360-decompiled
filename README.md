@@ -42,7 +42,7 @@ third_party/ghidra/ghidraRun       # open work/ghidra/MinecraftX360.gpr interact
 | VMX128 support | `tools/vmx128/` | Ghidra's PowerPC language lacks the Xbox 360's VMX128 vector instructions, so disassembly stopped at every one. `gen_vmx128_sinc.py` generates SLEIGH for all 90 (128 vector registers, exact aligned loads/stores, named p-code ops for the rest) from the binutils-derived opcode table fetched with XenonRecomp; `install.sh` adds it to the local Ghidra (run by `setup_ghidra.sh`). Generated files stay in `third_party/` |
 | Analyse | Ghidra + XEXLoaderWV | Auto-analysis, kernel/XAM import naming, RTTI labelling (`EnableXexAnalyzers.java` turns the RTTI analyzer on) |
 | Recover classes | `tools/ghidra_scripts/RecoverRttiClasses.java` | One Ghidra class per RTTI type (namespaced, with base classes), labelled vtables, virtual functions moved into the most-base class that holds them as `vfunc_<slot>`; writes `work/rtti_classes.tsv`. Classes in anonymous namespaces or local to a function go under `local_classes::` |
-| Name constructors/destructors | `tools/ghidra_scripts/RecoverCtorsDtors.java` | Finds functions that build a vtable address (lis + addi/subi/ori) and classifies them as constructors, destructors and virtual (deleting) destructors per class; a function writing unrelated classes' vtables (a helper object built inline) goes to the class with the deepest hierarchy |
+| Name constructors/destructors | `tools/ghidra_scripts/RecoverCtorsDtors.java` | Finds functions that build a vtable address (lis + addi/subi/ori) and classifies them as constructors, destructors and virtual (deleting) destructors per class; a function writing unrelated classes' vtables (a helper object built inline) goes to the class with the deepest hierarchy; exception classes (inlined throw paths) never own a function that writes another class's vtable, and own an exception-only writer only if it is at most 96 bytes |
 | Name runtime helpers | `tools/ghidra_scripts/NameRuntimeHelpers.java` | Recognises the MSVC prologue/epilogue chains by pattern and names every entry `__savegprlr_N`, `__restgprlr_N`, `__savefpr_N`, `__restfpr_N` |
 | Name virtual slots | `tools/ghidra_scripts/ApplyVslotNames.java` | Applies `symbols/tu75_vslots.tsv`: a name for a base class's vtable slot renames that slot in the class and every override |
 | Apply symbol database | `tools/ghidra_scripts/ImportSymbols.java` | Applies `symbols/tu75.tsv`, so hand-identified names and signatures take precedence over generated ones |
@@ -51,7 +51,7 @@ third_party/ghidra/ghidraRun       # open work/ghidra/MinecraftX360.gpr interact
 
 Current result for TU75: 43,490 functions, 3,439 classes, 3,701 vtables, 16,536 virtual
 functions attributed to their class (244 left unassigned because the linker folded identical
-code across unrelated classes), 4,357 constructors, 286 destructors and 588 virtual
+code across unrelated classes), 4,140 constructors, 286 destructors and 587 virtual
 destructors. Every instruction decodes; the only unresolved words are import records
 inside the kernel/XAM import stubs.
 

@@ -158,6 +158,17 @@ public class RecoverCtorsDtors extends GhidraScript {
         return best;
     }
 
+    boolean isException(GhidraClass c) {
+        if (isExceptionRoot(c)) return true;
+        for (GhidraClass a : ancestors.getOrDefault(c, Set.of())) if (isExceptionRoot(a)) return true;
+        return false;
+    }
+
+    static boolean isExceptionRoot(GhidraClass c) {
+        String n = c.getName(true);
+        return n.equals("std::exception") || n.equals("stdext::exception");
+    }
+
     boolean selfOrBase(GhidraClass c, GhidraClass x) {
         return x != null && (x == c || ancestors.getOrDefault(c, Set.of()).contains(x));
     }
@@ -191,7 +202,15 @@ public class RecoverCtorsDtors extends GhidraScript {
             if (vts.isEmpty()) continue;
             Set<GhidraClass> cs = new HashSet<>();
             for (Vt t : vts) cs.add(t.cls);
-            GhidraClass c = mostDerived(cs);
+            // Exception objects (std/stdext::exception and subclasses) are often built inline,
+            // e.g. a bad_alloc throw path inlined into container code; they are never the owner
+            // when another class's vtable is written, and own an exception-only writer only if it
+            // is small enough to be their constructor.
+            Set<GhidraClass> nonExc = new HashSet<>();
+            for (GhidraClass k : cs) if (!isException(k)) nonExc.add(k);
+            GhidraClass c;
+            if (!nonExc.isEmpty()) c = mostDerived(nonExc);
+            else c = f.getBody().getNumAddresses() <= 96 ? mostDerived(cs) : null;
             if (c == null) continue;
             builder.put(f, c);
             builtBy.computeIfAbsent(c, k -> new ArrayList<>()).add(f);
