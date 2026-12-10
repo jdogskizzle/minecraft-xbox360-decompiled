@@ -153,3 +153,4 @@ DataFix	2	fixTagCompound	The only other method all 33 DataFix classes implement,
 Layer	3	getInts	Implemented by all 29 Layer subclasses with long bodies (avg 94 lines); 17 of them call slot 3 on their parent layer, as Java's biome-generation layers chain getInts through their parents (the other 12 are root layers).
 RenderLayer	1	render	All 28 RenderLayer classes implement it with long bodies (avg 70 lines) that make model draw calls through vtables.
 RenderLayer	2	colorsOnDamage	All 28 RenderLayer classes implement it as a short function returning a literal true/false: the layer's damage-tint flag (Java shouldCombineTextures / colorsOnDamage).
+Block	27	getRenderShape	Overrides return Java's legacy block render-type ids: -1 invisible, 0 standard, 22 chest, 25 brewing stand, 34 beacon, 38 hopper (checked in the 22 BaseEntityBlock implementations).
