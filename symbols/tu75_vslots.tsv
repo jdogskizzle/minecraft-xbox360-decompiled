@@ -175,3 +175,12 @@ Mob	401	getAmbientSound	33 mob classes return a sound global here; 32 of those s
 Entity	30	getSwimSound	All 4 overrides return a sound named *.swim.
 Entity	31	getSwimSplashSound	3 of 4 overrides return a sound named *.splash; directly after getSwimSound (slot 30), as Java declares them.
 Zombie	454	getStepSound	All 4 zombie-family implementations (Zombie, Husk, Drowned, ...) return a sound named *.step.
+Entity	41	setSilent	Entity::load calls it right after reading the Silent boolean.
+Entity	43	setNoGravity	Entity::load calls it right after reading the NoGravity boolean.
+Entity	140	setGlowing	Entity::load calls it right after reading the Glowing boolean.
+Entity	151	setAirSupply	Entity::load calls it right after reading the Air short.
+Entity	161	setInvulnerable	Entity::load calls it right after reading the Invulnerable boolean.
+Entity	165	setYHeadRot	Entity::load calls it right after reading Rotation, before slot 166 (Java sets head yaw, then body yaw).
+Entity	166	setYBodyRot	Entity::load calls it right after slot 165, following the Rotation read.
+Entity	187	setCustomName	Entity::load calls it right after reading the CustomName string.
+Entity	190	setCustomNameVisible	Entity::load calls it right after reading the CustomNameVisible boolean.

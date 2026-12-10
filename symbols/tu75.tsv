@@ -18,6 +18,7 @@ address	kind	name	signature	comment	flags
 82250648	func	Biome::registerBiomes		Static biome registry: references 20 of the biome ids and constructs the biome classes (MutatedForestBiome, StoneBeachBiome, ...).	static
 822562B0	func	Blocks::init		Static: looks up 280 blocks by name with Blocks::getRegisteredBlock and stores each in its own consecutive global (labelled Blocks::<name>), like Java's Blocks static fields.	static
 8225D368	func	Block::registerBlocks		Static block registry: constructs every block, chains its setters (setSoundType, setDestroyTime, setIconName, ...) and calls Block::registerBlock with Java-compatible ids. Largest function in the game (64 KB).	static
+822EA258	func	CompoundTag::containsKey		Untyped key-presence check before reading Dimension (int) and UUID (string) in Entity::load; the typed check is CompoundTag::contains.
 822EA2A0	func	CompoundTag::contains		Key-presence test before reading ActiveEffects, Attributes, CustomName, Health and Tags (the keys Java checks with hasKey). Identified from the entity save/load key strings.
 822F5E98	func	CompoundTag::put		Stores a sub-tag: used for ActiveEffects and Tags when saving. Identified from the entity save/load key strings.
 822F5FC8	func	CompoundTag::putShort		Used to save DeathTime, Fire and HurtTime (shorts in Java). Identified from the entity save/load key strings.
@@ -29,6 +30,7 @@ address	kind	name	signature	comment	flags
 822F6590	func	CompoundTag::getInt		Used to load PortalCooldown. Identified from the entity save/load key strings.
 822F6670	func	CompoundTag::getFloat		Used to load FallDistance and Health. Identified from the entity save/load key strings.
 822F6760	func	CompoundTag::getString		Used to load CustomName. Identified from the entity save/load key strings.
+822F6A38	func	CompoundTag::getBoolean		Entity::load uses it for OnGround, Invulnerable, Silent, NoGravity, Glowing and CustomNameVisible, all booleans in Java.
 8231C7B8	func	Enchantment::registerEnchantments		Static enchantment registry: references 29 enchantment ids and constructs 24 Enchantment subclasses (DamageEnchantment, ArrowFireEnchantment, ...).	static
 8232E080	func	Boat::create		Static factory passed to EntityList::register (entity id 41); constructs a Boat.	static
 8232E148	func	ItemFrame::create		Static factory passed to EntityList::register (entity id 18); constructs a ItemFrame.	static
