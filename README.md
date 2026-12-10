@@ -66,8 +66,12 @@ one TU75 function).
 
 Current result: all 43,285 functions decompiled (the remaining 205 entries in the program are
 external imports and one-instruction jump stubs), about 54 MB of C in 3,515 files, in roughly
-nine minutes. The output is generated locally and is never committed. Rerun it after the
-symbol database changes to pick up new names.
+nine minutes. The output is generated locally and is never committed to this repository.
+After each full run it is snapshotted into a separate local git repository in
+`work/decomp/.git` (no remote; the script refuses to snapshot if one is added), so
+`git -C work/decomp log -p` shows how the decompilation changes as names and types are
+added. Set `MCX_DECOMP_HISTORY=0` to skip snapshots. Rerun after the symbol database
+changes to pick up new names.
 
 ## Symbol database
 

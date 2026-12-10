@@ -138,7 +138,10 @@ public class DecompileAll extends GhidraScript {
             // full run: replace previous output
             if (Files.exists(out.resolve("classes")) || Files.exists(out.resolve("global")))
                 try (var w = Files.walk(out)) {
-                    w.sorted(Comparator.reverseOrder()).filter(p -> !p.equals(out)).forEach(p -> p.toFile().delete());
+                    // keep a local git history of the output (out/.git) intact
+                    w.sorted(Comparator.reverseOrder())
+                            .filter(p -> !p.equals(out) && !out.relativize(p).toString().startsWith(".git"))
+                            .forEach(p -> p.toFile().delete());
                 }
         }
         Files.createDirectories(out);
