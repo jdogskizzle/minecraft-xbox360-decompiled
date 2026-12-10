@@ -144,6 +144,8 @@ address	kind	name	signature	comment	flags
 824E04B0	func	Potion::registerPotions		Static potion registry: references 26 potion ids and 10 effect ids (potions are built from effects); no Potion constructor call is visible (likely inlined), so this rests on the strings.	static
 824FDE98	func	Random::nextInt		nextInt(bound): Java's LCG (multiplier 0x5DEECE66D, increment 0xB, 48-bit state) with the power-of-two fast path.
 824FDFA8	func	Random::nextFloat		Java's 48-bit LCG step (multiplier 0x5DEECE66D, increment 0xB), top 24 bits scaled by 2^-24.
+8258D4E0	func	SoundEvents::register		Creates a sound event from its name (allocates it) and returns it; called 534 times by SoundEvents::init, once per sound.	static
+8258E210	func	SoundEvents::init		Static sound registry: builds each of the 534 sound names and stores the event from SoundEvents::register in its own consecutive global (labelled SoundEvents::<name>).	static
 825FDBA0	func	Village::save		Writes the village keys (PopSize, Radius, Golems, Stable, Tick, MTick, CX/CY/CZ, ACX/ACY/ACZ, Doors, Players) with put-accessors only. Found by grouping CompoundTag accessor calls by their key strings.
 82618818	func	Village::load		Reads the village keys (PopSize, Radius, Golems, Stable, Tick, MTick, CX, ACX, Name) with get-accessors only. Found by grouping CompoundTag accessor calls by their key strings.
 827D37D8	func	std::vector_ptr::push_back		vector<T*>::push_back(const T*&) with the standard check for an element that already lives inside the vector.
