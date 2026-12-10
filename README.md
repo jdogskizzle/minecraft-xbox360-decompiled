@@ -39,10 +39,11 @@ third_party/ghidra/ghidraRun       # open work/ghidra/MinecraftX360.gpr
 | Name constructors/destructors | `tools/ghidra_scripts/RecoverCtorsDtors.java` | Finds functions that build a vtable address (lis + addi/subi/ori) and classifies them as constructors, destructors and virtual (deleting) destructors per class |
 | Apply hand-made names | `tools/ghidra_scripts/ImportSymbols.java` | Applies `symbols/tu75.tsv` last, so our names and signatures win over generated ones |
 
-Current result for TU75: 41,679 functions, 3,439 classes, 3,701 vtables, 16,536 virtual
+Current result for TU75: 43,490 functions, 3,439 classes, 3,701 vtables, 16,536 virtual
 functions attributed to their class (244 left unassigned because the linker folded identical
-code across unrelated classes), 3,360 constructors, 225 destructors and 507 virtual
-destructors.
+code across unrelated classes), 4,152 constructors, 283 destructors and 586 virtual
+destructors. Every instruction decodes; the only unresolved words are import records
+inside the kernel/XAM import stubs.
 
 Verified build: title `584111F7`, XEX version `0.0.80.1`, image `0x82000000`–`0x84720000`,
 entry point `0x82B5FB50`.
@@ -52,7 +53,11 @@ entry point `0x82B5FB50`.
 `tools/decompile_all.sh` decompiles every function with Ghidra's parallel decompiler into
 `work/decomp/` (one `.c` file per class or namespace under `classes/`, global functions by
 64 KB page under `global/`, plus `failures.tsv` and `summary.txt`). `tools/decompile_all.sh
-retry [seconds]` retries only the failures with a longer limit. This output is the game's
+retry [seconds]` retries only the failures with a longer limit. Functions that crash the
+native decompiler are retried automatically with unreachable-code elimination off (needed for
+one TU75 function). Current result: all 43,285 functions decompiled (the remaining 205
+entries in the program are external imports and one-instruction jump stubs) in about nine
+minutes, 54 MB of C in 3,515 files. This output is the game's
 code: it stays in the git-ignored `work/` folder and is never committed or pushed. Rerun it
 after the symbol database grows to get the improved names.
 

@@ -88,10 +88,42 @@ public class DecompileAll extends GhidraScript {
         cb.setTimeout(timeout);
         List<Result> results;
         try {
-            results = ParallelDecompiler.decompileFunctions(cb, funcs, monitor);
+            results = new ArrayList<>(ParallelDecompiler.decompileFunctions(cb, funcs, monitor));
         } finally {
             cb.dispose();
         }
+
+        // Fallback: functions that crash the native decompiler are retried one at a time with
+        // "eliminate unreachable code" off, which avoids a decompiler bug hit by at least one
+        // TU75 function. Output from the fallback says so in its header comment.
+        int fallback = 0;
+        for (int i = 0; i < results.size(); i++) {
+            Result r = results.get(i);
+            if (r == null || r.code() != null || !r.error().contains("process died")) continue;
+            DecompInterface d = new DecompInterface();
+            try {
+                DecompileOptions o = new DecompileOptions();
+                o.grabFromProgram(currentProgram);
+                o.setMaxPayloadMBytes(1024);
+                o.setMaxInstructions(1_000_000);
+                o.setEliminateUnreachable(false);
+                d.setOptions(o);
+                d.toggleCCode(true);
+                d.toggleSyntaxTree(true);
+                d.setSimplificationStyle("decompile");
+                d.openProgram(currentProgram);
+                DecompileResults dr = d.decompileFunction(r.f(), timeout, monitor);
+                if (dr.decompileCompleted() && dr.getDecompiledFunction() != null) {
+                    results.set(i, new Result(r.f(),
+                            "// (decompiled with unreachable-code elimination off: the default crashes the decompiler)\n"
+                                    + dr.getDecompiledFunction().getC(), null));
+                    fallback++;
+                }
+            } finally {
+                d.dispose();
+            }
+        }
+        if (fallback > 0) println("decompile: " + fallback + " function(s) recovered with the fallback options");
 
         Map<String, TreeMap<Long, String>> files = new TreeMap<>();
         List<Result> failed = new ArrayList<>();
