@@ -169,3 +169,7 @@ AbstractContainerMenu	21	stillValid	All 15 implementations take exactly one argu
 BonemealableBlock	off8C:0	isValidBonemealTarget	Interface vtable at offset 0x8C in all 17 bone-meal blocks; slot 0 returns a value in 14 of 17 (Java declaration order: valid target, success, perform).
 BonemealableBlock	off8C:1	isBonemealSuccess	Slot 1 of the bone-meal interface: the shortest (avg 9 lines), returning a value (usually true or a random roll).
 BonemealableBlock	off8C:2	performBonemeal	Slot 2 of the bone-meal interface: never returns a value and is the longest (avg 26 lines), doing the growth.
+LivingEntity	303	getHurtSound	44 mob classes return a sound global here; 41 of those sounds are named *.hurt or *.hit.
+LivingEntity	304	getDeathSound	45 mob classes return a sound global here; 37 of those sounds are named *.death (others .hurt/.kill/.die).
+Mob	401	getAmbientSound	33 mob classes return a sound global here; 32 of those sounds are named *.idle or *.ambient.
+Entity	30	getSwimSound	All 4 overrides return a sound named *.swim.
