@@ -8,6 +8,7 @@ address	kind	name	signature	comment	flags
 82221A50	func	std::tr1::_Ref_count_base::_Incref		Atomic increment of the use count at +4 (lwarx/stwcx loop); counterpart of _Decref.
 82223410	func	std::tr1::_Ref_count_base::_Decref		Atomic decrement of the use count at +4; on zero calls _Destroy (vtable slot 0), then drops the weak count at +8.
 82226D38	func	std::wstring::_Tidy		Frees the heap buffer when capacity > 7 (small-string buffer holds 8 wchar_t), resets size/capacity; used as the wstring destructor.
+82228378	func	std::wstring::assign_substr		assign(const wstring& str, size_t pos, size_t count): wide small-string buffer (capacity 7), throws via std::_Xout_of_range when pos is past str's size, clamps count, copies with memmove (1,859 call sites).
 82228648	func	std::wstring::assign		assign(const wchar_t*, size_t); called by the wstring(const wchar_t*) constructor with wcslen's result.
 8222B130	func	std::wstring::assign_cstr		assign(const wchar_t*): wcslen, then std::wstring::assign(s, len).
 8222B530	func	std::wstring::wstring		wstring(const wchar_t*): zero-initialises, then assign(s, wcslen(s)).
