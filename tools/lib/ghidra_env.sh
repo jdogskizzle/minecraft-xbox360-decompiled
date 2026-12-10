@@ -10,5 +10,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 work="$(cd "$root" && realpath -m "$MCX_WORK_DIR")"
 export JAVA_HOME="$root/third_party/jdk" PATH="$root/third_party/jdk/bin:$PATH"
 export GHIDRA_HEADLESS_MAXMEM="$MCX_GHIDRA_MAXMEM"
-# Ghidra sizes its thread pools (including the parallel decompiler's) from this property.
-export JAVA_TOOL_OPTIONS="-Dcpu.core.override=$MCX_GHIDRA_THREADS ${JAVA_TOOL_OPTIONS:-}"
+# Ghidra sizes its thread pools (including the parallel decompiler's) from cpu.core.override.
+# launch.properties passes an empty -Dcpu.core.override=, so it must come later on the JVM
+# command line: analyzeHeadless appends GHIDRA_HEADLESS_JAVA_OPTIONS after it.
+export GHIDRA_HEADLESS_JAVA_OPTIONS="-Dcpu.core.override=$MCX_GHIDRA_THREADS ${GHIDRA_HEADLESS_JAVA_OPTIONS:-}"

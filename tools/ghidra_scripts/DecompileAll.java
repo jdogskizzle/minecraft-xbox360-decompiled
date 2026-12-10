@@ -69,6 +69,14 @@ public class DecompileAll extends GhidraScript {
             d.toggleSyntaxTree(true);
             d.setSimplificationStyle("decompile");
         };
+        // Honour the configured thread limit (cpu.core.override, set from MCX_GHIDRA_THREADS):
+        // each worker runs its own native decompiler process, so this bounds CPU and memory.
+        String limit = System.getProperty("cpu.core.override");
+        if (limit != null && !limit.isBlank()) {
+            int n = Math.max(1, Integer.parseInt(limit.trim()));
+            generic.concurrent.GThreadPool.getSharedThreadPool("Parallel Decompiler").setMaxThreadCount(n);
+            println("decompile: limited to " + n + " threads");
+        }
         AtomicInteger done = new AtomicInteger();
         long start = System.nanoTime();
         DecompilerCallback<Result> cb = new DecompilerCallback<>(currentProgram, cfg) {
