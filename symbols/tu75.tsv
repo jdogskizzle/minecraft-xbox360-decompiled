@@ -2,7 +2,9 @@
 # Applied by tools/ghidra_scripts/ImportSymbols.java; regenerate with ExportSymbols.java.
 address	kind	name	signature	comment	flags
 82202C38	func	Abilities::addSaveData		Writes the player abilities tag (abilities: flying, mayfly, instabuild, invulnerable, mayBuild, flySpeed, walkSpeed) with put-accessors only. Found by grouping CompoundTag accessor calls by their key strings.
+82202F18	func	Abilities::loadSaveData		Reads the abilities tag (flySpeed, walkSpeed, mayBuild, ...) with get/contains only; pairs with Abilities::addSaveData. Found by grouping CompoundTag accessor calls by their key strings.
 8220C410	func	BaseCommandBlock::save		Writes the command-block keys (Command, SuccessCount, LastOutput, TrackOutput, CustomName, ...) with put-accessors only. Found by grouping CompoundTag accessor calls by their key strings.
+82214818	func	BaseCommandBlock::load		Reads Command, CustomName, LastOutput, SuccessCount, TrackOutput (get/contains only); pairs with BaseCommandBlock::save. Found by grouping CompoundTag accessor calls by their key strings.
 82223410	func	std::tr1::_Ref_count_base::_Decref		Atomic decrement of the use count at +4; on zero calls _Destroy (vtable slot 0), then drops the weak count at +8.
 82226D38	func	std::wstring::_Tidy		Frees the heap buffer when capacity > 7 (small-string buffer holds 8 wchar_t), resets size/capacity; used as the wstring destructor.
 82228648	func	std::wstring::assign		assign(const wchar_t*, size_t); called by the wstring(const wchar_t*) constructor with wcslen's result.
@@ -25,7 +27,9 @@ address	kind	name	signature	comment	flags
 8232E148	func	ItemFrame::create		Static factory passed to EntityList::register (entity id 18); constructs a ItemFrame.
 82331160	func	Entity::newDoubleList		Builds the list saved under Motion (doubles in Java). Identified from the entity save/load key strings.
 82331250	func	Entity::newFloatList		Builds the list saved under Rotation (floats in Java). Identified from the entity save/load key strings.
+82351FC8	func	EndDragonFight::saveData		Writes DragonKilled, DragonUUID, ExitPortalLocation, Gateways, IsRespawning, PreviouslyKilled (put-accessors only). Found by grouping CompoundTag accessor calls by their key strings.
 8235EDF8	func	Entity::saveWithoutId		Writes the base entity keys (constructs CompoundTag/ListTag/StringTag for Motion, Rotation, Tags, ...) and calls addAdditionalSaveData (Entity slot 81).
+82368C38	func	EndDragonFight::load		Reads DragonKilled, DragonUUID, ExitPortalLocation, Gateways (get/contains only). Found by grouping CompoundTag accessor calls by their key strings.
 8236F1C0	func	EntityList::addSpawnInfo		Creates the spawn-egg info (0x60 bytes, with the egg colours) for an entity name and stores it in the egg table at 82C6B534.
 823716B0	func	EntityList::register		register(factory, int id, name, type flags, old name): adds the entity to the registry at 82C6B47C (vtable +4) and the factory map; ids match Java's.
 82371898	func	EntityList::init		Static entity registry: 91 EntityList::register calls (each passing the class's static create function) and 51 addSpawnInfo calls.
@@ -119,10 +123,18 @@ address	kind	name	signature	comment	flags
 823804A0	func	Entity::create		Static factory passed to EntityList::register (entity id 21); constructs a Entity.
 82380860	func	Entity::create		Static factory passed to EntityList::register (entity id 200); constructs a Entity.
 8239FAA0	func	GoalSelector::addGoal		Called 315 times from the 34 Mob::registerGoals implementations that build goals, always as (selector, constant priority, goal, flag).
+823A3248	func	FoodData::readAdditionalSaveData		Reads foodLevel, foodTickTimer, foodSaturationLevel, foodExhaustionLevel (get/contains only). Found by grouping CompoundTag accessor calls by their key strings.
+823A33C0	func	FoodData::addAdditionalSaveData		Writes foodLevel, foodTickTimer, foodSaturationLevel, foodExhaustionLevel (put-accessors only). Found by grouping CompoundTag accessor calls by their key strings.
+823D80E0	func	ItemInstance::save		Writes an item stack's id, Damage and tag (put-accessors only). Found by grouping CompoundTag accessor calls by their key strings.
+823D9CE0	func	ItemInstance::enchant		Writes an enchantment entry (id, lvl) into the item's ench list (put-accessors only). Found by grouping CompoundTag accessor calls by their key strings.
+823E3FE8	func	ItemInstance::load		Reads an item stack's id, Damage and tag (get/contains only). Found by grouping CompoundTag accessor calls by their key strings.
 823ED2F0	func	Item::registerItemBlock_withItem		registerItemBlock(Block*, Item*): id from Block::getId (+0x300 for ids above 255), name from the block registry (vtable +0x18), then registers the item.
 823ED3B8	func	Item::registerItem		registerItem(int id, const wstring& name, Item*): ResourceLocation from the name, then the item registry's register (vtable +4).
 823ED440	func	Item::registerItemBlock		registerItemBlock(Block*): allocates a BlockItem for the block and passes it to registerItemBlock_withItem.
 823ED498	func	Item::registerItems		Static item registry: about 220 registerItem calls and 210 registerItemBlock calls.
+8247E338	func	MerchantOffer::load		Reads a villager trade: buyB, uses, maxUses, rewardExp (get/contains only). Found by grouping CompoundTag accessor calls by their key strings.
+8247E7F8	func	MerchantOffer::createTag		Writes a villager trade: buy, buyB, sell, uses, maxUses, rewardExp (put-accessors only). Found by grouping CompoundTag accessor calls by their key strings.
+824D60B8	func	ChunkStorage::load		Reads a chunk's xPos, zPos, version and TerrainPopulatedFlags (get/contains only). Found by grouping CompoundTag accessor calls by their key strings.
 825FDBA0	func	Village::save		Writes the village keys (PopSize, Radius, Golems, Stable, Tick, MTick, CX/CY/CZ, ACX/ACY/ACZ, Doors, Players) with put-accessors only. Found by grouping CompoundTag accessor calls by their key strings.
 82618818	func	Village::load		Reads the village keys (PopSize, Radius, Golems, Stable, Tick, MTick, CX, ACX, Name) with get-accessors only. Found by grouping CompoundTag accessor calls by their key strings.
 827D37D8	func	std::vector_ptr::push_back		vector<T*>::push_back(const T*&) with the standard check for an element that already lives inside the vector.
