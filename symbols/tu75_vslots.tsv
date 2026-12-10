@@ -191,3 +191,4 @@ Slime	434	setSize	Slime::readAdditionalSaveData calls it right after reading Siz
 AgableMob	449	setAge	AgableMob::readAdditionalSaveData calls it right after reading Age.
 Ocelot	467	setCatType	Ocelot::readAdditionalSaveData calls it right after reading CatType.
 Minecart	271	setDisplayOffset	Minecart::readAdditionalSaveData calls it right after reading DisplayOffset.
+Tag	3	getId	All 12 constant returns across the tag classes equal the Java NBT type id (End 0, ByteArray 7, String 8, List 9, Compound 10, IntArray 11, ...).
