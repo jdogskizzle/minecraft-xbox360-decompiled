@@ -16,7 +16,9 @@ from official sources at build time rather than stored in the repository.
 - Linux with Python 3.10+, Docker (for the Clang toolchain container), curl and unzip
 
 Machine-specific settings go in `config.env` (copy `config.example.env`); scripts stop with a
-clear message if a required value is missing. Third-party tools are downloaded into the
+clear message if a required value is missing. These include the resource limits for headless
+Ghidra, `MCX_GHIDRA_MAXMEM` (Java heap) and `MCX_GHIDRA_THREADS` (worker threads, and so the
+number of parallel native decompiler processes), applied by `tools/lib/ghidra_env.sh`. Third-party tools are downloaded into the
 git-ignored `third_party/` folder by the setup scripts.
 
 ## Quick start

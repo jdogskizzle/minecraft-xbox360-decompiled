@@ -6,17 +6,13 @@
 # After a full run the output is committed to a local git repository in work/decomp/.git
 # (no remote, never pushed). Set MCX_DECOMP_HISTORY=0 to skip.
 set -euo pipefail
-root="$(cd "$(dirname "$0")/.." && pwd)"
-[ -f "$root/config.env" ] && { set -a; . "$root/config.env"; set +a; }
-: "${MCX_WORK_DIR:?set MCX_WORK_DIR (see config.example.env)}"
-work="$(cd "$root" && realpath -m "$MCX_WORK_DIR")"
+. "$(dirname "$0")/lib/ghidra_env.sh"
 args=("$work/decomp")
 if [ "${1:-}" = retry ]; then
     args+=("${2:-600}" "only-failed=$work/decomp/failures.tsv")
 else
     args+=("${1:-120}")
 fi
-export JAVA_HOME="$root/third_party/jdk" GHIDRA_HEADLESS_MAXMEM="${GHIDRA_HEADLESS_MAXMEM:-20G}"
 "$root/third_party/ghidra/support/analyzeHeadless" "$work/ghidra" MinecraftX360 \
     -process default_tu75.xex -noanalysis -readOnly \
     -scriptPath "$root/tools/ghidra_scripts" -postScript DecompileAll.java "${args[@]}" 2>&1 \
