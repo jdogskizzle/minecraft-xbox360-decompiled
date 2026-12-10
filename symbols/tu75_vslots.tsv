@@ -148,3 +148,5 @@ Entity	11	GetType	In all 54 entity classes whose slot 11 returns a single consta
 StructureFeature	3	getFeatureName	In 10 of 11 StructureFeature subclasses slot 3 references the structure's own name (Village, Mineshaft, Fortress, Temple, Monument, Mansion, EndCity, Shipwreck, Ocean Ruin, Buried Treasure); StrongholdFeature builds its name differently.
 Feature	1	place	Implemented by 41 of the 42 direct Feature subclasses (abstract in Java) with long bodies (avg 119 lines); no other slot has more than two implementations.
 Biome	1	getTreeFeature	Overridden by 10 biomes, and every override constructs a Feature object (the tree generator that biome uses).
+DataFix	1	getFixVersion	All 33 DataFix classes return a constant data version here, matching Java's per-fix versions (ItemShulkerBoxColorFix 813, EntityZombieVillagerTypeFix 502, EntitySkeletonSplitFix 701, EntityPaintingItemFrameDirectionFix 111, OptionsLowerCaseLanguageFix 816, ...).
+DataFix	2	fixTagCompound	The only other method all 33 DataFix classes implement, with long bodies (avg 62 lines): the tag rewrite itself.
