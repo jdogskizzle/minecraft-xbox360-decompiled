@@ -187,3 +187,7 @@ Entity	190	setCustomNameVisible	Entity::load calls it right after reading the Cu
 LivingEntity	293	setHealth	LivingEntity::readAdditionalSaveData calls it right after reading the Health float.
 LivingEntity	361	setAbsorptionAmount	LivingEntity::readAdditionalSaveData calls it right after reading the AbsorptionAmount float.
 Player	387	setScore	Player::readAdditionalSaveData calls it right after reading the Score int.
+Slime	434	setSize	Slime::readAdditionalSaveData calls it right after reading Size; first slot past Mob's range, as Java's Slime.setSize.
+AgableMob	449	setAge	AgableMob::readAdditionalSaveData calls it right after reading Age.
+Ocelot	467	setCatType	Ocelot::readAdditionalSaveData calls it right after reading CatType.
+Minecart	271	setDisplayOffset	Minecart::readAdditionalSaveData calls it right after reading DisplayOffset.

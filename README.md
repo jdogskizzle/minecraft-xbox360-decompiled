@@ -112,6 +112,21 @@ To contribute names: rename things in the Ghidra GUI, close it, run
 (`vfunc_N`, constructors, destructors, runtime helpers) are not stored; the pipeline
 recreates them.
 
+## Naming workflow
+
+1. Find candidates with the analysis tools (they read the local `work/` output and print short
+   summaries):
+   - `tools/analysis/slot_profile.py BASE [SLOT ...]`: per-slot implementations, length,
+     signatures, constant and string returns for a class family's unnamed slots
+   - `tools/analysis/load_trace.py [FUNCTION ...]`: key read -> setter slot pairs across the
+     load routines
+   - `tools/analysis/holder_map.py ADDRESS PREFIX`: label rows for a function that stores
+     registered objects in globals by name
+2. Collect a batch of confirmed names in `symbols/tu75.tsv` / `symbols/tu75_vslots.tsv`.
+3. Apply them with `tools/apply_names.sh` (about 15 seconds, no re-import); a full
+   `tools/ghidra_analyze.sh` is only needed when the analysis scripts change.
+4. Commit the batch; re-run `tools/decompile_all.sh` when the next analysis needs fresh output.
+
 ## Roadmap
 
 1. **Map the binary** (in progress): name classes, methods and data, and locate the core
