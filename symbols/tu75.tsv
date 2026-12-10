@@ -142,6 +142,8 @@ address	kind	name	signature	comment	flags
 823ED3B8	func	Item::registerItem		registerItem(int id, const wstring& name, Item*): ResourceLocation from the name, then the item registry's register (vtable +4).	static
 823ED440	func	Item::registerItemBlock		registerItemBlock(Block*): allocates a BlockItem for the block and passes it to registerItemBlock_withItem.	static
 823ED498	func	Item::registerItems		Static item registry: about 220 registerItem calls and 210 registerItemBlock calls.	static
+82416438	func	ListTag::getDouble		Entity::load calls it as (list, 0), (list, 1), (list, 2) twice: the three doubles of Pos and then of Motion.
+824164D8	func	ListTag::getFloat		Entity::load calls it as (list, 0), (list, 1) once: the two floats of Rotation (yaw, pitch).
 8247E338	func	MerchantOffer::load		Reads a villager trade: buyB, uses, maxUses, rewardExp (get/contains only). Found by grouping CompoundTag accessor calls by their key strings.
 8247E7F8	func	MerchantOffer::createTag		Writes a villager trade: buy, buyB, sell, uses, maxUses, rewardExp (put-accessors only). Found by grouping CompoundTag accessor calls by their key strings.
 82482498	func	MobEffects::init		Static: stores the 29 registered mob effects in consecutive globals by name (speed, slowness, haste, ...), like Java's MobEffects static fields.	static
