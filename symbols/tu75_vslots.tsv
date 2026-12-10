@@ -140,3 +140,4 @@ Goal	4	start	Never returns a value (64 implementations); follows the three predi
 Goal	5	stop	Never returns a value; shortest of the three (avg 14 lines).
 Goal	6	tick	Never returns a value; longest of the three (avg 54 lines).
 UIScene	6	getMoviePath	Overridden by 72 of 74 scenes; 61 of the decompiled overrides reference their own movie name in full-screen and split-screen variants (FurnaceMenu / FurnaceMenuSplit, ChestMenu / ChestMenuSplit, ...).
+Mob	383	registerGoals	34 of 47 implementations construct two or more AI Goal objects; the slot first exists in Mob, where Java defines registerGoals.
