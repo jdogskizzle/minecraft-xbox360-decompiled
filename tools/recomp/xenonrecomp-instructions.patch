@@ -1,8 +1,58 @@
 diff --git a/XenonRecomp/recompiler.cpp b/XenonRecomp/recompiler.cpp
-index fa91527..264b9e0 100644
+index fa91527..96b8c13 100644
 --- a/XenonRecomp/recompiler.cpp
 +++ b/XenonRecomp/recompiler.cpp
-@@ -1111,6 +1111,173 @@ bool Recompiler::Recompile(
+@@ -420,6 +420,24 @@ bool Recompiler::Recompile(
+             }
+         };
+ 
++    // `if (cond) goto target;`, or a tail call when the target lies outside the function
++    // (counter branches into a neighbouring function, as conditional branches already handle)
++    auto printJumpIf = [&](const std::string& cond, uint32_t target)
++        {
++            if (target < fn.base || target >= fn.base + fn.size)
++            {
++                println("\tif ({}) {{", cond);
++                print("\t");
++                printFunctionCall(target);
++                println("\t\treturn;");
++                println("\t}}");
++            }
++            else
++            {
++                println("\tif ({}) goto loc_{:X};", cond, target);
++            }
++        };
++
+     auto printSetFlushMode = [&](bool enable)
+         {
+             auto newState = enable ? CSRState::VMX : CSRState::FPU;
+@@ -649,7 +667,7 @@ bool Recompiler::Recompile(
+ 
+     case PPC_INST_BDZ:
+         println("\t--{}.u64;", ctr());
+-        println("\tif ({}.u32 == 0) goto loc_{:X};", ctr(), insn.operands[0]);
++        printJumpIf(fmt::format("{}.u32 == 0", ctr()), insn.operands[0]);
+         break;
+ 
+     case PPC_INST_BDZLR:
+@@ -659,13 +677,13 @@ bool Recompiler::Recompile(
+ 
+     case PPC_INST_BDNZ:
+         println("\t--{}.u64;", ctr());
+-        println("\tif ({}.u32 != 0) goto loc_{:X};", ctr(), insn.operands[0]);
++        printJumpIf(fmt::format("{}.u32 != 0", ctr()), insn.operands[0]);
+         break;
+ 
+     case PPC_INST_BDNZF:
+         // NOTE: assuming eq here as a shortcut because all the instructions in the game do that
+         println("\t--{}.u64;", ctr());
+-        println("\tif ({}.u32 != 0 && !{}.eq) goto loc_{:X};", ctr(), cr(insn.operands[0] / 4), insn.operands[1]);
++        printJumpIf(fmt::format("{}.u32 != 0 && !{}.eq", ctr(), cr(insn.operands[0] / 4)), insn.operands[1]);
+         break;
+ 
+     case PPC_INST_BEQ:
+@@ -1111,6 +1129,173 @@ bool Recompiler::Recompile(
          println("{}.u32));", r(insn.operands[2]));
          break;
  
@@ -13,7 +63,7 @@ index fa91527..264b9e0 100644
 +        constexpr std::string_view flags[] = { "lt", "gt", "eq", "so" };
 +        bool zero = insn.opcode->id == PPC_INST_BDZF;
 +        println("\t--{}.u64;", ctr());
-+        println("\tif ({}.u32 {} 0 && {}{}.{}) goto loc_{:X};", ctr(), zero ? "==" : "!=", zero ? "!" : "", cr(insn.operands[0] / 4), flags[insn.operands[0] % 4], insn.operands[1]);
++        printJumpIf(fmt::format("{}.u32 {} 0 && {}{}.{}", ctr(), zero ? "==" : "!=", zero ? "!" : "", cr(insn.operands[0] / 4), flags[insn.operands[0] % 4]), insn.operands[1]);
 +        break;
 +    }
 +
@@ -138,7 +188,7 @@ index fa91527..264b9e0 100644
 +        break;
 +
 +    case PPC_INST_MULHDU:
-+        println("\t{}.u64 = uint64_t((unsigned __int128({}.u64) * unsigned __int128({}.u64)) >> 64);", r(insn.operands[0]), r(insn.operands[1]), r(insn.operands[2]));
++        println("\t{}.u64 = uint64_t(((unsigned __int128)({}.u64) * (unsigned __int128)({}.u64)) >> 64);", r(insn.operands[0]), r(insn.operands[1]), r(insn.operands[2]));
 +        break;
 +
 +    case PPC_INST_FNMADD:
@@ -176,7 +226,7 @@ index fa91527..264b9e0 100644
      case PPC_INST_LHZ:
          print("\t{}.u64 = PPC_LOAD_U16(", r(insn.operands[0]));
          if (insn.operands[2] != 0)
-@@ -1133,6 +1300,7 @@ bool Recompiler::Recompile(
+@@ -1133,6 +1318,7 @@ bool Recompiler::Recompile(
          println("\t{}.s64 = {};", r(insn.operands[0]), int32_t(insn.operands[1] << 16));
          break;
  
@@ -184,7 +234,7 @@ index fa91527..264b9e0 100644
      case PPC_INST_LVEWX:
      case PPC_INST_LVEWX128:
      case PPC_INST_LVX:
-@@ -2088,6 +2256,7 @@ bool Recompiler::Recompile(
+@@ -2088,6 +2274,7 @@ bool Recompiler::Recompile(
          break;
  
      case PPC_INST_VSEL:

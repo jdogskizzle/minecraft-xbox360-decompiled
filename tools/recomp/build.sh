@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds XenonRecomp (fetched into third_party/ by tools/xexpatch/build.sh) in the toolchain
-# container, with the instructions this game uses that upstream does not implement.
+# container, with the instructions this game uses that upstream does not implement, and
+# counter branches (bdz, bdnz...) into a neighbouring function emitted as tail calls.
 set -euo pipefail
 . "$(dirname "$0")/../lib/ghidra_env.sh"
 xr="$root/third_party/XenonRecomp"

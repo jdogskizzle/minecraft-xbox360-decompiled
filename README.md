@@ -141,6 +141,23 @@ recreates them.
    progressive decompilation into rebuildable source.
 3. **Java 1.14 "Village & Pillage"**, then each following release in order.
 
+## Native PC build (feasibility)
+
+A second target, alongside the console: the executable statically recompiled to x86-64 C++
+with [XenonRecomp](https://github.com/hedge-dev/XenonRecomp), on a PC runtime that has yet to
+be written. Everything is generated locally from your copy of the game into
+`$MCX_WORK_DIR/recomp`; nothing derived from it is committed.
+
+| Step | Command | Result for TU75 |
+|---|---|---|
+| Build the recompiler (with `tools/recomp/xenonrecomp-instructions.patch`) | `tools/recomp/build.sh` | adds the 33 instructions this game uses that upstream lacks |
+| Recompile | `tools/recomp/run.sh` | 48,574 functions, 267 jump tables (`switch_tables.py`), no diagnostics |
+| Compile and link against stubs | `tools/recomp/stub_build.sh` | links; `imports.txt` lists the 271 kernel/XAM imports the runtime must provide |
+
+The imports, by area: threads and synchronisation 51, networking and Live 51, system UI and
+profile 30, runtime library 31, graphics 21, saves and content 16, files 16, memory 14,
+audio 13, input 2, other 26. The runtime also needs a Xenos GPU (graphics) implementation.
+
 ## PS4 Edition reference
 
 The PS4 Edition (`CUSA00744`) received updates after the Xbox 360 Edition stopped. Its final
