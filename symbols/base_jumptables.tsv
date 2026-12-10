@@ -1,0 +1,4 @@
+# Jump-table overrides for the base-game build (MCX_TARGET=base), applied by ApplyJumpTables.java.
+# Approximate: every instruction in the range is listed as a possible target.
+function	switch	first	end	comment
+827271D8	8272768C	82727690	82727720	bctr through 0x82727690 + r0 into the code after it; the decompiler resolved r0 to an odd address and failed.

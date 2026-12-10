@@ -90,8 +90,10 @@ MCX_TARGET=base tools/decompile_all.sh
 ```
 
 Current result: 33,036 functions, 683 classes with vtables, 989 constructors and 4,681
-fields recovered; 33,055 of 33,056 functions decompiled. The one failure (`827271D8`) is a
-control-flow target the decompiler computes at an odd address; no decompiler option avoids it.
+fields recovered; all 33,056 functions decompiled. One function (`827271D8`) ends in a
+computed jump into its own code that the decompiler cannot bound; `symbols/base_jumptables.tsv`
+gives it the candidate targets (applied by `ApplyJumpTables.java`; approximate, so its switch may
+show extra cases).
 
 ## Symbol database
 

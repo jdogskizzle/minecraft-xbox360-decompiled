@@ -13,6 +13,9 @@ symbol_steps=()
 if [ "$target_symbols" = 1 ]; then  # the symbol files are for the TU75 build's addresses
     symbol_steps=(-postScript ApplyVslotNames.java "$root/symbols/tu75_vslots.tsv" -postScript ImportSymbols.java "$root/symbols/tu75.tsv")
 fi
+if [ -f "$root/symbols/${MCX_TARGET}_jumptables.tsv" ]; then
+    symbol_steps+=(-postScript ApplyJumpTables.java "$root/symbols/${MCX_TARGET}_jumptables.tsv")
+fi
 run_limited "$root/third_party/ghidra/support/analyzeHeadless" "$proj" MinecraftX360 \
     -import "$xex" -overwrite -loader XEXLoaderWVLoader \
     -scriptPath "$root/tools/ghidra_scripts" -preScript EnableXexAnalyzers.java -postScript RecoverRttiClasses.java "$rtti_out" -postScript RecoverCtorsDtors.java -postScript NameRuntimeHelpers.java "${symbol_steps[@]}" -postScript BuildClassTypes.java -postScript BuildClassLayouts.java -postScript ProgramStats.java \
@@ -22,4 +25,4 @@ if grep -aq 'SCRIPT ERROR' "$proj/headless.out"; then
     grep -a -A3 'SCRIPT ERROR' "$proj/headless.out" >&2
     exit 1
 fi
-grep -ah -E 'rtti:|ctor/dtor:|helpers:|vslots:|symbols:|types:|layouts:|functions=' "$proj/script.log" | tail -11
+grep -ah -E 'rtti:|ctor/dtor:|helpers:|vslots:|symbols:|jumptables:|types:|layouts:|functions=' "$proj/script.log" | tail -11
