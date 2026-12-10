@@ -76,6 +76,23 @@ After each full run it is snapshotted into a separate local git repository in
 added. Set `MCX_DECOMP_HISTORY=0` to skip snapshots. Rerun after the symbol database
 changes to pick up new names.
 
+## Base game
+
+The original base-game executable (2012, version 0.0.0.1) can be analysed and decompiled
+with the same pipeline by setting `MCX_TARGET=base`: the loader decrypts the arcade
+package's `default.xex` directly, and it gets its own Ghidra project (`work/ghidra_base`)
+and output folder (`work/decomp_base`, with its own local snapshot history). The symbol
+database is not applied there, since its addresses and slots are for TU75.
+
+```sh
+MCX_TARGET=base tools/ghidra_analyze.sh
+MCX_TARGET=base tools/decompile_all.sh
+```
+
+Current result: 33,036 functions, 683 classes with vtables, 989 constructors and 4,681
+fields recovered; 33,055 of 33,056 functions decompiled. The one failure (`827271D8`) is a
+control-flow target the decompiler computes at an odd address; no decompiler option avoids it.
+
 ## Symbol database
 
 The decompilation's progress is recorded in two tracked files, which hold names only:

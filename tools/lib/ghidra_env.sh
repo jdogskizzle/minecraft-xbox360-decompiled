@@ -27,3 +27,16 @@ run_limited() {
         -p CPUQuota="$MCX_CPU_QUOTA" -p MemoryMax="$MCX_MEMORY_MAX" -p MemorySwapMax=0 \
         nice -n 19 ionice -c 3 "$@"
 }
+
+# Which build to work on (optional, default tu75):
+#   tu75  the patched TU75 executable; the symbol database in symbols/ applies to it
+#   base  the original base-game executable (encrypted XEX, decrypted by the loader);
+#         kept in its own Ghidra project and output folder, without the TU75 symbol files
+MCX_TARGET="${MCX_TARGET:-tu75}"
+case "$MCX_TARGET" in
+    tu75) target_xex="$work/default_tu75.xex"; target_program="default_tu75.xex"
+          target_project="$work/ghidra"; target_decomp="$work/decomp"; target_symbols=1 ;;
+    base) target_xex="$work/base/default.xex"; target_program="default.xex"
+          target_project="$work/ghidra_base"; target_decomp="$work/decomp_base"; target_symbols=0 ;;
+    *) echo "MCX_TARGET must be tu75 or base" >&2; exit 1 ;;
+esac
