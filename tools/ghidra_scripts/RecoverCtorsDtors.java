@@ -8,7 +8,8 @@
 //     class derived from B, is ~B (followed transitively down the hierarchy)
 //   - any other non-virtual function storing C's vtable is a constructor of C
 // A function storing several vtables (inlined base constructors) belongs to the most
-// derived class among them. Only placeholder names, or vfunc_0 for the virtual
+// derived class among them; when they are unrelated (a helper object built inline), to the
+// class with the deepest hierarchy. Only placeholder names, or vfunc_0 for the virtual
 // destructor, are replaced. Script argument "dry" prints statistics without renaming.
 //@category MCX
 import ghidra.app.script.GhidraScript;
@@ -140,7 +141,21 @@ public class RecoverCtorsDtors extends GhidraScript {
                 if (d != c && !ancestors.getOrDefault(c, Set.of()).contains(d)) { ok = false; break; }
             if (ok) return c;
         }
-        return null;
+        // Unrelated classes: a constructor that also builds a helper object inline (e.g. Vex
+        // writing Vex::VexMoveControl's vtable). Take the class with the deepest hierarchy, if
+        // unique; the object being constructed is far deeper than its helpers.
+        GhidraClass best = null;
+        int bestDepth = -1;
+        boolean tie = false;
+        for (GhidraClass c : cs) {
+            int depth = ancestors.getOrDefault(c, Set.of()).size();
+            if (depth > bestDepth) { best = c; bestDepth = depth; tie = false; }
+            else if (depth == bestDepth) tie = true;
+        }
+        if (tie || best == null) return null;
+        for (GhidraClass d : cs)  // anything related to best must be one of its bases
+            if (d != best && ancestors.getOrDefault(d, Set.of()).contains(best)) return null;
+        return best;
     }
 
     boolean selfOrBase(GhidraClass c, GhidraClass x) {
