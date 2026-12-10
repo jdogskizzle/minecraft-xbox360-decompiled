@@ -49,6 +49,9 @@ void setupThread(GuestThread& t, uint32_t stackSize) {
     store32(t.kthread + KTHREAD_TLS, t.tls);
     store32(t.kthread + KTHREAD_ID, t.id);
     std::memset(&t.ctx, 0, sizeof t.ctx);
+    // the FPSCR emulation caches the host's MXCSR and writes it back on flush-mode changes:
+    // start from the x86 default (all floating-point exceptions masked), never from zero
+    t.ctx.fpscr.csr = 0x1F80;
     t.ctx.r1.u64 = top - 0x100;                    // leave a small red zone at the top
     t.ctx.r13.u64 = t.pcr;
     std::lock_guard g(registryLock);
