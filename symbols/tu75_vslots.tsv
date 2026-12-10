@@ -159,3 +159,5 @@ Enchantment	4	getMinCost	Where constant, returns Java's minimum enchanting cost:
 Enchantment	5	getMaxCost	Where constant, returns 50 for Curse of Binding, Curse of Vanishing, Infinity and Channeling, Java's maximum enchanting cost for them.
 Particle	4	tick	Implemented by 36 particle classes; takes no parameters in 29 of them (Java's Particle.tick).
 Particle	5	render	Implemented by 26 particle classes with 7-8 parameters, several floats, and the most floating-point work: Java's render(buffer, camera entity, partial ticks, five rotation values).
+EntityRenderer	4	render	42 implementations, long (avg 101 lines); 32 take exactly 6 parameters, often floats/doubles: Java's render(entity, x, y, z, yaw, partialTicks).
+EntityRenderer	12	getTextureLocation	Implemented by 79 of the 89 renderer classes (abstract in Java), short (avg 17 lines), with the entity as the only recovered parameter.
