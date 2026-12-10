@@ -45,6 +45,7 @@ third_party/ghidra/ghidraRun       # open work/ghidra/MinecraftX360.gpr interact
 | Name virtual slots | `tools/ghidra_scripts/ApplyVslotNames.java` | Applies `symbols/tu75_vslots.tsv`: a name for a base class's vtable slot renames that slot in the class and every override |
 | Apply symbol database | `tools/ghidra_scripts/ImportSymbols.java` | Applies `symbols/tu75.tsv`, so hand-identified names and signatures take precedence over generated ones |
 | Class and vtable types | `tools/ghidra_scripts/BuildClassTypes.java` | A `<Class>_vtbl` structure per class with a field per slot named after its function, a `vtbl` pointer at offset 0 of each class structure, and the `__thiscall` convention on methods with default signatures so `this` is typed (needs the prototype added by `tools/cspec/add_thiscall.py`, run by `setup_ghidra.sh`) |
+| Class layouts | `tools/ghidra_scripts/BuildClassLayouts.java` | Decompiles every method and records the offsets and sizes it accesses through `this` (Ghidra's FillOutStructureHelper); each class structure gets the majority-size field at each offset, including the observations of its offset-0 bases. On TU75: 46,762 fields in 3,124 classes, and raw `(this + 0x…)` accesses in the decompiled output drop from 12,456 to 30 |
 
 Current result for TU75: 43,490 functions, 3,439 classes, 3,701 vtables, 16,536 virtual
 functions attributed to their class (244 left unassigned because the linker folded identical
