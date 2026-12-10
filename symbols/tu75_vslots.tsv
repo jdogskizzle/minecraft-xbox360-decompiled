@@ -164,3 +164,5 @@ EntityRenderer	12	getTextureLocation	Implemented by 79 of the 89 renderer classe
 Command	1	getId	Each of the 16 command classes returns a different constant here: a per-command identifier.
 Command	2	getPermissionLevel	Returns 2 in 12 commands and 0 in 2, the pattern of Java's required permission level.
 Command	3	execute	Implemented by all 16 commands, long (avg 59 lines), no return value: the command's action.
+AbstractContainerMenu	12	quickMoveStack	15 implementations, the longest container method (avg 174 lines); 13 take exactly three arguments and return void: quickMoveStack(player, slotIndex) with its shared_ptr<ItemInstance> result returned through a hidden pointer.
+AbstractContainerMenu	21	stillValid	All 15 implementations take exactly one argument (the player) and return a value, short (avg 22 lines), six visibly true/false.
