@@ -1,5 +1,21 @@
+diff --git a/XenonAnalyse/function.cpp b/XenonAnalyse/function.cpp
+index 34add40..6d42b4e 100644
+--- a/XenonAnalyse/function.cpp
++++ b/XenonAnalyse/function.cpp
+@@ -180,8 +180,9 @@ Function Function::Analyze(const void* code, size_t size, size_t base)
+                 }
+                 else if (op == PPC_OP_CTR)
+                 {
+-                    // 5th bit of BO tells cpu to ignore the counter, which is a blr/bctr otherwise it's conditional
+-                    const bool conditional = !(PPC_BO(instruction) & 0x10);
++                    // a blr/bctr is unconditional only when BO ignores both the condition (0x10) and
++                    // the counter (0x04); bdzlr/bdnzlr (BO 0x12/0x10) still depend on the counter
++                    const bool conditional = (PPC_BO(instruction) & 0x14) != 0x14;
+                     if (conditional)
+                     {
+                         // right block's just going to return
 diff --git a/XenonRecomp/recompiler.cpp b/XenonRecomp/recompiler.cpp
-index fa91527..96b8c13 100644
+index fa91527..c4caf0b 100644
 --- a/XenonRecomp/recompiler.cpp
 +++ b/XenonRecomp/recompiler.cpp
 @@ -420,6 +420,24 @@ bool Recompiler::Recompile(
@@ -52,7 +68,36 @@ index fa91527..96b8c13 100644
          break;
  
      case PPC_INST_BEQ:
-@@ -1111,6 +1129,173 @@ bool Recompiler::Recompile(
+@@ -827,23 +845,24 @@ bool Recompiler::Recompile(
+         break;
+ 
+     case PPC_INST_DIVD:
+-        println("\t{}.s64 = {}.s64 / {}.s64;", r(insn.operands[0]), r(insn.operands[1]), r(insn.operands[2]));
++        // PowerPC divides never trap: x / 0 gives 0 here, and MIN / -1 wraps to MIN
++        println("\t{0}.s64 = {2}.s64 == 0 ? 0 : ({1}.s64 == INT64_MIN && {2}.s64 == -1) ? INT64_MIN : {1}.s64 / {2}.s64;", r(insn.operands[0]), r(insn.operands[1]), r(insn.operands[2]));
+         break;
+ 
+     case PPC_INST_DIVDU:
+-        println("\t{}.u64 = {}.u64 / {}.u64;", r(insn.operands[0]), r(insn.operands[1]), r(insn.operands[2]));
++        println("\t{0}.u64 = {2}.u64 == 0 ? 0 : {1}.u64 / {2}.u64;", r(insn.operands[0]), r(insn.operands[1]), r(insn.operands[2]));
+         if (strchr(insn.opcode->name, '.'))
+             println("\t{}.compare<int32_t>({}.s32, 0, {});", cr(0), r(insn.operands[0]), xer());
+         break;
+ 
+     case PPC_INST_DIVW:
+-        println("\t{}.s32 = {}.s32 / {}.s32;", r(insn.operands[0]), r(insn.operands[1]), r(insn.operands[2]));
++        println("\t{0}.s32 = {2}.s32 == 0 ? 0 : ({1}.s32 == INT32_MIN && {2}.s32 == -1) ? INT32_MIN : {1}.s32 / {2}.s32;", r(insn.operands[0]), r(insn.operands[1]), r(insn.operands[2]));
+         if (strchr(insn.opcode->name, '.'))
+             println("\t{}.compare<int32_t>({}.s32, 0, {});", cr(0), r(insn.operands[0]), xer());
+         break;
+ 
+     case PPC_INST_DIVWU:
+-        println("\t{}.u32 = {}.u32 / {}.u32;", r(insn.operands[0]), r(insn.operands[1]), r(insn.operands[2]));
++        println("\t{0}.u32 = {2}.u32 == 0 ? 0 : {1}.u32 / {2}.u32;", r(insn.operands[0]), r(insn.operands[1]), r(insn.operands[2]));
+         if (strchr(insn.opcode->name, '.'))
+             println("\t{}.compare<int32_t>({}.s32, 0, {});", cr(0), r(insn.operands[0]), xer());
+         break;
+@@ -1111,6 +1130,173 @@ bool Recompiler::Recompile(
          println("{}.u32));", r(insn.operands[2]));
          break;
  
@@ -226,7 +271,7 @@ index fa91527..96b8c13 100644
      case PPC_INST_LHZ:
          print("\t{}.u64 = PPC_LOAD_U16(", r(insn.operands[0]));
          if (insn.operands[2] != 0)
-@@ -1133,6 +1318,7 @@ bool Recompiler::Recompile(
+@@ -1133,6 +1319,7 @@ bool Recompiler::Recompile(
          println("\t{}.s64 = {};", r(insn.operands[0]), int32_t(insn.operands[1] << 16));
          break;
  
@@ -234,7 +279,16 @@ index fa91527..96b8c13 100644
      case PPC_INST_LVEWX:
      case PPC_INST_LVEWX128:
      case PPC_INST_LVX:
-@@ -2088,6 +2274,7 @@ bool Recompiler::Recompile(
+@@ -1260,7 +1447,7 @@ bool Recompiler::Recompile(
+         break;
+ 
+     case PPC_INST_MFTB:
+-        println("\t{}.u64 = __rdtsc();", r(insn.operands[0]));
++        println("\t{}.u64 = PPC_QUERY_TIMEBASE();", r(insn.operands[0]));
+         break;
+ 
+     case PPC_INST_MR:
+@@ -2088,6 +2275,7 @@ bool Recompiler::Recompile(
          break;
  
      case PPC_INST_VSEL:
@@ -242,3 +296,20 @@ index fa91527..96b8c13 100644
          println("\tsimde_mm_store_si128((simde__m128i*){}.u8, simde_mm_or_si128(simde_mm_andnot_si128(simde_mm_load_si128((simde__m128i*){}.u8), simde_mm_load_si128((simde__m128i*){}.u8)), simde_mm_and_si128(simde_mm_load_si128((simde__m128i*){}.u8), simde_mm_load_si128((simde__m128i*){}.u8))));", v(insn.operands[0]), v(insn.operands[3]), v(insn.operands[1]), v(insn.operands[3]), v(insn.operands[2]));
          break;
  
+diff --git a/XenonUtils/ppc_context.h b/XenonUtils/ppc_context.h
+index 31a86cd..218118a 100644
+--- a/XenonUtils/ppc_context.h
++++ b/XenonUtils/ppc_context.h
+@@ -24,6 +24,12 @@
+ #define PPC_JOIN(x, y) x##y
+ #define PPC_XSTRINGIFY(x) #x
+ #define PPC_STRINGIFY(x) PPC_XSTRINGIFY(x)
++// mftb: the host provides the guest timebase (the console's ticks at 50 MHz)
++#ifndef PPC_QUERY_TIMEBASE
++uint64_t PPCQueryTimebase();
++#define PPC_QUERY_TIMEBASE() PPCQueryTimebase()
++#endif
++
+ #define PPC_FUNC(x) void x(PPCContext& __restrict ctx, uint8_t* base)
+ #define PPC_FUNC_IMPL(x) extern "C" PPC_FUNC(x)
+ #define PPC_EXTERN_FUNC(x) extern PPC_FUNC(x)

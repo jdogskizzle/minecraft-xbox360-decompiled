@@ -1,0 +1,51 @@
+// Shared helpers for the PC runtime: guest memory access, allocation and calls into
+// recompiled code. Guest addresses are 32-bit offsets into one 4 GB host mapping (g_base);
+// guest data is big-endian.
+#pragma once
+#include <ppc_recomp_shared.h>
+#include <cstdint>
+#include <cstdio>
+
+namespace mcx {
+
+extern uint8_t* g_base;
+
+template <class T = uint8_t> inline T* ptr(uint32_t a) { return reinterpret_cast<T*>(g_base + a); }
+inline uint32_t addr(const void* p) { return uint32_t(static_cast<const uint8_t*>(p) - g_base); }
+
+inline uint8_t load8(uint32_t a) { return *ptr(a); }
+inline uint16_t load16(uint32_t a) { return __builtin_bswap16(*ptr<uint16_t>(a)); }
+inline uint32_t load32(uint32_t a) { return __builtin_bswap32(*ptr<uint32_t>(a)); }
+inline uint64_t load64(uint32_t a) { return __builtin_bswap64(*ptr<uint64_t>(a)); }
+inline void store8(uint32_t a, uint8_t v) { *ptr(a) = v; }
+inline void store16(uint32_t a, uint16_t v) { *ptr<uint16_t>(a) = __builtin_bswap16(v); }
+inline void store32(uint32_t a, uint32_t v) { *ptr<uint32_t>(a) = __builtin_bswap32(v); }
+inline void store64(uint32_t a, uint64_t v) { *ptr<uint64_t>(a) = __builtin_bswap64(v); }
+
+// Guest heaps: "virtual" for ordinary allocations, "physical" for memory the game hands to
+// the GPU or audio hardware (MmAllocatePhysicalMemory). Returned blocks are zeroed.
+void memoryInit();
+uint32_t alloc(uint32_t size, uint32_t align = 16, bool physical = false);
+void free(uint32_t a);
+uint32_t allocSize(uint32_t a);
+// The heap block containing guest address a (linear scan: for queries, not hot paths).
+bool allocContaining(uint32_t a, uint32_t& base, uint32_t& size);
+
+// NTSTATUS / Win32 codes the imports return
+constexpr uint32_t STATUS_SUCCESS = 0, STATUS_UNSUCCESSFUL = 0xC0000001, STATUS_NO_MEMORY = 0xC0000017,
+                   STATUS_OBJECT_NAME_NOT_FOUND = 0xC0000034, STATUS_NOT_IMPLEMENTED = 0xC0000002;
+
+// A resource section of the executable (XexGetModuleSection), e.g. "media".
+bool moduleResource(const char* name, uint32_t& address, uint32_t& size);
+
+// Call a guest function by address (through the recompiled function table).
+void call(PPCContext& ctx, uint32_t guestFunction);
+
+[[noreturn]] void fatal(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+void log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+
+} // namespace mcx
+
+// Defines the implementation of a kernel/XAM import (overriding the generated weak stub).
+// Arguments arrive in ctx.r3..r10; the result goes in ctx.r3.
+#define MCX_IMPORT(name) PPC_FUNC(__imp__##name)

@@ -175,7 +175,7 @@ address	kind	name	signature	comment	flags
 82B606E0	func	crt_endthread		Ends the current thread: calls a cleanup routine, then ExTerminateThread.	noreturn
 82B8E638	func	operator_delete	void operator_delete(void * p)	Stub jumping to free; called by every scalar deleting destructor (4390 callers).
 82B8E6F0	func	operator_delete_array	void operator_delete_array(void * p)	Second stub to free; called by vector deleting destructors.
-82B8E8B0	func	memmove		Three arguments, compares source and destination, copies backwards when they overlap, returns the destination (820 callers).
+82B8E8B0	func	memcpy		Three arguments, copies forwards only (no overlap handling; verified by the PC runtime self-test), returns the destination (820 callers).
 82B8EEA0	func	wcslen
 82B8F2A0	func	floor		Truncates, subtracts 1 for negative fractions, passes through values too large to have a fraction.
 82B8FCC0	func	free	void free(void * p)	CRT heap free: takes the heap critical section, may release pages with NtFreeVirtualMemory.

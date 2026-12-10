@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Runs the PC build (tools/recomp/build_runtime.sh) on TU75 in the toolchain container, under
+# the CPU/memory caps and a time limit. The game's files are unpacked on first use from your
+# packages: the base game (arcade package) into $MCX_WORK_DIR/base_files and the title update
+# into $MCX_WORK_DIR/tu75_files; $MCX_WORK_DIR/userdata is the writable user directory.
+# usage: run_game.sh [seconds (default 60)]
+set -euo pipefail
+. "$(dirname "$0")/../lib/ghidra_env.sh"
+: "${MCX_GAME_DIR:?set MCX_GAME_DIR in config.env}"
+: "${MCX_TU_PACKAGE:?set MCX_TU_PACKAGE in config.env}"
+out="$work/recomp"
+if [ ! -d "$work/base_files" ]; then
+    pkgs=("$MCX_GAME_DIR"/Content/0000000000000000/584111F7/000D0000/*)
+    [ ${#pkgs[@]} -eq 1 ] || { echo "expected one game package in $MCX_GAME_DIR/Content/.../584111F7/000D0000" >&2; exit 1; }
+    python3 -I "$root/tools/stfs.py" extract "${pkgs[0]}" "$work/base_files" > /dev/null
+fi
+if [ ! -d "$work/tu75_files" ]; then
+    python3 -I "$root/tools/stfs.py" extract "$MCX_TU_PACKAGE" "$work/tu75_files" > /dev/null
+    rm -f "$work/tu75_files/default.xexp"
+fi
+mkdir -p "$work/userdata"
+docker run --rm --cpus="$(( ${MCX_CPU_QUOTA%\%} / 100 ))" --memory="$MCX_MEMORY_MAX" -u "$(id -u):$(id -g)" \
+    -v "$work:$work" -e MCX_TRACE_FS -e MCX_SELFTEST -w "$out" mcx-toolchain \
+    timeout --signal=INT "${1:-60}" ./mcx "$work/default_tu75.xex" "$work/base_files" "$work/tu75_files" "$work/userdata"

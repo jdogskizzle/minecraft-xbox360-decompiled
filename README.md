@@ -141,22 +141,27 @@ recreates them.
    progressive decompilation into rebuildable source.
 3. **Java 1.14 "Village & Pillage"**, then each following release in order.
 
-## Native PC build (feasibility)
+## Native PC build (in progress)
 
 A second target, alongside the console: the executable statically recompiled to x86-64 C++
-with [XenonRecomp](https://github.com/hedge-dev/XenonRecomp), on a PC runtime that has yet to
-be written. Everything is generated locally from your copy of the game into
-`$MCX_WORK_DIR/recomp`; nothing derived from it is committed.
+with [XenonRecomp](https://github.com/hedge-dev/XenonRecomp), running on a PC runtime
+(`runtime/`) that implements the console's kernel and system calls. Everything derived from
+the game is generated locally from your own packages into `$MCX_WORK_DIR`; nothing of it is
+committed.
 
-| Step | Command | Result for TU75 |
+| Step | Command | Notes |
 |---|---|---|
-| Build the recompiler (with `tools/recomp/xenonrecomp-instructions.patch`) | `tools/recomp/build.sh` | adds the 33 instructions this game uses that upstream lacks |
-| Recompile | `tools/recomp/run.sh` | 48,574 functions, 267 jump tables (`switch_tables.py`), no diagnostics |
-| Compile and link against stubs | `tools/recomp/stub_build.sh` | links; `imports.txt` lists the 271 kernel/XAM imports the runtime must provide |
+| Build the recompiler | `tools/recomp/build.sh` | applies `tools/recomp/xenonrecomp-instructions.patch`: 33 instructions this game uses that upstream lacks, non-trapping divides, counter branches into neighbouring functions as tail calls, conditional returns (`bdzlr`) no longer ending a function, `mftb` on a 50 MHz guest timebase |
+| Recompile | `tools/recomp/run.sh` | 267 jump tables found by `switch_tables.py` (XenonAnalyse's patterns match none of this game's), explicit bounds for switch functions without `.pdata` |
+| Build the PC executable | `tools/recomp/build_runtime.sh` | the runtime plus weak stubs for imports it does not implement yet (each logs its first call); `imports.txt` lists all 271 |
+| Run | `tools/recomp/run_game.sh [seconds]` | unpacks the base game and title update files on first use; `MCX_SELFTEST=1` checks recompiled library routines, `MCX_TRACE_FS=1` logs file access |
 
-The imports, by area: threads and synchronisation 51, networking and Live 51, system UI and
-profile 30, runtime library 31, graphics 21, saves and content 16, files 16, memory 14,
-audio 13, input 2, other 26. The runtime also needs a Xenos GPU (graphics) implementation.
+The runtime so far: guest memory and heaps, the loader (image, function table, import
+variables, resources), threads, TLS, kernel objects and waits, critical sections, files (base
+game with the title update's files layered over it, case-insensitive, writable user data),
+time, strings, notifications, profile setting defaults. Startup runs through the CRT, the
+display, audio and network setup and the loading of fonts, models and textures. Graphics (a
+Xenos GPU implementation), audio output, input and saves are still to come.
 
 ## PS4 Edition reference
 
