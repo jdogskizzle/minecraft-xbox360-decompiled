@@ -184,3 +184,6 @@ Entity	165	setYHeadRot	Entity::load calls it right after reading Rotation, befor
 Entity	166	setYBodyRot	Entity::load calls it right after slot 165, following the Rotation read.
 Entity	187	setCustomName	Entity::load calls it right after reading the CustomName string.
 Entity	190	setCustomNameVisible	Entity::load calls it right after reading the CustomNameVisible boolean.
+LivingEntity	293	setHealth	LivingEntity::readAdditionalSaveData calls it right after reading the Health float.
+LivingEntity	361	setAbsorptionAmount	LivingEntity::readAdditionalSaveData calls it right after reading the AbsorptionAmount float.
+Player	387	setScore	Player::readAdditionalSaveData calls it right after reading the Score int.
