@@ -81,8 +81,9 @@ changes to pick up new names.
 The decompilation's progress is recorded in two tracked files, which hold names only:
 
 - `symbols/tu75.tsv`: one line per identified function or label (address, kind,
-  `Namespace::name`, optional C signature, note, optional flags such as `noreturn`, which
-  also repairs the false fall-through after calls to that function).
+  `Namespace::name`, optional C signature, note, optional flags: `noreturn`, which
+  also repairs the false fall-through after calls to that function, and `static`, which keeps
+  a static member function from being given a `this` parameter).
 - `symbols/tu75_vslots.tsv`: names for virtual-function slots of base classes, applied to
   the whole hierarchy.
 

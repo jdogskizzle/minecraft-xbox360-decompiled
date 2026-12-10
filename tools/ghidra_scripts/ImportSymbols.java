@@ -1,7 +1,7 @@
 // Applies the hand-made symbol database (symbols/*.tsv) to the program.
 // Columns: address, kind (func | label), name (Namespace::Name, '::' separated), signature
 // (optional C prototype; the function's name in it is ignored), comment (optional, becomes
-// the plate comment), flags (optional, comma separated: noreturn). Lines starting with '#'
+// the plate comment), flags (optional, comma separated: noreturn, static). Lines starting with '#'
 // and blank lines are skipped. For noreturn functions the false fall-through after every call
 // to them is cleared and the callers' bodies are repaired.
 // Names from the database win over analysis names; namespaces that already exist as classes
@@ -89,6 +89,11 @@ public class ImportSymbols extends GhidraScript {
                             if (new ApplyFunctionSignatureCmd(a, def, SourceType.USER_DEFINED).applyTo(currentProgram, monitor)) sigs++;
                             else throw new IllegalStateException("signature not applied: " + sig);
                             f.setName(name, SourceType.USER_DEFINED);
+                        }
+                        if (flags.contains("static")) {
+                            // static member: no `this`; BuildClassTypes leaves tagged functions alone
+                            f.addTag("STATIC");
+                            if ("__thiscall".equals(f.getCallingConventionName())) f.setCallingConvention("__stdcall");
                         }
                         if (flags.contains("noreturn")) {
                             f.setNoReturn(true);

@@ -89,6 +89,7 @@ public class BuildClassTypes extends GhidraScript {
                 if (s.getSymbolType() != SymbolType.FUNCTION) continue;
                 Function f = (Function) s.getObject();
                 if (f.getSignatureSource() != SourceType.DEFAULT) continue;
+                if (f.getTags().stream().anyMatch(t -> t.getName().equals("STATIC"))) continue;  // static member
                 if ("__thiscall".equals(f.getCallingConventionName())) continue;
                 f.setCallingConvention("__thiscall");
                 thiscalls++;

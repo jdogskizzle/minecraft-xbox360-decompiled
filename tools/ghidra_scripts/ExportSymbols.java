@@ -31,7 +31,10 @@ public class ExportSymbols extends GhidraScript {
             if (t == SymbolType.FUNCTION) {
                 Function f = (Function) s.getObject();
                 if (f.getSignatureSource() == SourceType.USER_DEFINED) sig = f.getSignature().getPrototypeString();
-                if (f.hasNoReturn()) flags = "noreturn";
+                List<String> fl = new ArrayList<>();
+                if (f.hasNoReturn()) fl.add("noreturn");
+                if (f.getTags().stream().anyMatch(t -> t.getName().equals("STATIC"))) fl.add("static");
+                flags = String.join(",", fl);
             }
             String comment = oneLine(getPlateComment(s.getAddress()));
             rows.put(s.getAddress().getOffset() * 2 + (t == SymbolType.FUNCTION ? 0 : 1),

@@ -11,9 +11,9 @@ address	kind	name	signature	comment	flags
 82228648	func	std::wstring::assign		assign(const wchar_t*, size_t); called by the wstring(const wchar_t*) constructor with wcslen's result.
 8222B130	func	std::wstring::assign_cstr		assign(const wchar_t*): wcslen, then std::wstring::assign(s, len).
 8222B530	func	std::wstring::wstring		wstring(const wchar_t*): zero-initialises, then assign(s, wcslen(s)).
-82230810	func	Block::getId		Static: id of a block; used by Item::registerItemBlock.
-82231858	func	Block::registerBlock		registerBlock(int id, const wstring& name, Block*): builds a ResourceLocation from the name and calls the block registry's registerMapping (vtable +0x14). IDs match Java's (75/76 = unlit/lit redstone torch).
-8225D368	func	Block::registerBlocks		Static block registry: constructs every block, chains its setters (setSoundType, setDestroyTime, setIconName, ...) and calls Block::registerBlock with Java-compatible ids. Largest function in the game (64 KB).
+82230810	func	Block::getId		Static: id of a block; used by Item::registerItemBlock.	static
+82231858	func	Block::registerBlock		registerBlock(int id, const wstring& name, Block*): builds a ResourceLocation from the name and calls the block registry's registerMapping (vtable +0x14). IDs match Java's (75/76 = unlit/lit redstone torch).	static
+8225D368	func	Block::registerBlocks		Static block registry: constructs every block, chains its setters (setSoundType, setDestroyTime, setIconName, ...) and calls Block::registerBlock with Java-compatible ids. Largest function in the game (64 KB).	static
 822EA2A0	func	CompoundTag::contains		Key-presence test before reading ActiveEffects, Attributes, CustomName, Health and Tags (the keys Java checks with hasKey). Identified from the entity save/load key strings.
 822F5E98	func	CompoundTag::put		Stores a sub-tag: used for ActiveEffects and Tags when saving. Identified from the entity save/load key strings.
 822F5FC8	func	CompoundTag::putShort		Used to save DeathTime, Fire and HurtTime (shorts in Java). Identified from the entity save/load key strings.
@@ -25,8 +25,8 @@ address	kind	name	signature	comment	flags
 822F6590	func	CompoundTag::getInt		Used to load PortalCooldown. Identified from the entity save/load key strings.
 822F6670	func	CompoundTag::getFloat		Used to load FallDistance and Health. Identified from the entity save/load key strings.
 822F6760	func	CompoundTag::getString		Used to load CustomName. Identified from the entity save/load key strings.
-8232E080	func	Boat::create		Static factory passed to EntityList::register (entity id 41); constructs a Boat.
-8232E148	func	ItemFrame::create		Static factory passed to EntityList::register (entity id 18); constructs a ItemFrame.
+8232E080	func	Boat::create		Static factory passed to EntityList::register (entity id 41); constructs a Boat.	static
+8232E148	func	ItemFrame::create		Static factory passed to EntityList::register (entity id 18); constructs a ItemFrame.	static
 82331160	func	Entity::newDoubleList		Builds the list saved under Motion (doubles in Java). Identified from the entity save/load key strings.
 82331250	func	Entity::newFloatList		Builds the list saved under Rotation (floats in Java). Identified from the entity save/load key strings.
 82351FC8	func	EndDragonFight::saveData		Writes DragonKilled, DragonUUID, ExitPortalLocation, Gateways, IsRespawning, PreviouslyKilled (put-accessors only). Found by grouping CompoundTag accessor calls by their key strings.
@@ -35,105 +35,105 @@ address	kind	name	signature	comment	flags
 8236F1C0	func	EntityList::addSpawnInfo		Creates the spawn-egg info (0x60 bytes, with the egg colours) for an entity name and stores it in the egg table at 82C6B534.
 823716B0	func	EntityList::register		register(factory, int id, name, type flags, old name): adds the entity to the registry at 82C6B47C (vtable +4) and the factory map; ids match Java's.
 82371898	func	EntityList::init		Static entity registry: 91 EntityList::register calls (each passing the class's static create function) and 51 addSpawnInfo calls.
-82376230	func	Shulker::create		Static factory passed to EntityList::register (entity id 69); constructs a Shulker.
-823763C8	func	Painting::create		Static factory passed to EntityList::register (entity id 9); constructs a Painting.
-82376420	func	LeashFenceKnotEntity::create		Static factory passed to EntityList::register (entity id 8); constructs a LeashFenceKnotEntity.
-82376478	func	Creeper::create		Static factory passed to EntityList::register (entity id 50); constructs a Creeper.
-823764D0	func	Ghast::create		Static factory passed to EntityList::register (entity id 56); constructs a Ghast.
-82376528	func	Giant::create		Static factory passed to EntityList::register (entity id 53); constructs a Giant.
-82376580	func	Zombie::create		Static factory passed to EntityList::register (entity id 54); constructs a Zombie.
-823765D8	func	PigZombie::create		Static factory passed to EntityList::register (entity id 57); constructs a PigZombie.
-82376630	func	Skeleton::create		Static factory passed to EntityList::register (entity id 51); constructs a Skeleton.
-82376688	func	Slime::create		Static factory passed to EntityList::register (entity id 55); constructs a Slime.
-823766E0	func	Spider::create		Static factory passed to EntityList::register (entity id 52); constructs a Spider.
-82376738	func	CaveSpider::create		Static factory passed to EntityList::register (entity id 59); constructs a CaveSpider.
-82376790	func	Silverfish::create		Static factory passed to EntityList::register (entity id 60); constructs a Silverfish.
-823767E8	func	Blaze::create		Static factory passed to EntityList::register (entity id 61); constructs a Blaze.
-82376840	func	Witch::create		Static factory passed to EntityList::register (entity id 66); constructs a Witch.
-82376898	func	Guardian::create		Static factory passed to EntityList::register (entity id 68); constructs a Guardian.
-823768F8	func	ElderGuardian::create		Static factory passed to EntityList::register (entity id 4); constructs a ElderGuardian.
-82376950	func	Husk::create		Static factory passed to EntityList::register (entity id 23); constructs a Husk.
-823769A8	func	Sheep::create		Static factory passed to EntityList::register (entity id 91); constructs a Sheep.
-82376A00	func	Vex::create		Static factory passed to EntityList::register (entity id 35); constructs a Vex.
-82376A58	func	Stray::create		Static factory passed to EntityList::register (entity id 6); constructs a Stray.
-82376AB0	func	VindicationIllager::create		Static factory passed to EntityList::register (entity id 36); constructs a VindicationIllager.
-82376B08	func	WitherSkeleton::create		Static factory passed to EntityList::register (entity id 5); constructs a WitherSkeleton.
-82376B60	func	ZombieVillager::create		Static factory passed to EntityList::register (entity id 27); constructs a ZombieVillager.
-82376BB8	func	SkeletonHorse::create		Static factory passed to EntityList::register (entity id 28); constructs a SkeletonHorse.
-82376C10	func	ZombieHorse::create		Static factory passed to EntityList::register (entity id 29); constructs a ZombieHorse.
-82376C68	func	Drowned::create		Static factory passed to EntityList::register (entity id 111); constructs a Drowned.
-82376CC0	func	Snowball::create		Static factory passed to EntityList::register (entity id 11); constructs a Snowball.
-82376D18	func	ThrownEgg::create		Static factory passed to EntityList::register (entity id 7); constructs a ThrownEgg.
-82376D70	func	SmallFireball::create		Static factory passed to EntityList::register (entity id 13); constructs a SmallFireball.
-82376DC8	func	ThrownEnderpearl::create		Static factory passed to EntityList::register (entity id 14); constructs a ThrownEnderpearl.
-82376E20	func	ThrownPotion::create		Static factory passed to EntityList::register (entity id 16); constructs a ThrownPotion.
-82376E78	func	ThrownExpBottle::create		Static factory passed to EntityList::register (entity id 17); constructs a ThrownExpBottle.
-82376ED0	func	DragonFireball::create		Static factory passed to EntityList::register (entity id 26); constructs a DragonFireball.
-82376F28	func	LargeFireball::create		Static factory passed to EntityList::register (entity id 12); constructs a LargeFireball.
-82376F80	func	WitherSkull::create		Static factory passed to EntityList::register (entity id 19); constructs a WitherSkull.
-82376FD8	func	ShulkerBullet::create		Static factory passed to EntityList::register (entity id 25); constructs a ShulkerBullet.
-82377030	func	SpectralArrow::create		Static factory passed to EntityList::register (entity id 24); constructs a SpectralArrow.
-82377088	func	TippableArrow::create		Static factory passed to EntityList::register (entity id 10); constructs a TippableArrow.
-823770E0	func	LlamaSpit::create		Static factory passed to EntityList::register (entity id 104); constructs a LlamaSpit.
-82377138	func	AreaEffectCloud::create		Static factory passed to EntityList::register (entity id 3); constructs a AreaEffectCloud.
-82377190	func	ItemEntity::create		Static factory passed to EntityList::register (entity id 1); constructs a ItemEntity.
-823771E8	func	MinecartTNT::create		Static factory passed to EntityList::register (entity id 45); constructs a MinecartTNT.
-82377240	func	PrimedTnt::create		Static factory passed to EntityList::register (entity id 20); constructs a PrimedTnt.
-82377298	func	WitherBoss::create		Static factory passed to EntityList::register (entity id 64); constructs a WitherBoss.
-823772F0	func	ArmorStand::create		Static factory passed to EntityList::register (entity id 30); constructs a ArmorStand.
-82377348	func	PolarBear::create		Static factory passed to EntityList::register (entity id 102); constructs a PolarBear.
-823773A0	func	MagmaCube::create		Static factory passed to EntityList::register (entity id 62); constructs a MagmaCube.
-823773F8	func	MinecartChest::create		Static factory passed to EntityList::register (entity id 43); constructs a MinecartChest.
-82377458	func	MinecartFurnace::create		Static factory passed to EntityList::register (entity id 44); constructs a MinecartFurnace.
-823774B0	func	MinecartHopper::create		Static factory passed to EntityList::register (entity id 46); constructs a MinecartHopper.
-82377510	func	MinecartRideable::create		Static factory passed to EntityList::register (entity id 42); constructs a MinecartRideable.
-82377568	func	MinecartSpawner::create		Static factory passed to EntityList::register (entity id 47); constructs a MinecartSpawner.
-823775C0	func	IllusionIllager::create		Static factory passed to EntityList::register (entity id 37); constructs a IllusionIllager.
-82377618	func	Parrot::create		Static factory passed to EntityList::register (entity id 105); constructs a Parrot.
-82377670	func	Salmon::create		Static factory passed to EntityList::register (entity id 109); constructs a Salmon.
-823776C8	func	Pufferfish::create		Static factory passed to EntityList::register (entity id 108); constructs a Pufferfish.
-82377720	func	TropicalFish::create		Static factory passed to EntityList::register (entity id 106); constructs a TropicalFish.
-82377778	func	Turtle::create		Static factory passed to EntityList::register (entity id 110); constructs a Turtle.
-823777D0	func	Phantom::create		Static factory passed to EntityList::register (entity id 112); constructs a Phantom.
-82377828	func	Bat::create		Static factory passed to EntityList::register (entity id 65); constructs a Bat.
-82377880	func	Chicken::create		Static factory passed to EntityList::register (entity id 93); constructs a Chicken.
-823778D8	func	Cow::create		Static factory passed to EntityList::register (entity id 92); constructs a Cow.
-82377938	func	Pig::create		Static factory passed to EntityList::register (entity id 90); constructs a Pig.
-82377990	func	Squid::create		Static factory passed to EntityList::register (entity id 94); constructs a Squid.
-823779E8	func	Wolf::create		Static factory passed to EntityList::register (entity id 95); constructs a Wolf.
-82377A40	func	MushroomCow::create		Static factory passed to EntityList::register (entity id 96); constructs a MushroomCow.
-82377A98	func	SnowMan::create		Static factory passed to EntityList::register (entity id 97); constructs a SnowMan.
-82377AF0	func	Ocelot::create		Static factory passed to EntityList::register (entity id 98); constructs a Ocelot.
-82377B48	func	VillagerGolem::create		Static factory passed to EntityList::register (entity id 99); constructs a VillagerGolem.
-82377BA0	func	Horse::create		Static factory passed to EntityList::register (entity id 100); constructs a Horse.
-82377BF8	func	Rabbit::create		Static factory passed to EntityList::register (entity id 101); constructs a Rabbit.
-82377C50	func	Donkey::create		Static factory passed to EntityList::register (entity id 31); constructs a Donkey.
-82377CA8	func	Mule::create		Static factory passed to EntityList::register (entity id 32); constructs a Mule.
-82377D00	func	Llama::create		Static factory passed to EntityList::register (entity id 103); constructs a Llama.
-82377D58	func	Dolphin::create		Static factory passed to EntityList::register (entity id 39); constructs a Dolphin.
-82377DB0	func	Villager::create		Static factory passed to EntityList::register (entity id 120); constructs a Villager.
-82377E08	func	ThrownTrident::create		Static factory passed to EntityList::register (entity id 38); constructs a ThrownTrident.
-823795B8	func	EnderMan::create		Static factory passed to EntityList::register (entity id 58); constructs a EnderMan.
-82379610	func	Endermite::create		Static factory passed to EntityList::register (entity id 67); constructs a Endermite.
-82379668	func	Fish::create		Static factory passed to EntityList::register (entity id 107); constructs a Fish.
-82379E20	func	EvocationIllager::create		Static factory passed to EntityList::register (entity id 34); constructs a EvocationIllager.
-8237F160	func	EnderDragon::create		Static factory passed to EntityList::register (entity id 63); constructs a EnderDragon.
-82380330	func	ExperienceOrb::create		Static factory passed to EntityList::register (entity id 2); constructs a ExperienceOrb.
-82380398	func	EyeOfEnderSignal::create		Static factory passed to EntityList::register (entity id 15); constructs a EyeOfEnderSignal.
-823803F0	func	FireworksRocketEntity::create		Static factory passed to EntityList::register (entity id 22); constructs a FireworksRocketEntity.
-82380448	func	EvocationFangs::create		Static factory passed to EntityList::register (entity id 33); constructs a EvocationFangs.
-823804A0	func	Entity::create		Static factory passed to EntityList::register (entity id 21); constructs a Entity.
-82380860	func	Entity::create		Static factory passed to EntityList::register (entity id 200); constructs a Entity.
+82376230	func	Shulker::create		Static factory passed to EntityList::register (entity id 69); constructs a Shulker.	static
+823763C8	func	Painting::create		Static factory passed to EntityList::register (entity id 9); constructs a Painting.	static
+82376420	func	LeashFenceKnotEntity::create		Static factory passed to EntityList::register (entity id 8); constructs a LeashFenceKnotEntity.	static
+82376478	func	Creeper::create		Static factory passed to EntityList::register (entity id 50); constructs a Creeper.	static
+823764D0	func	Ghast::create		Static factory passed to EntityList::register (entity id 56); constructs a Ghast.	static
+82376528	func	Giant::create		Static factory passed to EntityList::register (entity id 53); constructs a Giant.	static
+82376580	func	Zombie::create		Static factory passed to EntityList::register (entity id 54); constructs a Zombie.	static
+823765D8	func	PigZombie::create		Static factory passed to EntityList::register (entity id 57); constructs a PigZombie.	static
+82376630	func	Skeleton::create		Static factory passed to EntityList::register (entity id 51); constructs a Skeleton.	static
+82376688	func	Slime::create		Static factory passed to EntityList::register (entity id 55); constructs a Slime.	static
+823766E0	func	Spider::create		Static factory passed to EntityList::register (entity id 52); constructs a Spider.	static
+82376738	func	CaveSpider::create		Static factory passed to EntityList::register (entity id 59); constructs a CaveSpider.	static
+82376790	func	Silverfish::create		Static factory passed to EntityList::register (entity id 60); constructs a Silverfish.	static
+823767E8	func	Blaze::create		Static factory passed to EntityList::register (entity id 61); constructs a Blaze.	static
+82376840	func	Witch::create		Static factory passed to EntityList::register (entity id 66); constructs a Witch.	static
+82376898	func	Guardian::create		Static factory passed to EntityList::register (entity id 68); constructs a Guardian.	static
+823768F8	func	ElderGuardian::create		Static factory passed to EntityList::register (entity id 4); constructs a ElderGuardian.	static
+82376950	func	Husk::create		Static factory passed to EntityList::register (entity id 23); constructs a Husk.	static
+823769A8	func	Sheep::create		Static factory passed to EntityList::register (entity id 91); constructs a Sheep.	static
+82376A00	func	Vex::create		Static factory passed to EntityList::register (entity id 35); constructs a Vex.	static
+82376A58	func	Stray::create		Static factory passed to EntityList::register (entity id 6); constructs a Stray.	static
+82376AB0	func	VindicationIllager::create		Static factory passed to EntityList::register (entity id 36); constructs a VindicationIllager.	static
+82376B08	func	WitherSkeleton::create		Static factory passed to EntityList::register (entity id 5); constructs a WitherSkeleton.	static
+82376B60	func	ZombieVillager::create		Static factory passed to EntityList::register (entity id 27); constructs a ZombieVillager.	static
+82376BB8	func	SkeletonHorse::create		Static factory passed to EntityList::register (entity id 28); constructs a SkeletonHorse.	static
+82376C10	func	ZombieHorse::create		Static factory passed to EntityList::register (entity id 29); constructs a ZombieHorse.	static
+82376C68	func	Drowned::create		Static factory passed to EntityList::register (entity id 111); constructs a Drowned.	static
+82376CC0	func	Snowball::create		Static factory passed to EntityList::register (entity id 11); constructs a Snowball.	static
+82376D18	func	ThrownEgg::create		Static factory passed to EntityList::register (entity id 7); constructs a ThrownEgg.	static
+82376D70	func	SmallFireball::create		Static factory passed to EntityList::register (entity id 13); constructs a SmallFireball.	static
+82376DC8	func	ThrownEnderpearl::create		Static factory passed to EntityList::register (entity id 14); constructs a ThrownEnderpearl.	static
+82376E20	func	ThrownPotion::create		Static factory passed to EntityList::register (entity id 16); constructs a ThrownPotion.	static
+82376E78	func	ThrownExpBottle::create		Static factory passed to EntityList::register (entity id 17); constructs a ThrownExpBottle.	static
+82376ED0	func	DragonFireball::create		Static factory passed to EntityList::register (entity id 26); constructs a DragonFireball.	static
+82376F28	func	LargeFireball::create		Static factory passed to EntityList::register (entity id 12); constructs a LargeFireball.	static
+82376F80	func	WitherSkull::create		Static factory passed to EntityList::register (entity id 19); constructs a WitherSkull.	static
+82376FD8	func	ShulkerBullet::create		Static factory passed to EntityList::register (entity id 25); constructs a ShulkerBullet.	static
+82377030	func	SpectralArrow::create		Static factory passed to EntityList::register (entity id 24); constructs a SpectralArrow.	static
+82377088	func	TippableArrow::create		Static factory passed to EntityList::register (entity id 10); constructs a TippableArrow.	static
+823770E0	func	LlamaSpit::create		Static factory passed to EntityList::register (entity id 104); constructs a LlamaSpit.	static
+82377138	func	AreaEffectCloud::create		Static factory passed to EntityList::register (entity id 3); constructs a AreaEffectCloud.	static
+82377190	func	ItemEntity::create		Static factory passed to EntityList::register (entity id 1); constructs a ItemEntity.	static
+823771E8	func	MinecartTNT::create		Static factory passed to EntityList::register (entity id 45); constructs a MinecartTNT.	static
+82377240	func	PrimedTnt::create		Static factory passed to EntityList::register (entity id 20); constructs a PrimedTnt.	static
+82377298	func	WitherBoss::create		Static factory passed to EntityList::register (entity id 64); constructs a WitherBoss.	static
+823772F0	func	ArmorStand::create		Static factory passed to EntityList::register (entity id 30); constructs a ArmorStand.	static
+82377348	func	PolarBear::create		Static factory passed to EntityList::register (entity id 102); constructs a PolarBear.	static
+823773A0	func	MagmaCube::create		Static factory passed to EntityList::register (entity id 62); constructs a MagmaCube.	static
+823773F8	func	MinecartChest::create		Static factory passed to EntityList::register (entity id 43); constructs a MinecartChest.	static
+82377458	func	MinecartFurnace::create		Static factory passed to EntityList::register (entity id 44); constructs a MinecartFurnace.	static
+823774B0	func	MinecartHopper::create		Static factory passed to EntityList::register (entity id 46); constructs a MinecartHopper.	static
+82377510	func	MinecartRideable::create		Static factory passed to EntityList::register (entity id 42); constructs a MinecartRideable.	static
+82377568	func	MinecartSpawner::create		Static factory passed to EntityList::register (entity id 47); constructs a MinecartSpawner.	static
+823775C0	func	IllusionIllager::create		Static factory passed to EntityList::register (entity id 37); constructs a IllusionIllager.	static
+82377618	func	Parrot::create		Static factory passed to EntityList::register (entity id 105); constructs a Parrot.	static
+82377670	func	Salmon::create		Static factory passed to EntityList::register (entity id 109); constructs a Salmon.	static
+823776C8	func	Pufferfish::create		Static factory passed to EntityList::register (entity id 108); constructs a Pufferfish.	static
+82377720	func	TropicalFish::create		Static factory passed to EntityList::register (entity id 106); constructs a TropicalFish.	static
+82377778	func	Turtle::create		Static factory passed to EntityList::register (entity id 110); constructs a Turtle.	static
+823777D0	func	Phantom::create		Static factory passed to EntityList::register (entity id 112); constructs a Phantom.	static
+82377828	func	Bat::create		Static factory passed to EntityList::register (entity id 65); constructs a Bat.	static
+82377880	func	Chicken::create		Static factory passed to EntityList::register (entity id 93); constructs a Chicken.	static
+823778D8	func	Cow::create		Static factory passed to EntityList::register (entity id 92); constructs a Cow.	static
+82377938	func	Pig::create		Static factory passed to EntityList::register (entity id 90); constructs a Pig.	static
+82377990	func	Squid::create		Static factory passed to EntityList::register (entity id 94); constructs a Squid.	static
+823779E8	func	Wolf::create		Static factory passed to EntityList::register (entity id 95); constructs a Wolf.	static
+82377A40	func	MushroomCow::create		Static factory passed to EntityList::register (entity id 96); constructs a MushroomCow.	static
+82377A98	func	SnowMan::create		Static factory passed to EntityList::register (entity id 97); constructs a SnowMan.	static
+82377AF0	func	Ocelot::create		Static factory passed to EntityList::register (entity id 98); constructs a Ocelot.	static
+82377B48	func	VillagerGolem::create		Static factory passed to EntityList::register (entity id 99); constructs a VillagerGolem.	static
+82377BA0	func	Horse::create		Static factory passed to EntityList::register (entity id 100); constructs a Horse.	static
+82377BF8	func	Rabbit::create		Static factory passed to EntityList::register (entity id 101); constructs a Rabbit.	static
+82377C50	func	Donkey::create		Static factory passed to EntityList::register (entity id 31); constructs a Donkey.	static
+82377CA8	func	Mule::create		Static factory passed to EntityList::register (entity id 32); constructs a Mule.	static
+82377D00	func	Llama::create		Static factory passed to EntityList::register (entity id 103); constructs a Llama.	static
+82377D58	func	Dolphin::create		Static factory passed to EntityList::register (entity id 39); constructs a Dolphin.	static
+82377DB0	func	Villager::create		Static factory passed to EntityList::register (entity id 120); constructs a Villager.	static
+82377E08	func	ThrownTrident::create		Static factory passed to EntityList::register (entity id 38); constructs a ThrownTrident.	static
+823795B8	func	EnderMan::create		Static factory passed to EntityList::register (entity id 58); constructs a EnderMan.	static
+82379610	func	Endermite::create		Static factory passed to EntityList::register (entity id 67); constructs a Endermite.	static
+82379668	func	Fish::create		Static factory passed to EntityList::register (entity id 107); constructs a Fish.	static
+82379E20	func	EvocationIllager::create		Static factory passed to EntityList::register (entity id 34); constructs a EvocationIllager.	static
+8237F160	func	EnderDragon::create		Static factory passed to EntityList::register (entity id 63); constructs a EnderDragon.	static
+82380330	func	ExperienceOrb::create		Static factory passed to EntityList::register (entity id 2); constructs a ExperienceOrb.	static
+82380398	func	EyeOfEnderSignal::create		Static factory passed to EntityList::register (entity id 15); constructs a EyeOfEnderSignal.	static
+823803F0	func	FireworksRocketEntity::create		Static factory passed to EntityList::register (entity id 22); constructs a FireworksRocketEntity.	static
+82380448	func	EvocationFangs::create		Static factory passed to EntityList::register (entity id 33); constructs a EvocationFangs.	static
+823804A0	func	Entity::create		Static factory passed to EntityList::register (entity id 21); constructs a Entity.	static
+82380860	func	Entity::create		Static factory passed to EntityList::register (entity id 200); constructs a Entity.	static
 8239FAA0	func	GoalSelector::addGoal		Called 315 times from the 34 Mob::registerGoals implementations that build goals, always as (selector, constant priority, goal, flag).
 823A3248	func	FoodData::readAdditionalSaveData		Reads foodLevel, foodTickTimer, foodSaturationLevel, foodExhaustionLevel (get/contains only). Found by grouping CompoundTag accessor calls by their key strings.
 823A33C0	func	FoodData::addAdditionalSaveData		Writes foodLevel, foodTickTimer, foodSaturationLevel, foodExhaustionLevel (put-accessors only). Found by grouping CompoundTag accessor calls by their key strings.
 823D80E0	func	ItemInstance::save		Writes an item stack's id, Damage and tag (put-accessors only). Found by grouping CompoundTag accessor calls by their key strings.
 823D9CE0	func	ItemInstance::enchant		Writes an enchantment entry (id, lvl) into the item's ench list (put-accessors only). Found by grouping CompoundTag accessor calls by their key strings.
 823E3FE8	func	ItemInstance::load		Reads an item stack's id, Damage and tag (get/contains only). Found by grouping CompoundTag accessor calls by their key strings.
-823ED2F0	func	Item::registerItemBlock_withItem		registerItemBlock(Block*, Item*): id from Block::getId (+0x300 for ids above 255), name from the block registry (vtable +0x18), then registers the item.
-823ED3B8	func	Item::registerItem		registerItem(int id, const wstring& name, Item*): ResourceLocation from the name, then the item registry's register (vtable +4).
-823ED440	func	Item::registerItemBlock		registerItemBlock(Block*): allocates a BlockItem for the block and passes it to registerItemBlock_withItem.
-823ED498	func	Item::registerItems		Static item registry: about 220 registerItem calls and 210 registerItemBlock calls.
+823ED2F0	func	Item::registerItemBlock_withItem		registerItemBlock(Block*, Item*): id from Block::getId (+0x300 for ids above 255), name from the block registry (vtable +0x18), then registers the item.	static
+823ED3B8	func	Item::registerItem		registerItem(int id, const wstring& name, Item*): ResourceLocation from the name, then the item registry's register (vtable +4).	static
+823ED440	func	Item::registerItemBlock		registerItemBlock(Block*): allocates a BlockItem for the block and passes it to registerItemBlock_withItem.	static
+823ED498	func	Item::registerItems		Static item registry: about 220 registerItem calls and 210 registerItemBlock calls.	static
 8247E338	func	MerchantOffer::load		Reads a villager trade: buyB, uses, maxUses, rewardExp (get/contains only). Found by grouping CompoundTag accessor calls by their key strings.
 8247E7F8	func	MerchantOffer::createTag		Writes a villager trade: buy, buyB, sell, uses, maxUses, rewardExp (put-accessors only). Found by grouping CompoundTag accessor calls by their key strings.
 824D60B8	func	ChunkStorage::load		Reads a chunk's xPos, zPos, version and TerrainPopulatedFlags (get/contains only). Found by grouping CompoundTag accessor calls by their key strings.
