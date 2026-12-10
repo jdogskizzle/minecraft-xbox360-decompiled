@@ -34,6 +34,7 @@ address	kind	name	signature	comment	flags
 8232E148	func	ItemFrame::create		Static factory passed to EntityList::register (entity id 18); constructs a ItemFrame.	static
 82331160	func	Entity::newDoubleList		Builds the list saved under Motion (doubles in Java). Identified from the entity save/load key strings.
 82331250	func	Entity::newFloatList		Builds the list saved under Rotation (floats in Java). Identified from the entity save/load key strings.
+82350560	func	Enchantments::init		Static: stores the 33 registered enchantments in consecutive globals by name (protection, fire_protection, ...), like Java's Enchantments static fields.	static
 82351FC8	func	EndDragonFight::saveData		Writes DragonKilled, DragonUUID, ExitPortalLocation, Gateways, IsRespawning, PreviouslyKilled (put-accessors only). Found by grouping CompoundTag accessor calls by their key strings.
 8235EDF8	func	Entity::saveWithoutId		Writes the base entity keys (constructs CompoundTag/ListTag/StringTag for Motion, Rotation, Tags, ...) and calls addAdditionalSaveData (Entity slot 81).
 82368C38	func	EndDragonFight::load		Reads DragonKilled, DragonUUID, ExitPortalLocation, Gateways (get/contains only). Found by grouping CompoundTag accessor calls by their key strings.
@@ -143,8 +144,11 @@ address	kind	name	signature	comment	flags
 823ED498	func	Item::registerItems		Static item registry: about 220 registerItem calls and 210 registerItemBlock calls.	static
 8247E338	func	MerchantOffer::load		Reads a villager trade: buyB, uses, maxUses, rewardExp (get/contains only). Found by grouping CompoundTag accessor calls by their key strings.
 8247E7F8	func	MerchantOffer::createTag		Writes a villager trade: buy, buyB, sell, uses, maxUses, rewardExp (put-accessors only). Found by grouping CompoundTag accessor calls by their key strings.
+82482498	func	MobEffects::init		Static: stores the 29 registered mob effects in consecutive globals by name (speed, slowness, haste, ...), like Java's MobEffects static fields.	static
 8248D288	func	MobEffect::registerEffects		Static mob effect registry: references 25 effect ids and constructs the MobEffect classes (AttackDamageMobEffect, HealthBoostMobEffect, ...).	static
+824BA570	func	Potions::getRegistered		Looks a potion up by name; called once per entry (43 times) by Potions::init.	static
 824D60B8	func	ChunkStorage::load		Reads a chunk's xPos, zPos, version and TerrainPopulatedFlags (get/contains only). Found by grouping CompoundTag accessor calls by their key strings.
+824DBF40	func	Potions::init		Static: stores the 43 registered potions in globals by name (empty, water, mundane, thick, ...), like Java's Potions static fields.	static
 824E04B0	func	Potion::registerPotions		Static potion registry: references 26 potion ids and 10 effect ids (potions are built from effects); no Potion constructor call is visible (likely inlined), so this rests on the strings.	static
 824FDE98	func	Random::nextInt		nextInt(bound): Java's LCG (multiplier 0x5DEECE66D, increment 0xB, 48-bit state) with the power-of-two fast path.
 824FDFA8	func	Random::nextFloat		Java's 48-bit LCG step (multiplier 0x5DEECE66D, increment 0xB), top 24 bits scaled by 2^-24.
@@ -462,6 +466,39 @@ address	kind	name	signature	comment	flags
 82C64A30	label	Blocks::bark_dark_oak		Block "bark_dark_oak", looked up by name in Blocks::init and stored here.
 82C64A34	label	Blocks::bark_oak		Block "bark_oak", looked up by name in Blocks::init and stored here.
 82C64AB4	label	Block::REGISTRY		Pointer to the block registry; registerBlock calls its vtable +0x14, registerItemBlock its +0x18 (name lookup).
+82C6AE5C	label	Enchantments::protection		Enchantment "protection", looked up by name in Enchantments::init and stored here.
+82C6AE60	label	Enchantments::fire_protection		Enchantment "fire_protection", looked up by name in Enchantments::init and stored here.
+82C6AE64	label	Enchantments::feather_falling		Enchantment "feather_falling", looked up by name in Enchantments::init and stored here.
+82C6AE68	label	Enchantments::blast_protection		Enchantment "blast_protection", looked up by name in Enchantments::init and stored here.
+82C6AE6C	label	Enchantments::projectile_protection		Enchantment "projectile_protection", looked up by name in Enchantments::init and stored here.
+82C6AE70	label	Enchantments::respiration		Enchantment "respiration", looked up by name in Enchantments::init and stored here.
+82C6AE74	label	Enchantments::aqua_affinity		Enchantment "aqua_affinity", looked up by name in Enchantments::init and stored here.
+82C6AE78	label	Enchantments::thorns		Enchantment "thorns", looked up by name in Enchantments::init and stored here.
+82C6AE7C	label	Enchantments::depth_strider		Enchantment "depth_strider", looked up by name in Enchantments::init and stored here.
+82C6AE80	label	Enchantments::frost_walker		Enchantment "frost_walker", looked up by name in Enchantments::init and stored here.
+82C6AE84	label	Enchantments::binding_curse		Enchantment "binding_curse", looked up by name in Enchantments::init and stored here.
+82C6AE88	label	Enchantments::sharpness		Enchantment "sharpness", looked up by name in Enchantments::init and stored here.
+82C6AE8C	label	Enchantments::smite		Enchantment "smite", looked up by name in Enchantments::init and stored here.
+82C6AE90	label	Enchantments::bane_of_arthropods		Enchantment "bane_of_arthropods", looked up by name in Enchantments::init and stored here.
+82C6AE94	label	Enchantments::knockback		Enchantment "knockback", looked up by name in Enchantments::init and stored here.
+82C6AE98	label	Enchantments::fire_aspect		Enchantment "fire_aspect", looked up by name in Enchantments::init and stored here.
+82C6AE9C	label	Enchantments::looting		Enchantment "looting", looked up by name in Enchantments::init and stored here.
+82C6AEA0	label	Enchantments::efficiency		Enchantment "efficiency", looked up by name in Enchantments::init and stored here.
+82C6AEA4	label	Enchantments::silk_touch		Enchantment "silk_touch", looked up by name in Enchantments::init and stored here.
+82C6AEA8	label	Enchantments::unbreaking		Enchantment "unbreaking", looked up by name in Enchantments::init and stored here.
+82C6AEAC	label	Enchantments::fortune		Enchantment "fortune", looked up by name in Enchantments::init and stored here.
+82C6AEB0	label	Enchantments::power		Enchantment "power", looked up by name in Enchantments::init and stored here.
+82C6AEB4	label	Enchantments::punch		Enchantment "punch", looked up by name in Enchantments::init and stored here.
+82C6AEB8	label	Enchantments::flame		Enchantment "flame", looked up by name in Enchantments::init and stored here.
+82C6AEBC	label	Enchantments::infinity		Enchantment "infinity", looked up by name in Enchantments::init and stored here.
+82C6AEC0	label	Enchantments::luck_of_the_sea		Enchantment "luck_of_the_sea", looked up by name in Enchantments::init and stored here.
+82C6AEC4	label	Enchantments::lure		Enchantment "lure", looked up by name in Enchantments::init and stored here.
+82C6AEC8	label	Enchantments::mending		Enchantment "mending", looked up by name in Enchantments::init and stored here.
+82C6AECC	label	Enchantments::vanishing_curse		Enchantment "vanishing_curse", looked up by name in Enchantments::init and stored here.
+82C6AED0	label	Enchantments::impaling		Enchantment "impaling", looked up by name in Enchantments::init and stored here.
+82C6AED4	label	Enchantments::riptide		Enchantment "riptide", looked up by name in Enchantments::init and stored here.
+82C6AED8	label	Enchantments::loyalty		Enchantment "loyalty", looked up by name in Enchantments::init and stored here.
+82C6AEDC	label	Enchantments::channeling		Enchantment "channeling", looked up by name in Enchantments::init and stored here.
 82C6BA04	label	Items::diamond_shovel		Item "diamond_shovel", looked up by name in Items::init and stored here.
 82C6BA08	label	Items::diamond_pickaxe		Item "diamond_pickaxe", looked up by name in Items::init and stored here.
 82C6BA0C	label	Items::diamond_axe		Item "diamond_axe", looked up by name in Items::init and stored here.
@@ -661,6 +698,78 @@ address	kind	name	signature	comment	flags
 82C6BD14	label	Items::phantom_membrane		Item "phantom_membrane", looked up by name in Items::init and stored here.
 82C6BD18	label	Items::debug_fourj_item		Item "debug_fourj_item", looked up by name in Items::init and stored here.
 82C6BDA8	label	Item::REGISTRY		The item registry object; registerItem calls its vtable +4.
+82C6C4B4	label	MobEffects::speed		Mob effect "speed", looked up by name in MobEffects::init and stored here.
+82C6C4B8	label	MobEffects::slowness		Mob effect "slowness", looked up by name in MobEffects::init and stored here.
+82C6C4BC	label	MobEffects::haste		Mob effect "haste", looked up by name in MobEffects::init and stored here.
+82C6C4C0	label	MobEffects::mining_fatigue		Mob effect "mining_fatigue", looked up by name in MobEffects::init and stored here.
+82C6C4C4	label	MobEffects::strength		Mob effect "strength", looked up by name in MobEffects::init and stored here.
+82C6C4C8	label	MobEffects::instant_health		Mob effect "instant_health", looked up by name in MobEffects::init and stored here.
+82C6C4CC	label	MobEffects::instant_damage		Mob effect "instant_damage", looked up by name in MobEffects::init and stored here.
+82C6C4D0	label	MobEffects::jump_boost		Mob effect "jump_boost", looked up by name in MobEffects::init and stored here.
+82C6C4D4	label	MobEffects::nausea		Mob effect "nausea", looked up by name in MobEffects::init and stored here.
+82C6C4D8	label	MobEffects::regeneration		Mob effect "regeneration", looked up by name in MobEffects::init and stored here.
+82C6C4DC	label	MobEffects::resistance		Mob effect "resistance", looked up by name in MobEffects::init and stored here.
+82C6C4E0	label	MobEffects::fire_resistance		Mob effect "fire_resistance", looked up by name in MobEffects::init and stored here.
+82C6C4E4	label	MobEffects::water_breathing		Mob effect "water_breathing", looked up by name in MobEffects::init and stored here.
+82C6C4E8	label	MobEffects::invisibility		Mob effect "invisibility", looked up by name in MobEffects::init and stored here.
+82C6C4EC	label	MobEffects::blindness		Mob effect "blindness", looked up by name in MobEffects::init and stored here.
+82C6C4F0	label	MobEffects::night_vision		Mob effect "night_vision", looked up by name in MobEffects::init and stored here.
+82C6C4F4	label	MobEffects::hunger		Mob effect "hunger", looked up by name in MobEffects::init and stored here.
+82C6C4F8	label	MobEffects::weakness		Mob effect "weakness", looked up by name in MobEffects::init and stored here.
+82C6C4FC	label	MobEffects::poison		Mob effect "poison", looked up by name in MobEffects::init and stored here.
+82C6C500	label	MobEffects::wither		Mob effect "wither", looked up by name in MobEffects::init and stored here.
+82C6C504	label	MobEffects::health_boost		Mob effect "health_boost", looked up by name in MobEffects::init and stored here.
+82C6C508	label	MobEffects::absorption		Mob effect "absorption", looked up by name in MobEffects::init and stored here.
+82C6C50C	label	MobEffects::saturation		Mob effect "saturation", looked up by name in MobEffects::init and stored here.
+82C6C510	label	MobEffects::glowing		Mob effect "glowing", looked up by name in MobEffects::init and stored here.
+82C6C514	label	MobEffects::levitation		Mob effect "levitation", looked up by name in MobEffects::init and stored here.
+82C6C518	label	MobEffects::luck		Mob effect "luck", looked up by name in MobEffects::init and stored here.
+82C6C51C	label	MobEffects::unluck		Mob effect "unluck", looked up by name in MobEffects::init and stored here.
+82C6C520	label	MobEffects::conduit_power		Mob effect "conduit_power", looked up by name in MobEffects::init and stored here.
+82C6C524	label	MobEffects::slow_falling		Mob effect "slow_falling", looked up by name in MobEffects::init and stored here.
+82C7C7C4	label	Potions::wither		Potion "wither", looked up by name in Potions::init and stored here.
+82C7C7C8	label	Potions::luck		Potion "luck", looked up by name in Potions::init and stored here.
+82C7C7CC	label	Potions::empty		Potion "empty", looked up by name in Potions::init and stored here.
+82C7C7D0	label	Potions::long_slow_falling		Potion "long_slow_falling", looked up by name in Potions::init and stored here.
+82C7C7D4	label	Potions::slow_falling		Potion "slow_falling", looked up by name in Potions::init and stored here.
+82C7C7D8	label	Potions::long_weakness		Potion "long_weakness", looked up by name in Potions::init and stored here.
+82C7C7DC	label	Potions::weakness		Potion "weakness", looked up by name in Potions::init and stored here.
+82C7C7E0	label	Potions::strong_strength		Potion "strong_strength", looked up by name in Potions::init and stored here.
+82C7C7E4	label	Potions::long_strength		Potion "long_strength", looked up by name in Potions::init and stored here.
+82C7C7E8	label	Potions::strength		Potion "strength", looked up by name in Potions::init and stored here.
+82C7C7EC	label	Potions::strong_regeneration		Potion "strong_regeneration", looked up by name in Potions::init and stored here.
+82C7C7F0	label	Potions::long_regeneration		Potion "long_regeneration", looked up by name in Potions::init and stored here.
+82C7C7F4	label	Potions::regeneration		Potion "regeneration", looked up by name in Potions::init and stored here.
+82C7C7F8	label	Potions::strong_poison		Potion "strong_poison", looked up by name in Potions::init and stored here.
+82C7C7FC	label	Potions::long_poison		Potion "long_poison", looked up by name in Potions::init and stored here.
+82C7C800	label	Potions::poison		Potion "poison", looked up by name in Potions::init and stored here.
+82C7C804	label	Potions::strong_harming		Potion "strong_harming", looked up by name in Potions::init and stored here.
+82C7C808	label	Potions::harming		Potion "harming", looked up by name in Potions::init and stored here.
+82C7C80C	label	Potions::strong_healing		Potion "strong_healing", looked up by name in Potions::init and stored here.
+82C7C810	label	Potions::healing		Potion "healing", looked up by name in Potions::init and stored here.
+82C7C814	label	Potions::long_water_breathing		Potion "long_water_breathing", looked up by name in Potions::init and stored here.
+82C7C818	label	Potions::water_breathing		Potion "water_breathing", looked up by name in Potions::init and stored here.
+82C7C81C	label	Potions::strong_swiftness		Potion "strong_swiftness", looked up by name in Potions::init and stored here.
+82C7C820	label	Potions::long_swiftness		Potion "long_swiftness", looked up by name in Potions::init and stored here.
+82C7C824	label	Potions::swiftness		Potion "swiftness", looked up by name in Potions::init and stored here.
+82C7C828	label	Potions::strong_turtle_master		Potion "strong_turtle_master", looked up by name in Potions::init and stored here.
+82C7C82C	label	Potions::long_turtle_master		Potion "long_turtle_master", looked up by name in Potions::init and stored here.
+82C7C830	label	Potions::turtle_master		Potion "turtle_master", looked up by name in Potions::init and stored here.
+82C7C834	label	Potions::long_slowness		Potion "long_slowness", looked up by name in Potions::init and stored here.
+82C7C838	label	Potions::slowness		Potion "slowness", looked up by name in Potions::init and stored here.
+82C7C83C	label	Potions::strong_leaping		Potion "strong_leaping", looked up by name in Potions::init and stored here.
+82C7C840	label	Potions::long_leaping		Potion "long_leaping", looked up by name in Potions::init and stored here.
+82C7C844	label	Potions::leaping		Potion "leaping", looked up by name in Potions::init and stored here.
+82C7C848	label	Potions::long_fire_resistance		Potion "long_fire_resistance", looked up by name in Potions::init and stored here.
+82C7C84C	label	Potions::fire_resistance		Potion "fire_resistance", looked up by name in Potions::init and stored here.
+82C7C850	label	Potions::long_invisibility		Potion "long_invisibility", looked up by name in Potions::init and stored here.
+82C7C854	label	Potions::invisibility		Potion "invisibility", looked up by name in Potions::init and stored here.
+82C7C858	label	Potions::long_night_vision		Potion "long_night_vision", looked up by name in Potions::init and stored here.
+82C7C85C	label	Potions::night_vision		Potion "night_vision", looked up by name in Potions::init and stored here.
+82C7C860	label	Potions::awkward		Potion "awkward", looked up by name in Potions::init and stored here.
+82C7C864	label	Potions::thick		Potion "thick", looked up by name in Potions::init and stored here.
+82C7C868	label	Potions::water		Potion "water", looked up by name in Potions::init and stored here.
+82C7C86C	label	Potions::mundane		Potion "mundane", looked up by name in Potions::init and stored here.
 82C7D78C	label	SoundEvents::entity_armorstand_hit		Sound event "entity.armorstand.hit", created by the sound registry (8258E210) from its name and stored here.
 82C7D790	label	SoundEvents::dig_stone		Sound event "dig.stone", created by the sound registry (8258E210) from its name and stored here.
 82C7D794	label	SoundEvents::item_armor_equip_chain		Sound event "item.armor.equip_chain", created by the sound registry (8258E210) from its name and stored here.
