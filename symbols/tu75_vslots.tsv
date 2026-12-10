@@ -144,3 +144,4 @@ Mob	383	registerGoals	34 of 47 implementations construct two or more AI Goal obj
 LevelData	3	setTagData	Writes the level keys (LevelName, SpawnX/Y/Z, GameType, MapFeatures, ...) with put-accessors only; the LevelData constructor reads the same keys.
 BaseMobSpawner	6	load	Reads spawner keys (Delay, SpawnCount, SpawnRange, SpawnData, ...) with get/contains only.
 BaseMobSpawner	7	save	Writes the spawner keys (Delay, SpawnCount, SpawnPotentials, ...) with put-accessors only.
+Entity	11	GetType	In all 54 entity classes whose slot 11 returns a single constant, it is exactly the type constant that class registers with EntityList::register (90 classes, 90 distinct constants).
