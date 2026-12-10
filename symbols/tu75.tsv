@@ -1,6 +1,8 @@
 # Hand-made names for Minecraft: Xbox 360 Edition TU75 (default.xex 0.0.80.1).
 # Applied by tools/ghidra_scripts/ImportSymbols.java; regenerate with ExportSymbols.java.
 address	kind	name	signature	comment	flags
+82202C38	func	Abilities::addSaveData		Writes the player abilities tag (abilities: flying, mayfly, instabuild, invulnerable, mayBuild, flySpeed, walkSpeed) with put-accessors only. Found by grouping CompoundTag accessor calls by their key strings.
+8220C410	func	BaseCommandBlock::save		Writes the command-block keys (Command, SuccessCount, LastOutput, TrackOutput, CustomName, ...) with put-accessors only. Found by grouping CompoundTag accessor calls by their key strings.
 82223410	func	std::tr1::_Ref_count_base::_Decref		Atomic decrement of the use count at +4; on zero calls _Destroy (vtable slot 0), then drops the weak count at +8.
 82226D38	func	std::wstring::_Tidy		Frees the heap buffer when capacity > 7 (small-string buffer holds 8 wchar_t), resets size/capacity; used as the wstring destructor.
 82228648	func	std::wstring::assign		assign(const wchar_t*, size_t); called by the wstring(const wchar_t*) constructor with wcslen's result.
@@ -121,6 +123,8 @@ address	kind	name	signature	comment	flags
 823ED3B8	func	Item::registerItem		registerItem(int id, const wstring& name, Item*): ResourceLocation from the name, then the item registry's register (vtable +4).
 823ED440	func	Item::registerItemBlock		registerItemBlock(Block*): allocates a BlockItem for the block and passes it to registerItemBlock_withItem.
 823ED498	func	Item::registerItems		Static item registry: about 220 registerItem calls and 210 registerItemBlock calls.
+825FDBA0	func	Village::save		Writes the village keys (PopSize, Radius, Golems, Stable, Tick, MTick, CX/CY/CZ, ACX/ACY/ACZ, Doors, Players) with put-accessors only. Found by grouping CompoundTag accessor calls by their key strings.
+82618818	func	Village::load		Reads the village keys (PopSize, Radius, Golems, Stable, Tick, MTick, CX, ACX, Name) with get-accessors only. Found by grouping CompoundTag accessor calls by their key strings.
 827D37D8	func	std::vector_ptr::push_back		vector<T*>::push_back(const T*&) with the standard check for an element that already lives inside the vector.
 82AE5180	func	operator_new		Loops malloc / _callnewh; throws std::bad_alloc ("bad allocation") when the new-handler gives up.
 82B32638	func	miles::AIL_enumerate_sound_instances		Miles Sound System API (statically linked); the only function referencing its own "AIL_enumerate_sound_instances(...)" call-trace string.
