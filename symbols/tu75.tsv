@@ -9,6 +9,7 @@ address	kind	name	signature	comment	flags
 82223410	func	std::tr1::_Ref_count_base::_Decref		Atomic decrement of the use count at +4; on zero calls _Destroy (vtable slot 0), then drops the weak count at +8.
 82226D38	func	std::wstring::_Tidy		Frees the heap buffer when capacity > 7 (small-string buffer holds 8 wchar_t), resets size/capacity; used as the wstring destructor.
 82228648	func	std::wstring::assign		assign(const wchar_t*, size_t); called by the wstring(const wchar_t*) constructor with wcslen's result.
+8222B130	func	std::wstring::assign_cstr		assign(const wchar_t*): wcslen, then std::wstring::assign(s, len).
 8222B530	func	std::wstring::wstring		wstring(const wchar_t*): zero-initialises, then assign(s, wcslen(s)).
 82230810	func	Block::getId		Static: id of a block; used by Item::registerItemBlock.
 82231858	func	Block::registerBlock		registerBlock(int id, const wstring& name, Block*): builds a ResourceLocation from the name and calls the block registry's registerMapping (vtable +0x14). IDs match Java's (75/76 = unlit/lit redstone torch).
@@ -137,10 +138,12 @@ address	kind	name	signature	comment	flags
 8247E7F8	func	MerchantOffer::createTag		Writes a villager trade: buy, buyB, sell, uses, maxUses, rewardExp (put-accessors only). Found by grouping CompoundTag accessor calls by their key strings.
 824D60B8	func	ChunkStorage::load		Reads a chunk's xPos, zPos, version and TerrainPopulatedFlags (get/contains only). Found by grouping CompoundTag accessor calls by their key strings.
 824FDE98	func	Random::nextInt		nextInt(bound): Java's LCG (multiplier 0x5DEECE66D, increment 0xB, 48-bit state) with the power-of-two fast path.
+824FDFA8	func	Random::nextFloat		Java's 48-bit LCG step (multiplier 0x5DEECE66D, increment 0xB), top 24 bits scaled by 2^-24.
 825FDBA0	func	Village::save		Writes the village keys (PopSize, Radius, Golems, Stable, Tick, MTick, CX/CY/CZ, ACX/ACY/ACZ, Doors, Players) with put-accessors only. Found by grouping CompoundTag accessor calls by their key strings.
 82618818	func	Village::load		Reads the village keys (PopSize, Radius, Golems, Stable, Tick, MTick, CX, ACX, Name) with get-accessors only. Found by grouping CompoundTag accessor calls by their key strings.
 827D37D8	func	std::vector_ptr::push_back		vector<T*>::push_back(const T*&) with the standard check for an element that already lives inside the vector.
 82AE5180	func	operator_new		Loops malloc / _callnewh; throws std::bad_alloc ("bad allocation") when the new-handler gives up.
+82AE5FA0	func	std::_Xout_of_range		Builds an out_of_range exception from the message and throws it with _CxxThrowException; called by the string code on bad positions.	noreturn
 82B32638	func	miles::AIL_enumerate_sound_instances		Miles Sound System API (statically linked); the only function referencing its own "AIL_enumerate_sound_instances(...)" call-trace string.
 82B32740	func	miles::AIL_begin_event_queue_processing		Miles Sound System API (statically linked); the only function referencing its own "AIL_begin_event_queue_processing(...)" call-trace string.
 82B32808	func	miles::AIL_complete_event_queue_processing		Miles Sound System API (statically linked); the only function referencing its own "AIL_complete_event_queue_processing(...)" call-trace string.
