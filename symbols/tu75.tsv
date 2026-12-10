@@ -5,6 +5,7 @@ address	kind	name	signature	comment	flags
 82202F18	func	Abilities::loadSaveData		Reads the abilities tag (flySpeed, walkSpeed, mayBuild, ...) with get/contains only; pairs with Abilities::addSaveData. Found by grouping CompoundTag accessor calls by their key strings.
 8220C410	func	BaseCommandBlock::save		Writes the command-block keys (Command, SuccessCount, LastOutput, TrackOutput, CustomName, ...) with put-accessors only. Found by grouping CompoundTag accessor calls by their key strings.
 82214818	func	BaseCommandBlock::load		Reads Command, CustomName, LastOutput, SuccessCount, TrackOutput (get/contains only); pairs with BaseCommandBlock::save. Found by grouping CompoundTag accessor calls by their key strings.
+82221A50	func	std::tr1::_Ref_count_base::_Incref		Atomic increment of the use count at +4 (lwarx/stwcx loop); counterpart of _Decref.
 82223410	func	std::tr1::_Ref_count_base::_Decref		Atomic decrement of the use count at +4; on zero calls _Destroy (vtable slot 0), then drops the weak count at +8.
 82226D38	func	std::wstring::_Tidy		Frees the heap buffer when capacity > 7 (small-string buffer holds 8 wchar_t), resets size/capacity; used as the wstring destructor.
 82228648	func	std::wstring::assign		assign(const wchar_t*, size_t); called by the wstring(const wchar_t*) constructor with wcslen's result.
@@ -135,6 +136,7 @@ address	kind	name	signature	comment	flags
 8247E338	func	MerchantOffer::load		Reads a villager trade: buyB, uses, maxUses, rewardExp (get/contains only). Found by grouping CompoundTag accessor calls by their key strings.
 8247E7F8	func	MerchantOffer::createTag		Writes a villager trade: buy, buyB, sell, uses, maxUses, rewardExp (put-accessors only). Found by grouping CompoundTag accessor calls by their key strings.
 824D60B8	func	ChunkStorage::load		Reads a chunk's xPos, zPos, version and TerrainPopulatedFlags (get/contains only). Found by grouping CompoundTag accessor calls by their key strings.
+824FDE98	func	Random::nextInt		nextInt(bound): Java's LCG (multiplier 0x5DEECE66D, increment 0xB, 48-bit state) with the power-of-two fast path.
 825FDBA0	func	Village::save		Writes the village keys (PopSize, Radius, Golems, Stable, Tick, MTick, CX/CY/CZ, ACX/ACY/ACZ, Doors, Players) with put-accessors only. Found by grouping CompoundTag accessor calls by their key strings.
 82618818	func	Village::load		Reads the village keys (PopSize, Radius, Golems, Stable, Tick, MTick, CX, ACX, Name) with get-accessors only. Found by grouping CompoundTag accessor calls by their key strings.
 827D37D8	func	std::vector_ptr::push_back		vector<T*>::push_back(const T*&) with the standard check for an element that already lives inside the vector.
@@ -150,7 +152,9 @@ address	kind	name	signature	comment	flags
 82B8E638	func	operator_delete	void operator_delete(void * p)	Stub jumping to free; called by every scalar deleting destructor (4390 callers).
 82B8E6F0	func	operator_delete_array	void operator_delete_array(void * p)	Second stub to free; called by vector deleting destructors.
 82B8EEA0	func	wcslen
+82B8F2A0	func	floor		Truncates, subtracts 1 for negative fractions, passes through values too large to have a fraction.
 82B8FCC0	func	free	void free(void * p)	CRT heap free: takes the heap critical section, may release pages with NtFreeVirtualMemory.
+82B8FD20	func	memset		Stores the byte until the destination is word-aligned, then fills words.
 82B917A8	func	malloc		Called by operator_new.
 82B95AE0	func	crt_doexit		C runtime exit path; never returns (ends in KeBugCheck).	noreturn
 82B95CA8	func	crt_exit_a		Tail-jumps to crt_doexit (one of exit/_exit).	noreturn
