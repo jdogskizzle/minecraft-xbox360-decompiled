@@ -52,6 +52,11 @@ public class ApplyVslotNames extends GhidraScript {
         loadHierarchy();
         SymbolTable st = currentProgram.getSymbolTable();
         int renamed = 0, rules = 0, errors = 0;
+        // index the still-unnamed slot functions once (vfunc_N / vfunc_offXX_N) instead of
+        // scanning every function for every rule
+        Map<String, List<Function>> byName = new HashMap<>();
+        for (Function f : currentProgram.getFunctionManager().getFunctions(true))
+            if (f.getName().startsWith("vfunc_")) byName.computeIfAbsent(f.getName(), k -> new ArrayList<>()).add(f);
         for (String line : Files.readAllLines(Path.of(getScriptArgs()[0]))) {
             if (line.isBlank() || line.startsWith("#") || line.startsWith("class\t")) continue;
             String[] c = line.split("\t", -1);
@@ -70,7 +75,7 @@ public class ApplyVslotNames extends GhidraScript {
                     ? "vfunc_" + slotSpec.substring(0, slotSpec.indexOf(':')) + "_" + Integer.parseInt(slotSpec.substring(slotSpec.indexOf(':') + 1))
                     : "vfunc_" + Integer.parseInt(slotSpec);
             String to = c[2].trim();
-            for (Function f : currentProgram.getFunctionManager().getFunctions(true)) {
+            for (Function f : new ArrayList<>(byName.getOrDefault(from, List.of()))) {
                 if (!f.getName().equals(from)) continue;
                 if (!(f.getParentNamespace() instanceof GhidraClass owner)) continue;
                 if (owner != base && !ancestors.getOrDefault(owner, Set.of()).contains(base)) continue;
