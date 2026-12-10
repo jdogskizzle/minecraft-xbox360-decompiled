@@ -131,3 +131,5 @@ PacketListener	128	handleClientboundSetPlayerTeam	Called by ClientboundSetPlayer
 Entity	77	load	Reads the base entity keys (Motion, Rotation, FallDistance, Fire, OnGround, CustomName, ...) without constructing any tags, then calls slot 80.
 Entity	80	readAdditionalSaveData	Called by Entity::load; overrides read subclass keys (LivingEntity: Health, HurtTime, DeathTime, Attributes, ActiveEffects) without constructing tags.
 Entity	81	addAdditionalSaveData	Called by Entity::saveWithoutId; overrides write subclass keys and construct CompoundTag/Tag objects.
+BlockEntity	5	load	Across ~22 block-entity classes the implementations assign values read from the tag (38 x = f(tag, ...)) and make no put-style calls.
+BlockEntity	6	save	Across ~20 block-entity classes the implementations make standalone put-style calls f(tag, key, value) (46) and never assign a read.
