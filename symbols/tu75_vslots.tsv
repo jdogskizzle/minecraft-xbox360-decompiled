@@ -133,3 +133,9 @@ Entity	80	readAdditionalSaveData	Called by Entity::load; overrides read subclass
 Entity	81	addAdditionalSaveData	Called by Entity::saveWithoutId; overrides write subclass keys and construct CompoundTag/Tag objects.
 BlockEntity	5	load	Across ~22 block-entity classes the implementations assign values read from the tag (38 x = f(tag, ...)) and make no put-style calls.
 BlockEntity	6	save	Across ~20 block-entity classes the implementations make standalone put-style calls f(tag, key, value) (46) and never assign a read.
+Goal	1	canUse	Implemented by all 75 direct Goal subclasses (abstract in Java); first slot after the destructor, matching Java's declaration order.
+Goal	2	canContinueToUse	Overridden by 59 goals, returns a value; follows canUse as in Java.
+Goal	3	isInterruptable	Overridden by only 7 goals, always returns a value.
+Goal	4	start	Never returns a value (64 implementations); follows the three predicates as in Java.
+Goal	5	stop	Never returns a value; shortest of the three (avg 14 lines).
+Goal	6	tick	Never returns a value; longest of the three (avg 54 lines).
