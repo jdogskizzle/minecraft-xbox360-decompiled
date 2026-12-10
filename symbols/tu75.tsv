@@ -14,6 +14,7 @@ address	kind	name	signature	comment	flags
 8222B530	func	std::wstring::wstring		wstring(const wchar_t*): zero-initialises, then assign(s, wcslen(s)).
 82230810	func	Block::getId		Static: id of a block; used by Item::registerItemBlock.	static
 82231858	func	Block::registerBlock		registerBlock(int id, const wstring& name, Block*): builds a ResourceLocation from the name and calls the block registry's registerMapping (vtable +0x14). IDs match Java's (75/76 = unlit/lit redstone torch).	static
+82250648	func	Biome::registerBiomes		Static biome registry: references 20 of the biome ids and constructs the biome classes (MutatedForestBiome, StoneBeachBiome, ...).	static
 8225D368	func	Block::registerBlocks		Static block registry: constructs every block, chains its setters (setSoundType, setDestroyTime, setIconName, ...) and calls Block::registerBlock with Java-compatible ids. Largest function in the game (64 KB).	static
 822EA2A0	func	CompoundTag::contains		Key-presence test before reading ActiveEffects, Attributes, CustomName, Health and Tags (the keys Java checks with hasKey). Identified from the entity save/load key strings.
 822F5E98	func	CompoundTag::put		Stores a sub-tag: used for ActiveEffects and Tags when saving. Identified from the entity save/load key strings.
@@ -26,6 +27,7 @@ address	kind	name	signature	comment	flags
 822F6590	func	CompoundTag::getInt		Used to load PortalCooldown. Identified from the entity save/load key strings.
 822F6670	func	CompoundTag::getFloat		Used to load FallDistance and Health. Identified from the entity save/load key strings.
 822F6760	func	CompoundTag::getString		Used to load CustomName. Identified from the entity save/load key strings.
+8231C7B8	func	Enchantment::registerEnchantments		Static enchantment registry: references 29 enchantment ids and constructs 24 Enchantment subclasses (DamageEnchantment, ArrowFireEnchantment, ...).	static
 8232E080	func	Boat::create		Static factory passed to EntityList::register (entity id 41); constructs a Boat.	static
 8232E148	func	ItemFrame::create		Static factory passed to EntityList::register (entity id 18); constructs a ItemFrame.	static
 82331160	func	Entity::newDoubleList		Builds the list saved under Motion (doubles in Java). Identified from the entity save/load key strings.
@@ -137,7 +139,9 @@ address	kind	name	signature	comment	flags
 823ED498	func	Item::registerItems		Static item registry: about 220 registerItem calls and 210 registerItemBlock calls.	static
 8247E338	func	MerchantOffer::load		Reads a villager trade: buyB, uses, maxUses, rewardExp (get/contains only). Found by grouping CompoundTag accessor calls by their key strings.
 8247E7F8	func	MerchantOffer::createTag		Writes a villager trade: buy, buyB, sell, uses, maxUses, rewardExp (put-accessors only). Found by grouping CompoundTag accessor calls by their key strings.
+8248D288	func	MobEffect::registerEffects		Static mob effect registry: references 25 effect ids and constructs the MobEffect classes (AttackDamageMobEffect, HealthBoostMobEffect, ...).	static
 824D60B8	func	ChunkStorage::load		Reads a chunk's xPos, zPos, version and TerrainPopulatedFlags (get/contains only). Found by grouping CompoundTag accessor calls by their key strings.
+824E04B0	func	Potion::registerPotions		Static potion registry: references 26 potion ids and 10 effect ids (potions are built from effects); no Potion constructor call is visible (likely inlined), so this rests on the strings.	static
 824FDE98	func	Random::nextInt		nextInt(bound): Java's LCG (multiplier 0x5DEECE66D, increment 0xB, 48-bit state) with the power-of-two fast path.
 824FDFA8	func	Random::nextFloat		Java's 48-bit LCG step (multiplier 0x5DEECE66D, increment 0xB), top 24 bits scaled by 2^-24.
 825FDBA0	func	Village::save		Writes the village keys (PopSize, Radius, Golems, Stable, Tick, MTick, CX/CY/CZ, ACX/ACY/ACZ, Doors, Players) with put-accessors only. Found by grouping CompoundTag accessor calls by their key strings.
