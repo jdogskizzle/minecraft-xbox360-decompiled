@@ -145,3 +145,4 @@ LevelData	3	setTagData	Writes the level keys (LevelName, SpawnX/Y/Z, GameType, M
 BaseMobSpawner	6	load	Reads spawner keys (Delay, SpawnCount, SpawnRange, SpawnData, ...) with get/contains only.
 BaseMobSpawner	7	save	Writes the spawner keys (Delay, SpawnCount, SpawnPotentials, ...) with put-accessors only.
 Entity	11	GetType	In all 54 entity classes whose slot 11 returns a single constant, it is exactly the type constant that class registers with EntityList::register (90 classes, 90 distinct constants).
+StructureFeature	3	getFeatureName	In 10 of 11 StructureFeature subclasses slot 3 references the structure's own name (Village, Mineshaft, Fortress, Temple, Monument, Mansion, EndCity, Shipwreck, Ocean Ruin, Buried Treasure); StrongholdFeature builds its name differently.
