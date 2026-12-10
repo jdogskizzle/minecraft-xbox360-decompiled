@@ -51,6 +51,8 @@ void log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 // over every call. Use for the graphics layer (Direct3D) and other subsystems reimplemented on
 // the PC. The original stays callable as __imp__sub_XXXXXXXX.
 #define MCX_HOOK(address) PPC_FUNC(sub_##address)
+// Declares the original of a hooked function, to call it from the hook.
+#define MCX_ORIGINAL(address) extern "C" PPC_FUNC(__imp__sub_##address)
 
 // Defines the implementation of a kernel/XAM import (overriding the generated weak stub).
 // Arguments arrive in ctx.r3..r10; the result goes in ctx.r3.
