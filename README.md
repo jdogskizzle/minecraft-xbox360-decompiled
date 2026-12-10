@@ -104,7 +104,8 @@ The decompilation's progress is recorded in two tracked files, which hold names 
   also repairs the false fall-through after calls to that function, and `static`, which keeps
   a static member function from being given a `this` parameter).
 - `symbols/tu75_vslots.tsv`: names for virtual-function slots of base classes, applied to
-  the whole hierarchy.
+  the whole hierarchy. A slot is `N` in the primary vtable or `offXX:N` in a secondary
+  (interface) vtable at offset `XX`.
 
 To contribute names: rename things in the Ghidra GUI, close it, run
 `tools/export_symbols.sh`, review `git diff symbols/` and commit. Generated names

@@ -1,4 +1,5 @@
-// Applies virtual-slot names from a TSV (columns: class, slot, name, comment) across class
+// Applies virtual-slot names from a TSV (columns: class, slot, name, comment; slot N for the
+// primary vtable or offXX:N for a secondary vtable at offset XX) across class
 // hierarchies: for class C and slot N, every function named vfunc_N that RecoverRttiClasses
 // put in C or in a class derived from C (i.e. C's implementation and every override of that
 // slot) is renamed to the given name. Run after RecoverRttiClasses.java.
@@ -62,7 +63,12 @@ public class ApplyVslotNames extends GhidraScript {
                 errors++;
                 continue;
             }
-            String from = "vfunc_" + Integer.parseInt(c[1].trim());
+            // slot is "N" for the primary vtable, or "offXX:N" for a secondary (interface) vtable
+            // at offset XX, matching RecoverRttiClasses' vfunc_N / vfunc_offXX_N names
+            String slotSpec = c[1].trim();
+            String from = slotSpec.contains(":")
+                    ? "vfunc_" + slotSpec.substring(0, slotSpec.indexOf(':')) + "_" + Integer.parseInt(slotSpec.substring(slotSpec.indexOf(':') + 1))
+                    : "vfunc_" + Integer.parseInt(slotSpec);
             String to = c[2].trim();
             for (Function f : currentProgram.getFunctionManager().getFunctions(true)) {
                 if (!f.getName().equals(from)) continue;
