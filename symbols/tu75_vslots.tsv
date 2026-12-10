@@ -6,3 +6,9 @@ Block	17	setSoundType	Block registry: called for 221 of 301 blocks with one of 1
 Block	20	setExplodeable	Block registry: float argument, 75 blocks; matches the frequency of Java's setResistance.
 Block	31	setDestroyTime	Block registry: float argument, 238 blocks; matches the frequency of Java's setHardness.
 Block	127	setIconName	Block registry: called with the block's texture name (e.g. redstone_torch_off for unlit_redstone_torch).
+Packet	1	getId	Returns a per-class constant (0x9f for KickPlayerPacket).
+Packet	2	read	Fills the packet's fields from the stream: across ~127 packet classes, fields are assigned from stream calls and never passed into them.
+Packet	3	write	Passes the packet's fields into stream calls (67 occurrences across ~126 packet classes, none assigned from one).
+Packet	4	handle	Calls shared_from_this (throws bad_weak_ptr) to hand the packet to the listener.
+Packet	5	getEstimatedSize	Returns a small constant size (4 for ClientboundKeepAlivePacket, a single int).
+Packet	7	isInvalidatedBy	Takes a shared_ptr to another packet (dropped on return) and returns a bool.
