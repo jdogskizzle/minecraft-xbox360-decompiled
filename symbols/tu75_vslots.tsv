@@ -465,3 +465,68 @@ Mob	428	isNoAi	signature-aware alignment with Java 1.14.4 declaration order (sco
 Mob	429	isLeftHanded	signature-aware alignment with Java 1.14.4 declaration order (score 4)
 Mob	430	isAggressive	signature-aware alignment with Java 1.14.4 declaration order (score 4)
 Mob	433	isSunBurnTick	signature-aware alignment with Java 1.14.4 declaration order (score 4)
+Renderer	1	UpdateGamma	4J render API: builds a 256-entry gamma ramp from a 16-bit level.
+Renderer	2	MatrixMode	4J render API: stores the current matrix stack index (context +0x1024).
+Renderer	3	MatrixSetIdentity	4J render API: writes identity into the current matrix, marks it dirty.
+Renderer	4	MatrixTranslate	4J render API: (x, y, z); callers pass e.g. (-64, -64, z).
+Renderer	5	MatrixRotate	4J render API: (angle in radians, x, y, z); callers pass pi, axis vectors.
+Renderer	6	MatrixScale	4J render API: (x, y, z); name tags call (-0.025, -0.025, 0.025).
+Renderer	7	MatrixPerspective	4J render API: degrees to radians, half angle; (fovy, aspect, near, far).
+Renderer	8	MatrixOrthogonal	4J render API: builds -(r+l)/(r-l) and -(t+b)/(t-b) terms.
+Renderer	9	MatrixPop	4J render API: decrements the current stack's depth.
+Renderer	10	MatrixPush	4J render API: copies the top of the current stack one level up.
+Renderer	11	MatrixMult	4J render API: multiplies the current matrix by a 4x4 float array.
+Renderer	12	MatrixGet	4J render API: returns a pointer to the top matrix of the given stack.
+Renderer	14	Initialise	4J render API: takes the Direct3D device, allocates the command buffer and texture tables.
+Renderer	15	InitialiseContext	4J render API: creates a per-thread render context (stored in a TLS slot).
+Renderer	16	Present	4J render API: resolves the frame and swaps (D3D Resolve, Swap), counts frames.
+Renderer	17	Clear	4J render API: flags (1 depth, 2 colour, 4 stencil) mapped to D3DCLEAR, optional colour.
+Renderer	18	SetClearColour	4J render API: ARGB clear colour; callers pass 0xFF000000.
+Renderer	31	GetFrameCount	4J render API: returns the counter Present increments.
+Renderer	33	DrawVertices	4J render API: (primitive type, vertex count, data, vertex format, shader); the UI calls (4, 6, quad, 7, 9, 0).
+Renderer	34	DrawVertexBuffer	4J render API: like DrawVertices, from a vertex buffer.
+Renderer	36	CBuffCreate	4J render API: allocates a range of command buffer (display list) ids under the table lock.
+Renderer	37	CBuffDelete	4J render API: (first, count) frees command buffers.
+Renderer	38	CBuffStart	4J render API: starts recording into a command buffer.
+Renderer	39	CBuffClear	4J render API: empties a command buffer.
+Renderer	40	CBuffSize	4J render API: size of one command buffer (-1: all).
+Renderer	41	CBuffEnd	4J render API: finishes recording.
+Renderer	42	CBuffCall	4J render API: replays a command buffer.
+Renderer	44	CBuffDeferredModeStart	4J render API: sets the deferred flag (context +0x12dc).
+Renderer	45	CBuffDeferredModeEnd	4J render API: clears the deferred flag and flushes deferred work.
+Renderer	46	TextureGetMax	4J render API: returns 512, the texture table size.
+Renderer	47	TextureCreate	4J render API: finds a free entry in the 512-entry texture table, returns its id.
+Renderer	48	TextureFree	4J render API: releases an entry's Direct3D textures.
+Renderer	49	TextureBindSampler	4J render API: (sampler, texture id; -1 = default) binds to a sampler stage.
+Renderer	50	TextureBind	4J render API: TextureBindSampler(0, id).
+Renderer	52	TextureBindVertex	4J render API: binds to the vertex texture sampler (stage 16).
+Renderer	55	TextureData	4J render API: creates the Direct3D texture for the bound entry (width, height, data, level, format).
+Renderer	56	TextureDataUpdate	4J render API: locks and rewrites the bound texture's data.
+Renderer	57	TextureSetParam	4J render API: (parameter, value) sets filtering/addressing flags of the bound entry.
+Renderer	62	TextureGetTexture	4J render API: returns the Direct3D texture of an id (0 when unused).
+Renderer	63	StateSetColour	4J render API: (r, g, b, a) colour multiplier shader constant.
+Renderer	66	StateSetBlendEnable	4J render API: alpha blending on/off.
+Renderer	68	StateSetBlendFunc	4J render API: (source, destination) blend factors; callers pass (6, 7).
+Renderer	69	StateSetBlendFactor	4J render API: constant blend colour; callers pass 0xFFFFFFFF.
+Renderer	70	StateSetAlphaFunc	4J render API: (reference 0..1, comparison); callers pass (1/255, 4).
+Renderer	71	StateSetDepthFunc	4J render API: comparison; callers pass 3 or 7.
+Renderer	72	StateSetDepthTestEnable	4J render API: depth test on/off.
+Renderer	74	StateSetLineWidth	4J render API: callers pass 2.0.
+Renderer	75	StateSetWriteEnable	4J render API: (red, green, blue, alpha) colour write mask.
+Renderer	76	StateSetDepthMask	4J render API: depth writes on/off.
+Renderer	77	StateSetFaceCull	4J render API: back-face culling on/off.
+Renderer	78	StateSetDepthSlopeAndBias	4J render API: (slope scale, bias).
+Renderer	79	StateSetFogEnable	4J render API: fog on/off (context +0x1045).
+Renderer	80	StateSetFogMode	4J render API: callers pass 1 or 2 (linear, exponential).
+Renderer	81	StateSetFogNearDistance	4J render API: float (context +0x1048).
+Renderer	82	StateSetFogFarDistance	4J render API: float (context +0x104c).
+Renderer	83	StateSetFogDensity	4J render API: float (context +0x1050).
+Renderer	84	StateSetFogColour	4J render API: (r, g, b).
+Renderer	89	StateSetLightDirection	4J render API: (x, y, z, light 0 or 1).
+Renderer	90	StateSetLightAmbientColour	4J render API: (r, g, b), alpha 1.
+Renderer	92	StateSetLightEnable	4J render API: (light 0 or 1, on/off).
+Renderer	94	StateGetViewport	4J render API: returns the viewport stored by StateSetViewport.
+Renderer	95	StateSetViewport	4J render API: (x, y, width, height).
+Renderer	98	StateSetStencil	4J render API: enables stencil and sets function, reference and masks.
+Renderer	101	StateSetLightColour	4J render API: (r, g, b, light 0 or 1), alpha 1.
+Renderer	114	StateRestoreDefaults	4J render API: reapplies the saved depth test, blend, depth mask and cull states.

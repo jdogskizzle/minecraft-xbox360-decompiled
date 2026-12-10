@@ -1308,3 +1308,5 @@ address	kind	name	signature	comment	flags
 82C7E230	label	SoundEvents::block_bubble_column_upwards_inside		Sound event "block.bubble_column.upwards_inside", created by the sound registry (8258E210) from its name and stored here.
 82C7E234	label	SoundEvents::block_bubble_column_whirlpool_ambient		Sound event "block.bubble_column.whirlpool_ambient", created by the sound registry (8258E210) from its name and stored here.
 82C7E238	label	SoundEvents::block_bubble_column_whirlpool_inside		Sound event "block.bubble_column.whirlpool_inside", created by the sound registry (8258E210) from its name and stored here.
+82CE4D40	label	RenderManager		The global 4J Renderer instance (C4JRender), created by Renderer::Renderer; game code calls the render API through its vtable (616 call sites).
+82CE4D18	label	RenderManagerCopy		Second pointer to the global Renderer instance, set alongside RenderManager.
