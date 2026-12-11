@@ -7,6 +7,8 @@
 #include <vector>
 
 #include <map>
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_vulkan.h>
 #include <mcx_vert.h>
 #include <mcx_frag.h>
 
@@ -32,6 +34,15 @@ VkFormat depthFormat;
 VkBuffer readback; VkDeviceMemory readbackMemory; void* readbackMap;
 uint32_t frames;
 bool recording;
+
+// window
+SDL_Window* window;
+VkSurfaceKHR surface;
+VkSwapchainKHR swapchain;
+VkExtent2D swapExtent;
+std::vector<VkImage> swapImages;
+VkSemaphore acquired, rendered;
+bool swapchainStale;
 
 // drawing
 VkDescriptorSetLayout setLayout;
@@ -220,6 +231,35 @@ void initDrawing() {
     uploadTexture(white, 0, 0, 0, 1, 1, px);
 }
 
+void createSwapchain() {
+    vkDeviceWaitIdle(dev);
+    VkSurfaceCapabilitiesKHR caps;
+    vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &caps);
+    swapExtent = caps.currentExtent.width != UINT32_MAX ? caps.currentExtent : VkExtent2D{FRAME_WIDTH, FRAME_HEIGHT};
+    if (!swapExtent.width || !swapExtent.height) { swapchainStale = true; return; }   // minimised
+    uint32_t n = 0;
+    vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &n, nullptr);
+    std::vector<VkSurfaceFormatKHR> formats(n);
+    vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &n, formats.data());
+    VkSurfaceFormatKHR format = formats[0];
+    for (auto& f : formats) if (f.format == VK_FORMAT_B8G8R8A8_UNORM || f.format == VK_FORMAT_R8G8B8A8_UNORM) { format = f; break; }
+    VkSwapchainCreateInfoKHR ci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
+    ci.surface = surface; ci.minImageCount = std::max(caps.minImageCount, 2u);
+    if (caps.maxImageCount) ci.minImageCount = std::min(ci.minImageCount, caps.maxImageCount);
+    ci.imageFormat = format.format; ci.imageColorSpace = format.colorSpace; ci.imageExtent = swapExtent;
+    ci.imageArrayLayers = 1; ci.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    ci.preTransform = caps.currentTransform; ci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+    ci.presentMode = VK_PRESENT_MODE_FIFO_KHR; ci.clipped = VK_TRUE; ci.oldSwapchain = swapchain;
+    VkSwapchainKHR next;
+    check(vkCreateSwapchainKHR(dev, &ci, nullptr, &next), "vkCreateSwapchainKHR");
+    if (swapchain) vkDestroySwapchainKHR(dev, swapchain, nullptr);
+    swapchain = next;
+    vkGetSwapchainImagesKHR(dev, swapchain, &n, nullptr);
+    swapImages.resize(n);
+    vkGetSwapchainImagesKHR(dev, swapchain, &n, swapImages.data());
+    swapchainStale = false;
+}
+
 void beginFrame() {
     vertexRing.used = uniformRing.used = 0;
     check(vkResetCommandBuffer(cmd, 0), "vkResetCommandBuffer");
@@ -249,7 +289,7 @@ void beginFrame() {
 void writeScreenshot() {
     static const char* dir = getenv("MCX_SCREENSHOT");
     static const int every = getenv("MCX_SCREENSHOT_EVERY") ? atoi(getenv("MCX_SCREENSHOT_EVERY")) : 60;
-    if (!dir || every <= 0 || frames % every) return;
+    if (!dir || every <= 0) return;
     std::string path = std::string(dir) + "/frame" + std::to_string(frames) + ".png";
     std::vector<uint8_t> rgb(FRAME_WIDTH * FRAME_HEIGHT * 3);
     const uint8_t* src = static_cast<const uint8_t*>(readbackMap);
@@ -259,11 +299,25 @@ void writeScreenshot() {
 
 } // namespace
 
-void init() {
+namespace { bool wantWindow; void createSwapchain(); }
+
+bool windowed() { return window != nullptr; }
+
+void init(bool windowedMode) {
+    wantWindow = windowedMode;
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.pApplicationName = "mcx"; app.apiVersion = VK_API_VERSION_1_3;
     VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     ici.pApplicationInfo = &app;
+    if (wantWindow) {
+        if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_EVENTS)) fatal("SDL_Init: %s", SDL_GetError());
+        window = SDL_CreateWindow("Minecraft: Xbox 360 Edition", FRAME_WIDTH, FRAME_HEIGHT,
+                                  SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_FULLSCREEN);
+        if (!window) fatal("SDL_CreateWindow: %s", SDL_GetError());
+        Uint32 n = 0;
+        const char* const* ext = SDL_Vulkan_GetInstanceExtensions(&n);
+        ici.enabledExtensionCount = n; ici.ppEnabledExtensionNames = ext;
+    }
     check(vkCreateInstance(&ici, nullptr, &instance), "vkCreateInstance");
     uint32_t n = 0;
     vkEnumeratePhysicalDevices(instance, &n, nullptr);
@@ -282,16 +336,22 @@ void init() {
     queueFamily = UINT32_MAX;
     for (uint32_t i = 0; i < n; i++) if (families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) { queueFamily = i; break; }
     if (queueFamily == UINT32_MAX) fatal("Vulkan: no graphics queue");
+    if (window) {
+        if (!SDL_Vulkan_CreateSurface(window, instance, nullptr, &surface)) fatal("SDL_Vulkan_CreateSurface: %s", SDL_GetError());
+        VkBool32 ok = VK_FALSE;
+        vkGetPhysicalDeviceSurfaceSupportKHR(physical, queueFamily, surface, &ok);
+        if (!ok) fatal("Vulkan: the graphics queue cannot present to the window");
+    }
 
     float priority = 1.0f;
     VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     qci.queueFamilyIndex = queueFamily; qci.queueCount = 1; qci.pQueuePriorities = &priority;
     VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
     f13.dynamicRendering = VK_TRUE; f13.synchronization2 = VK_TRUE;
-    const char* extensions[] = {VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME};
+    const char* extensions[] = {VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME, VK_KHR_SWAPCHAIN_EXTENSION_NAME};
     VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     dci.pNext = &f13; dci.queueCreateInfoCount = 1; dci.pQueueCreateInfos = &qci;
-    dci.enabledExtensionCount = 1; dci.ppEnabledExtensionNames = extensions;
+    dci.enabledExtensionCount = window ? 2 : 1; dci.ppEnabledExtensionNames = extensions;
     check(vkCreateDevice(physical, &dci, nullptr, &dev), "vkCreateDevice");
     vkGetDeviceQueue(dev, queueFamily, 0, &queue);
     log("Vulkan: %s (API %u.%u)", props.deviceName, VK_API_VERSION_MAJOR(props.apiVersion), VK_API_VERSION_MINOR(props.apiVersion));
@@ -323,6 +383,11 @@ void init() {
     vkMapMemory(dev, readbackMemory, 0, VK_WHOLE_SIZE, 0, &readbackMap);
 
     initDrawing();
+    if (window) {
+        VkSemaphoreCreateInfo sci{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        vkCreateSemaphore(dev, &sci, nullptr, &acquired); vkCreateSemaphore(dev, &sci, nullptr, &rendered);
+        createSwapchain();
+    }
     beginFrame();
 }
 
@@ -468,18 +533,62 @@ void present() {
     barrier(colour.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
             VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
             VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
-    VkBufferImageCopy copy{};
-    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    copy.imageExtent = {FRAME_WIDTH, FRAME_HEIGHT, 1};
-    vkCmdCopyImageToBuffer(cmd, colour.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback, 1, &copy);
+    static const char* shotDir = getenv("MCX_SCREENSHOT");
+    static const int shotEvery = getenv("MCX_SCREENSHOT_EVERY") ? atoi(getenv("MCX_SCREENSHOT_EVERY")) : 60;
+    bool shot = shotDir && shotEvery > 0 && (frames + 1) % shotEvery == 0;
+    if (shot) {
+        VkBufferImageCopy copy{};
+        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.imageExtent = {FRAME_WIDTH, FRAME_HEIGHT, 1};
+        vkCmdCopyImageToBuffer(cmd, colour.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback, 1, &copy);
+    }
+    // window: scale the frame into the next swapchain image
+    uint32_t imageIndex = UINT32_MAX;
+    if (window && swapchainStale) createSwapchain();
+    if (window && !swapchainStale) {
+        VkResult r = vkAcquireNextImageKHR(dev, swapchain, UINT64_MAX, acquired, VK_NULL_HANDLE, &imageIndex);
+        if (r == VK_ERROR_OUT_OF_DATE_KHR) { swapchainStale = true; imageIndex = UINT32_MAX; }
+        else if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) fatal("vkAcquireNextImageKHR failed (%d)", int(r));
+    }
+    if (imageIndex != UINT32_MAX) {
+        VkImage target = swapImages[imageIndex];
+        barrier(target, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                VK_PIPELINE_STAGE_2_TRANSFER_BIT, 0, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        // keep the 16:9 frame's aspect ratio inside the window
+        float scale = std::min(float(swapExtent.width) / FRAME_WIDTH, float(swapExtent.height) / FRAME_HEIGHT);
+        int32_t w = int32_t(FRAME_WIDTH * scale), h = int32_t(FRAME_HEIGHT * scale);
+        int32_t x = (int32_t(swapExtent.width) - w) / 2, y = (int32_t(swapExtent.height) - h) / 2;
+        VkClearColorValue black{};
+        VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdClearColorImage(cmd, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
+        VkImageBlit blit{};
+        blit.srcSubresource = blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        blit.srcOffsets[1] = {int32_t(FRAME_WIDTH), int32_t(FRAME_HEIGHT), 1};
+        blit.dstOffsets[0] = {x, y, 0}; blit.dstOffsets[1] = {x + w, y + h, 1};
+        vkCmdBlitImage(cmd, colour.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
+        barrier(target, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, 0);
+    }
     check(vkEndCommandBuffer(cmd), "vkEndCommandBuffer");
+    VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     si.commandBufferCount = 1; si.pCommandBuffers = &cmd;
+    if (imageIndex != UINT32_MAX) {
+        si.waitSemaphoreCount = 1; si.pWaitSemaphores = &acquired; si.pWaitDstStageMask = &waitStage;
+        si.signalSemaphoreCount = 1; si.pSignalSemaphores = &rendered;
+    }
     check(vkQueueSubmit(queue, 1, &si, fence), "vkQueueSubmit");
+    if (imageIndex != UINT32_MAX) {
+        VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+        pi.waitSemaphoreCount = 1; pi.pWaitSemaphores = &rendered;
+        pi.swapchainCount = 1; pi.pSwapchains = &swapchain; pi.pImageIndices = &imageIndex;
+        VkResult r = vkQueuePresentKHR(queue, &pi);
+        if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) swapchainStale = true;
+    }
     check(vkWaitForFences(dev, 1, &fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
     vkResetFences(dev, 1, &fence);
     frames++;
-    writeScreenshot();
+    if (shot) writeScreenshot();
     beginFrame();
 }
 

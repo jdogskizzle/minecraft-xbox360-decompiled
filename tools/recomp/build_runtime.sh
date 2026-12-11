@@ -51,5 +51,5 @@ docker run --rm --cpus="$jobs" --memory="$MCX_MEMORY_MAX" -u "$(id -u):$(id -g)"
         glslangValidator -V --quiet --vn \$n -o gen/\$n.h \$sh
     done
     for f in '$root'/runtime/*.cpp; do ${cxx[*]} ${rt[*]} -c \$f -o obj/runtime/\$(basename \$f .cpp).o; done
-    clang++ -fuse-ld=lld obj/*.o obj/runtime/*.o '$xr/build/XenonUtils/libXenonUtils.a' -lvulkan -lpthread -o mcx
+    clang++ -fuse-ld=lld obj/*.o obj/runtime/*.o '$xr/build/XenonUtils/libXenonUtils.a' -lvulkan -lSDL3 -lpthread -o mcx
     ls -la mcx"

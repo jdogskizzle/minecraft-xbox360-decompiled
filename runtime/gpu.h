@@ -9,7 +9,9 @@ namespace mcx::gpu {
 
 constexpr uint32_t FRAME_WIDTH = 1280, FRAME_HEIGHT = 720;
 
-void init();
+// windowed: an SDL window with a Vulkan swapchain (MCX_WINDOW=1); else headless
+void init(bool windowed);
+bool windowed();
 // The command buffer of the frame being recorded, inside dynamic rendering to the frame target.
 VkCommandBuffer frameCommands();
 // Clears the frame target: colour (RGBA 0..1), depth, stencil, as selected.

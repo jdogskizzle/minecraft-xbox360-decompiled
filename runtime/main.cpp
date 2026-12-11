@@ -25,6 +25,7 @@ extern std::unordered_map<size_t, const char*> XamExports, XboxKernelExports;
 namespace mcx {
 
 int selfTest();
+void pumpEvents();
 std::string g_gameDir, g_updateDir, g_userDir;
 std::vector<std::pair<std::string, std::pair<uint32_t, uint32_t>>> g_resources;   // name -> (address, size)
 
@@ -172,7 +173,8 @@ int main(int argc, char** argv) {
         }
     }
     startTimeStampBundle();
-    gpu::init();
+    bool windowed = getenv("MCX_WINDOW") && *getenv("MCX_WINDOW") == '1';
+    gpu::init(windowed);
 
     if (getenv("MCX_SELFTEST")) {
         int rc = 0;
@@ -181,12 +183,15 @@ int main(int argc, char** argv) {
     }
 
     uint32_t entry = uint32_t(image.entry_point);
+    // windowed: the game runs on its own thread and this one pumps window and input events
     startHostThread([entry] {
         static GuestThread main;
         setupThread(main, 0x100000);
         setCurrentThread(&main);
         call(main.ctx, entry);
         log("entry point returned 0x%08X", main.ctx.r3.u32);
-    }, true);
-    return 0;
+        std::fflush(stderr);
+        std::_Exit(0);
+    }, !windowed);
+    for (;;) { pumpEvents(); std::this_thread::sleep_for(std::chrono::milliseconds(4)); }
 }
