@@ -28,6 +28,34 @@ Texture createTexture(uint32_t width, uint32_t height, uint32_t levels);
 void uploadTexture(Texture& t, uint32_t level, uint32_t x, uint32_t y, uint32_t w, uint32_t h, const void* rgba);
 void destroyTexture(Texture& t);
 
+// ---- drawing ----
+// Host vertex layout every game vertex format is converted to (32 bytes).
+struct Vertex {
+    float position[3];
+    float texCoord[2];
+    uint8_t colour[4];       // RGBA
+    int8_t normal[4];
+    int16_t lightmap[2];
+};
+// Uniform data: the game's vertex/pixel shader constants plus the shader selection (std140).
+struct Constants {
+    float vs[40][4];
+    float ps[16][4];
+    int32_t mode[4];         // x: vertex mode, y: pixel shader, z: alpha test on
+    float alphaRef[4];
+};
+// Render state, in the console's Direct3D terms (blend factors, comparison functions).
+struct DrawState {
+    bool blend = false; uint32_t srcBlend = 1, dstBlend = 0;
+    uint32_t colourMask = 0xF;
+    bool depthTest = false, depthWrite = false; uint32_t depthFunc = 3;
+    bool cull = false;
+    VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    float viewport[4] = {0, 0, float(FRAME_WIDTH), float(FRAME_HEIGHT)};
+};
+void draw(const DrawState& state, const Constants& constants, const Vertex* vertices, uint32_t count,
+          const Texture* diffuse, const Texture* lightmap);
+
 VkDevice device();
 VkPhysicalDevice physicalDevice();
 

@@ -10,6 +10,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <unordered_map>
 #include <algorithm>
 
 #define STB_IMAGE_IMPLEMENTATION
@@ -201,6 +202,244 @@ template <> struct Slot<57> { static constexpr bool implemented = true;
 // TextureGetTexture(id): the console returns the Direct3D texture; any nonzero value means "exists"
 template <> struct Slot<62> { static constexpr bool implemented = true;
     static void run(PPCContext& ctx) { auto* e = entry(int32_t(ctx.r4.u32)); ctx.r3.u64 = e && e->texture.image ? 0x7E000000 + ctx.r4.u32 : 0; } };
+
+// ---- render state (slots 66-77, 95): captured for the PC renderer; the game's own code still
+// runs too, so 4J's bookkeeping (saved and restored states) stays as on the console ----
+gpu::DrawState drawState = [] { gpu::DrawState s; s.depthTest = true; s.depthWrite = true; s.depthFunc = 3; return s; }();
+bool alphaTest = false; float alphaRef = 0.0f; uint32_t alphaFunc = 7;
+
+#define STATE_SLOT(N, ADDRESS, BODY)                                                         \
+    template <> struct Slot<N> {                                                             \
+        static constexpr bool implemented = true;                                            \
+        static void run(PPCContext& ctx) { BODY; PPCContext c = ctx; __imp__sub_##ADDRESS(c, g_base); } \
+    };
+MCX_ORIGINAL(82A19710); MCX_ORIGINAL(82A19768); MCX_ORIGINAL(82A197B0); MCX_ORIGINAL(82A19840);
+MCX_ORIGINAL(82A198D8); MCX_ORIGINAL(82A19920); MCX_ORIGINAL(82A19AE8); MCX_ORIGINAL(82A19B78);
+MCX_ORIGINAL(82A19BD0); MCX_ORIGINAL(82A1A9C0);
+STATE_SLOT(66, 82A19710, drawState.blend = ctx.r4.u8 != 0)                                  // StateSetBlendEnable
+STATE_SLOT(67, 82A19768, alphaTest = ctx.r4.u8 != 0)                                        // alpha test enable
+STATE_SLOT(68, 82A197B0, (drawState.srcBlend = ctx.r4.u32, drawState.dstBlend = ctx.r5.u32))   // StateSetBlendFunc
+STATE_SLOT(70, 82A19840, (alphaRef = float(ctx.f1.f64), alphaFunc = ctx.r5.u32))              // StateSetAlphaFunc(ref, func)
+STATE_SLOT(71, 82A198D8, drawState.depthFunc = ctx.r4.u32)                                  // StateSetDepthFunc
+STATE_SLOT(72, 82A19920, drawState.depthTest = ctx.r4.u8 != 0)                              // StateSetDepthTestEnable
+STATE_SLOT(75, 82A19AE8, drawState.colourMask = (ctx.r4.u8 ? 1 : 0) | (ctx.r5.u8 ? 2 : 0) | (ctx.r6.u8 ? 4 : 0) | (ctx.r7.u8 ? 8 : 0))
+STATE_SLOT(76, 82A19B78, drawState.depthWrite = ctx.r4.u8 != 0)                             // StateSetDepthMask
+STATE_SLOT(77, 82A19BD0, drawState.cull = ctx.r4.u8 != 0)                                   // StateSetFaceCull
+STATE_SLOT(95, 82A1A9C0, (drawState.viewport[0] = float(ctx.r4.u32), drawState.viewport[1] = float(ctx.r5.u32), \
+                          drawState.viewport[2] = float(ctx.r6.u32), drawState.viewport[3] = float(ctx.r7.u32)))   // StateSetViewport
+#undef STATE_SLOT
+
+// ---- draws (slot 33) ----
+// Renderer field: the Direct3D device; its shadow copies of the shader constants
+constexpr uint32_t RENDERER_DEVICE = 0x4, DEVICE_VS_CONSTANTS = 0x780, DEVICE_PS_CONSTANTS = 0x1780;
+// per-thread 4J render context: its first field is the device commands go to (a command
+// buffer's while one is being recorded)
+MCX_ORIGINAL(82A09F08);                 // returns the calling thread's render context
+MCX_ORIGINAL(82A1D9F8);                 // per-draw setup: shaders, matrices and constants into the device
+MCX_ORIGINAL(82A1ED58);                 // slot 113
+MCX_ORIGINAL(82A1D520);                 // slot 12: MatrixGet: pixel shader index for a pixel shader type
+
+uint32_t renderContext(PPCContext& ctx) { PPCContext c = ctx; __imp__sub_82A09F08(c, g_base); return c.r3.u32; }
+
+float bigFloat(uint32_t a) { uint32_t u = load32(a); float f; std::memcpy(&f, &u, 4); return f; }
+uint32_t floatBits(float f) { uint32_t u; std::memcpy(&u, &f, 4); return u; }
+
+// vertex shader mode per vertex format (see shaders/mcx.vert)
+int vertexMode(uint32_t format) {
+    switch (format) {
+    case 2: return 1; case 8: return 2; case 9: return 3;
+    case 4: case 5: case 6: return 4; case 7: return 5;
+    default: return 0;                // 0, 3 (texgen, approximated)
+    }
+}
+
+gpu::Vertex convert(uint32_t format, uint32_t v) {
+    gpu::Vertex o{};
+    o.colour[0] = o.colour[1] = o.colour[2] = o.colour[3] = 255;
+    auto argb = [&](uint32_t a) { o.colour[3] = load8(a); o.colour[0] = load8(a + 1); o.colour[1] = load8(a + 2); o.colour[2] = load8(a + 3); };
+    switch (format) {
+    case 0: case 2: case 3: case 8: case 9:            // 32 bytes: position, uv, colour, normal, lightmap
+        for (int i = 0; i < 3; i++) o.position[i] = bigFloat(v + i * 4);
+        o.texCoord[0] = bigFloat(v + 12); o.texCoord[1] = bigFloat(v + 16);
+        argb(v + 20);
+        for (int i = 0; i < 4; i++) o.normal[i] = int8_t(load8(v + 24 + i));
+        o.lightmap[0] = int16_t(load16(v + 28)); o.lightmap[1] = int16_t(load16(v + 30));
+        break;
+    case 4: case 5: case 6:                            // 8 bytes: x, y
+        o.position[0] = bigFloat(v); o.position[1] = bigFloat(v + 4);
+        break;
+    case 7:                                            // 20 bytes: x, y, uv, colour
+        o.position[0] = bigFloat(v); o.position[1] = bigFloat(v + 4);
+        o.texCoord[0] = bigFloat(v + 8); o.texCoord[1] = bigFloat(v + 12);
+        argb(v + 16);
+        break;
+    }
+    return o;
+}
+
+constexpr uint32_t STRIDES[10] = {32, 8, 32, 32, 8, 8, 8, 20, 32, 32};
+
+// D3D primitive types -> vertex lists the PC renderer draws
+std::vector<gpu::Vertex> assemble(uint32_t prim, const std::vector<gpu::Vertex>& in, VkPrimitiveTopology& topo) {
+    topo = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    std::vector<gpu::Vertex> out;
+    switch (prim) {
+    case 1: topo = VK_PRIMITIVE_TOPOLOGY_POINT_LIST; return in;
+    case 2: topo = VK_PRIMITIVE_TOPOLOGY_LINE_LIST; return in;
+    case 3: topo = VK_PRIMITIVE_TOPOLOGY_LINE_STRIP; return in;
+    case 6: topo = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP; return in;
+    case 5:                                            // fan
+        for (size_t i = 2; i < in.size(); i++) { out.push_back(in[0]); out.push_back(in[i - 1]); out.push_back(in[i]); }
+        return out;
+    case 13:                                           // quad list
+        for (size_t i = 0; i + 3 < in.size(); i += 4) {
+            const gpu::Vertex* q = &in[i];
+            for (int k : {0, 1, 2, 0, 2, 3}) out.push_back(q[k]);
+        }
+        return out;
+    case 8:                                            // rectangle list: three corners, the fourth derived
+        for (size_t i = 0; i + 2 < in.size(); i += 3) {
+            gpu::Vertex d = in[i + 2];
+            for (int c = 0; c < 3; c++) d.position[c] = in[i + 1].position[c] + in[i + 2].position[c] - in[i].position[c];
+            for (int c = 0; c < 2; c++) d.texCoord[c] = in[i + 1].texCoord[c] + in[i + 2].texCoord[c] - in[i].texCoord[c];
+            for (const gpu::Vertex& x : {in[i], in[i + 1], in[i + 2], in[i + 2], in[i + 1], d}) out.push_back(x);
+        }
+        return out;
+    default: return in;                                // 4: triangle list
+    }
+}
+
+struct Recorded { uint32_t prim, format, psType; std::vector<gpu::Vertex> vertices; };
+std::mutex listLock;
+std::unordered_map<int32_t, std::vector<Recorded>> lists;
+int32_t nextList = 1;
+thread_local int32_t recordingList = -1;
+
+void drawConverted(PPCContext& ctx, uint32_t prim, uint32_t format, uint32_t psType,
+                   const std::vector<gpu::Vertex>* converted, uint32_t data, uint32_t count);
+
+// DrawVertices(primitive, count, data, vertex format, pixel shader type)
+template <> struct Slot<33> {
+    static constexpr bool implemented = true;
+    static void run(PPCContext& ctx) {
+        uint32_t self = ctx.r3.u32, prim = ctx.r4.u32, count = ctx.r5.u32, data = ctx.r6.u32,
+                 format = ctx.r7.u32, psType = ctx.r8.u32;
+        static std::atomic<bool> once; logArgsOnce("DrawVertices", ctx, once);
+        uint32_t device = load32(self + RENDERER_DEVICE), context = renderContext(ctx);
+        if (format >= 10 || format == 1 || !count || !data) {
+            static std::atomic<bool> warned;
+            if (!warned.exchange(true)) log("DrawVertices: vertex format %u not supported yet", format);
+            return;
+        }
+        if (recordingList >= 0) {                     // inside CBuffStart/CBuffEnd: record, don't draw
+            Recorded r{prim, format, psType, {}};
+            r.vertices.resize(count);
+            for (uint32_t i = 0; i < count; i++) r.vertices[i] = convert(format, data + i * STRIDES[format]);
+            std::lock_guard g(listLock);
+            lists[recordingList].push_back(std::move(r));
+            return;
+        }
+        (void)device; (void)context;
+        drawConverted(ctx, prim, format, psType, nullptr, data, count);
+    }
+};
+
+// draws converted or guest vertices with the current state, constants and textures
+void drawConverted(PPCContext& ctx, uint32_t prim, uint32_t format, uint32_t psType,
+                   const std::vector<gpu::Vertex>* converted, uint32_t data, uint32_t count) {
+        uint32_t self = ctx.r3.u32, device = load32(self + RENDERER_DEVICE), context = renderContext(ctx);
+        (void)context;
+        // the game's own per-draw setup puts shaders, matrices and constants into the device
+        { PPCContext c = ctx; c.r4.u64 = format; c.r5.u64 = psType; __imp__sub_82A1D9F8(c, g_base); }
+        PPCContext c = ctx; c.r4.u64 = psType; __imp__sub_82A1ED58(c, g_base);
+        uint32_t ps = c.r3.u32;
+
+        gpu::Constants k{};
+        for (int r = 0; r < 40; r++) for (int i = 0; i < 4; i++) k.vs[r][i] = bigFloat(device + DEVICE_VS_CONSTANTS + r * 16 + i * 4);
+        for (int r = 0; r < 16; r++) for (int i = 0; i < 4; i++) k.ps[r][i] = bigFloat(device + DEVICE_PS_CONSTANTS + r * 16 + i * 4);
+        k.mode[0] = vertexMode(format); k.mode[1] = int32_t(ps);
+        k.mode[2] = alphaTest && alphaFunc != 7; k.alphaRef[0] = alphaRef;
+        {
+            static std::atomic<uint32_t> seen;
+            if (ps < 32 && !(seen.fetch_or(1u << ps) & (1u << ps))) log("pixel shader %u first used (format %u)", ps, format);
+        }
+
+        static const int traceDraws = getenv("MCX_TRACE_DRAWS") ? atoi(getenv("MCX_TRACE_DRAWS")) : 0;
+        static std::atomic<int> traced;
+        if (traced < traceDraws) {
+            traced++;
+            gpu::Vertex v0 = convert(format, data);
+            for (int m = 0; m < 2; m++) {        // MatrixGet(m): 4J's own matrix stacks
+                PPCContext mc = ctx; mc.r4.u64 = m; __imp__sub_82A1D520(mc, g_base);
+                uint32_t mp = mc.r3.u32;
+                log("  MatrixGet(%d) = 0x%08X: [%.3f %.3f %.3f %.3f] ... [%.3f %.3f %.3f %.3f]  dirty %u", m, mp,
+                    bigFloat(mp), bigFloat(mp + 4), bigFloat(mp + 8), bigFloat(mp + 12),
+                    bigFloat(mp + 48), bigFloat(mp + 52), bigFloat(mp + 56), bigFloat(mp + 60), load8(context + 0x1010 + m));
+            }
+            auto* t = entry(bound[0]);
+            log("draw prim %u count %u format %u ps %u tex %d (%ux%u) v0 (%.2f %.2f %.2f) uv (%.3f %.3f) rgba %u,%u,%u,%u "
+                "matWV.r3 (%.2f %.2f %.2f) matP diag (%.4f %.4f %.4f %.4f) diffuse (%.2f %.2f %.2f %.2f) blend %d %u/%u depth %d/%d",
+                prim, count, format, ps, bound[0], t ? t->texture.width : 0, t ? t->texture.height : 0,
+                v0.position[0], v0.position[1], v0.position[2], v0.texCoord[0], v0.texCoord[1],
+                v0.colour[0], v0.colour[1], v0.colour[2], v0.colour[3], k.vs[3][0], k.vs[3][1], k.vs[3][2],
+                k.vs[4][0], k.vs[5][1], k.vs[6][2], k.vs[7][3], k.ps[0][0], k.ps[0][1], k.ps[0][2], k.ps[0][3],
+                drawState.blend, drawState.srcBlend, drawState.dstBlend, drawState.depthTest, drawState.depthWrite);
+        }
+        std::vector<gpu::Vertex> verts;
+        if (!converted) {
+            verts.resize(count);
+            for (uint32_t i = 0; i < count; i++) verts[i] = convert(format, data + i * STRIDES[format]);
+        }
+        gpu::DrawState st = drawState;
+        auto list = assemble(prim, converted ? *converted : verts, st.topology);
+        std::lock_guard g(gpuLock);
+        auto* d = entry(bound[0]);
+        auto* l = entry(bound[VERTEX_SAMPLER]);
+        gpu::draw(st, k, list.data(), uint32_t(list.size()), d ? &d->texture : nullptr, l ? &l->texture : nullptr);
+}
+
+// ---- command buffers (display lists, slots 36-45): recorded draws replayed by CBuffCall ----
+template <> struct Slot<36> { static constexpr bool implemented = true;     // CBuffCreate(count) -> first id
+    static void run(PPCContext& ctx) {
+        std::lock_guard g(listLock);
+        int32_t first = nextList; nextList += int32_t(ctx.r4.u32 ? ctx.r4.u32 : 1);
+        for (int32_t i = first; i < nextList; i++) lists[i];
+        ctx.r3.u64 = uint32_t(first);
+    } };
+template <> struct Slot<37> { static constexpr bool implemented = true;     // CBuffDelete(first, count)
+    static void run(PPCContext& ctx) {
+        std::lock_guard g(listLock);
+        for (uint32_t i = 0; i < ctx.r5.u32; i++) lists.erase(int32_t(ctx.r4.u32 + i));
+    } };
+template <> struct Slot<38> { static constexpr bool implemented = true;     // CBuffStart(id)
+    static void run(PPCContext& ctx) {
+        recordingList = int32_t(ctx.r4.u32);
+        std::lock_guard g(listLock);
+        lists[recordingList].clear();
+    } };
+template <> struct Slot<39> { static constexpr bool implemented = true;     // CBuffClear(id)
+    static void run(PPCContext& ctx) { std::lock_guard g(listLock); auto it = lists.find(int32_t(ctx.r4.u32)); if (it != lists.end()) it->second.clear(); } };
+template <> struct Slot<40> { static constexpr bool implemented = true;     // CBuffSize(id; -1: all) -> bytes
+    static void run(PPCContext& ctx) {
+        std::lock_guard g(listLock);
+        size_t bytes = 0;
+        for (auto& [id, l] : lists)
+            if (int32_t(ctx.r4.u32) == -1 || id == int32_t(ctx.r4.u32))
+                for (auto& r : l) bytes += r.vertices.size() * STRIDES[r.format];
+        ctx.r3.u64 = uint32_t(bytes);
+    } };
+template <> struct Slot<41> { static constexpr bool implemented = true;     // CBuffEnd()
+    static void run(PPCContext&) { recordingList = -1; } };
+template <> struct Slot<42> { static constexpr bool implemented = true;     // CBuffCall(id, ...)
+    static void run(PPCContext& ctx) {
+        std::vector<Recorded> copy;
+        { std::lock_guard g(listLock); auto it = lists.find(int32_t(ctx.r4.u32)); if (it == lists.end()) return; copy = it->second; }
+        for (auto& r : copy) drawConverted(ctx, r.prim, r.format, r.psType, &r.vertices, 0, uint32_t(r.vertices.size()));
+        ctx.r3.u64 = 1;
+    } };
+template <> struct Slot<43> { static constexpr bool implemented = true; static void run(PPCContext&) {} };   // CBuff tick
+template <> struct Slot<44> { static constexpr bool implemented = true; static void run(PPCContext&) {} };   // deferred mode start
+template <> struct Slot<45> { static constexpr bool implemented = true; static void run(PPCContext&) {} };   // deferred mode end
 
 } // namespace
 

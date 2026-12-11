@@ -40,12 +40,16 @@ xr="$root/third_party/XenonRecomp"
 # stb_image (public domain) decodes PNGs for the graphics layer's texture loading
 stb="$root/third_party/stb"
 [ -f "$stb/stb_image.h" ] || git clone -q --depth 1 https://github.com/nothings/stb "$stb"
-rt=(-I "$root/runtime" -I "$xr/XenonUtils" -I "$stb" -g)
+rt=(-I "$root/runtime" -I "$xr/XenonUtils" -I "$stb" -I "$out/gen" -g)
 docker run --rm --cpus="$jobs" --memory="$MCX_MEMORY_MAX" -u "$(id -u):$(id -g)" \
     -v "$root:$root" -v "$work:$work" -w "$out" mcx-toolchain sh -c "
     set -e
     ${cxx[*]} -c stubs.cpp -o obj/stubs.o
-    mkdir -p obj/runtime
+    mkdir -p obj/runtime gen
+    for sh in '$root'/runtime/shaders/*.vert '$root'/runtime/shaders/*.frag; do
+        n=\$(basename \$sh | tr . _)
+        glslangValidator -V --quiet --vn \$n -o gen/\$n.h \$sh
+    done
     for f in '$root'/runtime/*.cpp; do ${cxx[*]} ${rt[*]} -c \$f -o obj/runtime/\$(basename \$f .cpp).o; done
     clang++ -fuse-ld=lld obj/*.o obj/runtime/*.o '$xr/build/XenonUtils/libXenonUtils.a' -lvulkan -lpthread -o mcx
     ls -la mcx"

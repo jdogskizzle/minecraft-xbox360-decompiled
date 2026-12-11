@@ -6,6 +6,10 @@
 #include <string>
 #include <vector>
 
+#include <map>
+#include <mcx_vert.h>
+#include <mcx_frag.h>
+
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb_image_write.h>
 
@@ -28,6 +32,18 @@ VkFormat depthFormat;
 VkBuffer readback; VkDeviceMemory readbackMemory; void* readbackMap;
 uint32_t frames;
 bool recording;
+
+// drawing
+VkDescriptorSetLayout setLayout;
+VkPipelineLayout pipelineLayout;
+VkShaderModule vertModule, fragModule;
+VkSampler nearestRepeat, linearClamp;
+Texture white;
+struct Ring { VkBuffer buffer; VkDeviceMemory memory; uint8_t* map; VkDeviceSize size, used; };
+Ring vertexRing, uniformRing;
+VkDeviceSize uniformAlign;
+std::map<uint64_t, VkPipeline> pipelines;
+PFN_vkCmdPushDescriptorSetKHR pushDescriptorSet;
 
 void check(VkResult r, const char* what) { if (r != VK_SUCCESS) fatal("Vulkan: %s failed (%d)", what, int(r)); }
 
@@ -68,7 +84,144 @@ void barrier(VkImage image, VkImageAspectFlags aspect, VkImageLayout from, VkIma
     vkCmdPipelineBarrier2(cmd, &d);
 }
 
+Ring makeRing(VkDeviceSize size, VkBufferUsageFlags usage) {
+    Ring r{}; r.size = size;
+    VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bci.size = size; bci.usage = usage;
+    check(vkCreateBuffer(dev, &bci, nullptr, &r.buffer), "vkCreateBuffer(ring)");
+    VkMemoryRequirements req; vkGetBufferMemoryRequirements(dev, r.buffer, &req);
+    VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    ai.allocationSize = req.size;
+    ai.memoryTypeIndex = memoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    check(vkAllocateMemory(dev, &ai, nullptr, &r.memory), "vkAllocateMemory(ring)");
+    vkBindBufferMemory(dev, r.buffer, r.memory, 0);
+    void* m; vkMapMemory(dev, r.memory, 0, VK_WHOLE_SIZE, 0, &m); r.map = static_cast<uint8_t*>(m);
+    return r;
+}
+
+// Space in a per-frame ring; the frame is synchronous, so rings reset every frame.
+VkDeviceSize ringAlloc(Ring& r, VkDeviceSize size, VkDeviceSize align) {
+    VkDeviceSize at = (r.used + align - 1) & ~(align - 1);
+    if (at + size > r.size) fatal("per-frame GPU ring full (%llu bytes)", (unsigned long long)r.size);
+    r.used = at + size;
+    return at;
+}
+
+VkShaderModule makeShader(const uint32_t* code, size_t bytes) {
+    VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    ci.codeSize = bytes; ci.pCode = code;
+    VkShaderModule m; check(vkCreateShaderModule(dev, &ci, nullptr, &m), "vkCreateShaderModule");
+    return m;
+}
+
+VkSampler makeSampler(VkFilter filter, VkSamplerAddressMode address) {
+    VkSamplerCreateInfo ci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    ci.magFilter = filter; ci.minFilter = filter; ci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    ci.addressModeU = ci.addressModeV = ci.addressModeW = address; ci.maxLod = 16.0f;
+    VkSampler s; check(vkCreateSampler(dev, &ci, nullptr, &s), "vkCreateSampler");
+    return s;
+}
+
+// Xenos blend factors -> Vulkan
+VkBlendFactor blendFactor(uint32_t f) {
+    switch (f) {
+    case 0: return VK_BLEND_FACTOR_ZERO;                  case 1: return VK_BLEND_FACTOR_ONE;
+    case 4: return VK_BLEND_FACTOR_SRC_COLOR;             case 5: return VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR;
+    case 6: return VK_BLEND_FACTOR_SRC_ALPHA;             case 7: return VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    case 8: return VK_BLEND_FACTOR_DST_COLOR;             case 9: return VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR;
+    case 10: return VK_BLEND_FACTOR_DST_ALPHA;            case 11: return VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA;
+    case 12: return VK_BLEND_FACTOR_CONSTANT_COLOR;       case 13: return VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR;
+    case 14: return VK_BLEND_FACTOR_CONSTANT_ALPHA;       case 15: return VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA;
+    case 16: return VK_BLEND_FACTOR_SRC_ALPHA_SATURATE;
+    default: return VK_BLEND_FACTOR_ONE;
+    }
+}
+
+VkPipeline pipelineFor(const DrawState& st) {
+    bool lines = st.topology == VK_PRIMITIVE_TOPOLOGY_LINE_LIST || st.topology == VK_PRIMITIVE_TOPOLOGY_LINE_STRIP;
+    bool points = st.topology == VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
+    uint64_t key = uint64_t(st.blend) | uint64_t(st.srcBlend & 31) << 1 | uint64_t(st.dstBlend & 31) << 6 |
+                   uint64_t(st.colourMask & 15) << 11 | uint64_t(lines) << 15 | uint64_t(points) << 16;
+    auto it = pipelines.find(key);
+    if (it != pipelines.end()) return it->second;
+
+    VkPipelineShaderStageCreateInfo stages[2]{};
+    stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vertModule, "main", nullptr};
+    stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fragModule, "main", nullptr};
+    VkVertexInputBindingDescription binding{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
+    VkVertexInputAttributeDescription attrs[5] = {
+        {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, position)},
+        {1, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, texCoord)},
+        {2, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(Vertex, colour)},
+        {3, 0, VK_FORMAT_R8G8B8A8_SNORM, offsetof(Vertex, normal)},
+        {4, 0, VK_FORMAT_R16G16_SSCALED, offsetof(Vertex, lightmap)},
+    };
+    VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    vi.vertexBindingDescriptionCount = 1; vi.pVertexBindingDescriptions = &binding;
+    vi.vertexAttributeDescriptionCount = 5; vi.pVertexAttributeDescriptions = attrs;
+    VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+    ia.topology = points ? VK_PRIMITIVE_TOPOLOGY_POINT_LIST : lines ? VK_PRIMITIVE_TOPOLOGY_LINE_LIST : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+    vp.viewportCount = 1; vp.scissorCount = 1;
+    VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    rs.polygonMode = VK_POLYGON_MODE_FILL; rs.lineWidth = 1.0f;
+    VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    VkPipelineColorBlendAttachmentState ba{};
+    ba.blendEnable = st.blend;
+    ba.srcColorBlendFactor = ba.srcAlphaBlendFactor = blendFactor(st.srcBlend);
+    ba.dstColorBlendFactor = ba.dstAlphaBlendFactor = blendFactor(st.dstBlend);
+    ba.colorBlendOp = ba.alphaBlendOp = VK_BLEND_OP_ADD;
+    ba.colorWriteMask = st.colourMask;
+    VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    cb.attachmentCount = 1; cb.pAttachments = &ba;
+    VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_CULL_MODE,
+                            VK_DYNAMIC_STATE_FRONT_FACE, VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE, VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
+                            VK_DYNAMIC_STATE_DEPTH_COMPARE_OP, VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY, VK_DYNAMIC_STATE_BLEND_CONSTANTS};
+    VkPipelineDynamicStateCreateInfo dy{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+    dy.dynamicStateCount = sizeof dyn / sizeof *dyn; dy.pDynamicStates = dyn;
+    VkFormat colourFormat = VK_FORMAT_R8G8B8A8_UNORM;
+    VkPipelineRenderingCreateInfo rci{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+    rci.colorAttachmentCount = 1; rci.pColorAttachmentFormats = &colourFormat;
+    rci.depthAttachmentFormat = depthFormat; rci.stencilAttachmentFormat = depthFormat;
+    VkGraphicsPipelineCreateInfo pci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    pci.pNext = &rci; pci.stageCount = 2; pci.pStages = stages; pci.pVertexInputState = &vi; pci.pInputAssemblyState = &ia;
+    pci.pViewportState = &vp; pci.pRasterizationState = &rs; pci.pMultisampleState = &ms; pci.pDepthStencilState = &ds;
+    pci.pColorBlendState = &cb; pci.pDynamicState = &dy; pci.layout = pipelineLayout;
+    VkPipeline p; check(vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &pci, nullptr, &p), "vkCreateGraphicsPipelines");
+    pipelines[key] = p;
+    return p;
+}
+
+void initDrawing() {
+    VkDescriptorSetLayoutBinding b[3] = {
+        {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
+    };
+    VkDescriptorSetLayoutCreateInfo lci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    lci.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR; lci.bindingCount = 3; lci.pBindings = b;
+    check(vkCreateDescriptorSetLayout(dev, &lci, nullptr, &setLayout), "vkCreateDescriptorSetLayout");
+    VkPipelineLayoutCreateInfo plci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    plci.setLayoutCount = 1; plci.pSetLayouts = &setLayout;
+    check(vkCreatePipelineLayout(dev, &plci, nullptr, &pipelineLayout), "vkCreatePipelineLayout");
+    vertModule = makeShader(mcx_vert, sizeof mcx_vert);
+    fragModule = makeShader(mcx_frag, sizeof mcx_frag);
+    nearestRepeat = makeSampler(VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_REPEAT);
+    linearClamp = makeSampler(VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+    pushDescriptorSet = reinterpret_cast<PFN_vkCmdPushDescriptorSetKHR>(vkGetDeviceProcAddr(dev, "vkCmdPushDescriptorSetKHR"));
+    VkPhysicalDeviceProperties props; vkGetPhysicalDeviceProperties(physical, &props);
+    uniformAlign = std::max<VkDeviceSize>(props.limits.minUniformBufferOffsetAlignment, 16);
+    vertexRing = makeRing(64u << 20, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+    uniformRing = makeRing(32u << 20, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+    white = createTexture(1, 1, 1);
+    const uint8_t px[4] = {255, 255, 255, 255};
+    uploadTexture(white, 0, 0, 0, 1, 1, px);
+}
+
 void beginFrame() {
+    vertexRing.used = uniformRing.used = 0;
     check(vkResetCommandBuffer(cmd, 0), "vkResetCommandBuffer");
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -169,6 +322,7 @@ void init() {
     vkBindBufferMemory(dev, readback, readbackMemory, 0);
     vkMapMemory(dev, readbackMemory, 0, VK_WHOLE_SIZE, 0, &readbackMap);
 
+    initDrawing();
     beginFrame();
 }
 
@@ -269,6 +423,43 @@ void destroyTexture(Texture& t) {
     vkDeviceWaitIdle(dev);
     vkDestroyImageView(dev, t.view, nullptr); vkDestroyImage(dev, t.image, nullptr); vkFreeMemory(dev, t.memory, nullptr);
     t = Texture{};
+}
+
+void draw(const DrawState& st, const Constants& k, const Vertex* v, uint32_t count,
+          const Texture* diffuse, const Texture* lightmap) {
+    if (!count) return;
+    VkDeviceSize vOff = ringAlloc(vertexRing, VkDeviceSize(count) * sizeof(Vertex), 16);
+    std::memcpy(vertexRing.map + vOff, v, size_t(count) * sizeof(Vertex));
+    VkDeviceSize uOff = ringAlloc(uniformRing, sizeof(Constants), uniformAlign);
+    std::memcpy(uniformRing.map + uOff, &k, sizeof(Constants));
+
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineFor(st));
+    // D3D's y axis points up: flip with a negative viewport height
+    VkViewport vp{st.viewport[0], st.viewport[1] + st.viewport[3], st.viewport[2], -st.viewport[3], 0.0f, 1.0f};
+    vkCmdSetViewport(cmd, 0, 1, &vp);
+    VkRect2D sc{{0, 0}, {FRAME_WIDTH, FRAME_HEIGHT}};
+    vkCmdSetScissor(cmd, 0, 1, &sc);
+    vkCmdSetCullMode(cmd, st.cull ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE);
+    vkCmdSetFrontFace(cmd, VK_FRONT_FACE_CLOCKWISE);
+    vkCmdSetDepthTestEnable(cmd, st.depthTest);
+    vkCmdSetDepthWriteEnable(cmd, st.depthWrite);
+    vkCmdSetDepthCompareOp(cmd, VkCompareOp(st.depthFunc & 7));
+    vkCmdSetPrimitiveTopology(cmd, st.topology);
+    float bc[4] = {1, 1, 1, 1}; vkCmdSetBlendConstants(cmd, bc);
+
+    VkDescriptorBufferInfo ub{uniformRing.buffer, uOff, sizeof(Constants)};
+    const Texture* d = diffuse && diffuse->image ? diffuse : &white;
+    const Texture* l = lightmap && lightmap->image ? lightmap : &white;
+    VkDescriptorImageInfo di{nearestRepeat, d->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkDescriptorImageInfo li{linearClamp, l->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkWriteDescriptorSet w[3]{};
+    for (int i = 0; i < 3; i++) { w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; w[i].dstBinding = i; w[i].descriptorCount = 1; }
+    w[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; w[0].pBufferInfo = &ub;
+    w[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w[1].pImageInfo = &di;
+    w[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w[2].pImageInfo = &li;
+    pushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 3, w);
+    vkCmdBindVertexBuffers(cmd, 0, 1, &vertexRing.buffer, &vOff);
+    vkCmdDraw(cmd, count, 1, 0, 0);
 }
 
 void present() {
