@@ -188,7 +188,9 @@ MCX_IMPORT(ExCreateThread) {
         // status (+0x140), which GetExitCodeThread reads directly
         store32(t->guest.kthread + 0x140, c.r3.u32);
         store32(t->guest.kthread + 4, 1);
-        modify([&] { t->finished = true; t->exitCode = c.r3.u32; });
+        uint32_t code = c.r3.u32;
+        releaseThreadMemory(t->guest);
+        modify([&] { t->finished = true; t->exitCode = code; });
     }, false);
     ctx.r3.u64 = STATUS_SUCCESS;
 }
@@ -344,7 +346,22 @@ MCX_IMPORT(KeResetEvent) {
 // ---- handles ----
 MCX_IMPORT(NtClose) {
     std::lock_guard g(tableLock);
-    ctx.r3.u64 = handles.erase(ctx.r3.u32) ? STATUS_SUCCESS : STATUS_INVALID_HANDLE;
+    auto it = handles.find(ctx.r3.u32);
+    if (it == handles.end()) { ctx.r3.u64 = STATUS_INVALID_HANDLE; return; }
+    auto object = it->second;
+    handles.erase(it);
+    // a finished thread whose last handle closes: drop it and its KTHREAD (thread-heavy code,
+    // such as the sound stream retries, creates thousands)
+    if (auto t = std::dynamic_pointer_cast<Thread>(object)) {
+        bool open = false;
+        for (auto& [h, o] : handles) if (o == object) { open = true; break; }
+        if (!open && t->finished && t->guest.kthread) {
+            guestObjects.erase(t->guest.kthread);
+            free(t->guest.kthread);
+            t->guest.kthread = 0;
+        }
+    }
+    ctx.r3.u64 = STATUS_SUCCESS;
 }
 // NtDuplicateObject(handle, newHandle*, options)
 MCX_IMPORT(NtDuplicateObject) {

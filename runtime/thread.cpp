@@ -1,6 +1,7 @@
 #include "thread.h"
 #include <pthread.h>
 #include <atomic>
+#include <algorithm>
 #include <cstring>
 #include <mutex>
 #include <vector>
@@ -70,6 +71,15 @@ void startHostThread(std::function<void()> fn, bool join) {
         fatal("pthread_create failed");
     pthread_attr_destroy(&attr);
     if (join) pthread_join(th, nullptr); else pthread_detach(th);
+}
+
+void releaseThreadMemory(GuestThread& t) {
+    {
+        std::lock_guard g(registryLock);
+        registry.erase(std::remove(registry.begin(), registry.end(), &t), registry.end());
+    }
+    free(t.stack); free(t.tls); free(t.pcr);
+    t.stack = t.tls = t.pcr = 0;
 }
 
 void call(PPCContext& ctx, uint32_t guestFunction) {

@@ -86,7 +86,7 @@ template <> struct Slot<58> {
 
 // ---- frames (slots 16, 17, 18, 31) ----
 std::mutex gpuLock;                       // GPU commands are recorded by one thread at a time
-uint32_t clearColour = 0xFF000000;        // ARGB, from SetClearColour
+thread_local uint32_t clearColour = 0xFF000000;        // ARGB, from SetClearColour
 
 // Present()
 template <> struct Slot<16> {
@@ -125,7 +125,10 @@ struct TextureEntry {
     uint32_t userValue = 0;       // slots 53/54
 };
 TextureEntry textures[MAX_TEXTURES];
-int32_t bound[VERTEX_SAMPLER + 1];   // texture id per sampler stage, the last is the vertex texture
+// Render state and bindings are per thread: other threads (chunk builders recording display
+// lists, texture loading) set state that on the console goes into their command buffers, not
+// into the state the drawing thread uses.
+thread_local int32_t bound[VERTEX_SAMPLER + 1];   // texture id per sampler stage, the last is the vertex texture
 
 int32_t resolveId(PPCContext& ctx, int32_t id) {
     return id == -1 ? int32_t(load32(ctx.r3.u32 + RENDERER_DEFAULT_TEXTURE)) : id;
@@ -219,9 +222,11 @@ template <> struct Slot<62> { static constexpr bool implemented = true;
 
 // ---- render state (slots 66-77, 95): captured for the PC renderer; the game's own code still
 // runs too, so 4J's bookkeeping (saved and restored states) stays as on the console ----
-gpu::DrawState drawState = [] { gpu::DrawState s; s.depthTest = true; s.depthWrite = true; s.depthFunc = 3; return s; }();
-bool alphaTest = false; float alphaRef = 0.0f; uint32_t alphaFunc = 7;
-bool depthOnly = false;              // between the pre-pass calls: no colour writes
+thread_local gpu::DrawState drawState = [] { gpu::DrawState s; s.depthTest = true; s.depthWrite = true; s.depthFunc = 3; return s; }();
+thread_local bool alphaTest = false;
+thread_local float alphaRef = 0.0f;
+thread_local uint32_t alphaFunc = 7;
+thread_local bool depthOnly = false;       // between the pre-pass calls: no colour writes
 
 #define STATE_SLOT(N, ADDRESS, BODY)                                                         \
     template <> struct Slot<N> {                                                             \
@@ -268,7 +273,9 @@ uint32_t floatBits(float f) { uint32_t u; std::memcpy(&u, &f, 4); return u; }
 // vertex shader mode per vertex format (see shaders/mcx.vert)
 int vertexMode(uint32_t format) {
     switch (format) {
-    case 2: return 1; case 8: return 2; case 9: return 3;
+    // formats 8 and 9 (entity models) also need the camera matrix (c0): without it they are drawn
+    // around the camera
+    case 2: return 1; case 9: return 1;
     case 4: return 4; case 5: return 6; case 6: return 7; case 7: return 5;
     default: return 0;                // 0, 3 (texgen, approximated)
     }
@@ -514,7 +521,11 @@ template <> struct Slot<40> { static constexpr bool implemented = true;     // C
         ctx.r3.u64 = uint32_t(bytes);
     } };
 template <> struct Slot<41> { static constexpr bool implemented = true;     // CBuffEnd()
-    static void run(PPCContext& ctx) { recordingList = -1; matrixMode(ctx, 0, false); } };
+    static void run(PPCContext& ctx) {
+        recordingList = -1;
+        matrixMode(ctx, LOCAL_MATRIX_STACK, true);   // so later immediate draws do not pick up this list's offset
+        matrixMode(ctx, 0, false);
+    } };
 template <> struct Slot<42> { static constexpr bool implemented = true;     // CBuffCall(id, ...)
     static void run(PPCContext& ctx) {
         std::vector<Recorded> copy;

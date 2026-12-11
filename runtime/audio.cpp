@@ -6,6 +6,7 @@
 #include "thread.h"
 #include <atomic>
 #include <chrono>
+#include <string>
 #include <thread>
 
 using namespace mcx;
@@ -61,3 +62,14 @@ MCX_IMPORT(XAudioGetSpeakerConfig) { store32(ctx.r3.u32, 0x00010001); ctx.r3.u64
 // XAudioGetVoiceCategoryVolume(category, volume* (float)): full volume
 MCX_IMPORT(XAudioGetVoiceCategoryVolume) { store32(ctx.r4.u32, 0x3F800000); ctx.r3.u64 = 0; }
 MCX_IMPORT(XAudioEnableDucker) { ctx.r3.u64 = 0; }
+
+// Music stream opening (TU75 82621000, run on a thread; -1 makes the game retry at once, with a
+// new thread each time): log the first failures, so sessions record why.
+MCX_ORIGINAL(82621000);
+MCX_HOOK(82621000) {
+    uint32_t self = ctx.r3.u32;
+    std::string path = ptr<char>(self + 0x1B8);
+    __imp__sub_82621000(ctx, base);
+    static std::atomic<int> failures;
+    if (ctx.r3.u32 != 0 && failures++ < 5) log("music stream open failed: \"%s\" (the game retries)", path.c_str());
+}

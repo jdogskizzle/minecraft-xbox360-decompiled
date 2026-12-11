@@ -14,6 +14,8 @@ struct GuestThread {
 
 // Allocates the thread's guest structures and stack and prepares ctx (r1, r13).
 void setupThread(GuestThread& t, uint32_t stackSize);
+// Frees a finished thread's stack, TLS and processor block (its KTHREAD stays, for exit status).
+void releaseThreadMemory(GuestThread& t);
 // Runs fn on a new host thread with a large host stack (recompiled code is stack-hungry).
 void startHostThread(std::function<void()> fn, bool join);
 GuestThread* currentThread();
