@@ -14,6 +14,8 @@
 #include <thread>
 #include <unordered_map>
 #include <vector>
+#include <map>
+#include <cstdlib>
 
 using namespace mcx;
 
@@ -153,6 +155,16 @@ std::shared_ptr<Object> byHandle(uint32_t h) {
 MCX_IMPORT(ExCreateThread) {
     uint32_t handlePtr = ctx.r3.u32, stackSize = ctx.r4.u32, idPtr = ctx.r5.u32, startup = ctx.r6.u32,
              start = ctx.r7.u32, context = ctx.r8.u32, flags = ctx.r9.u32;
+    {   // MCX_TRACE_THREADS=1: log thread creation (start routine and context)
+        static const bool trace = getenv("MCX_TRACE_THREADS") != nullptr;
+        static std::mutex m; static std::map<uint32_t, int> counts;
+        if (trace) {
+            std::lock_guard g(m);
+            int n = ++counts[start];
+            if (n <= 3 || (n & (n - 1)) == 0)
+                log("ExCreateThread #%d of start 0x%08X (startup 0x%08X, context 0x%08X, flags 0x%X; 4J thread function 0x%08X)", n, start, startup, context, flags, start == 0x82A26CB8 && context ? load32(context + 8) : 0);
+        }
+    }
     auto t = std::make_shared<Thread>();
     setupThread(t->guest, stackSize ? stackSize : 0x40000);
     t->suspended = flags & 1;
@@ -171,6 +183,10 @@ MCX_IMPORT(ExCreateThread) {
             if (startup) { c.r3.u64 = start; c.r4.u64 = context; call(c, startup); }
             else { c.r3.u64 = context; call(c, start); }
         } catch (ThreadExit&) {}
+        // the KTHREAD records the end as the console kernel does: signal state (+4) and exit
+        // status (+0x140), which GetExitCodeThread reads directly
+        store32(t->guest.kthread + 0x140, c.r3.u32);
+        store32(t->guest.kthread + 4, 1);
         modify([&] { t->finished = true; t->exitCode = c.r3.u32; });
     }, false);
     ctx.r3.u64 = STATUS_SUCCESS;

@@ -2,6 +2,8 @@
 #include "guest.h"
 #include <cstdlib>
 #include <algorithm>
+#include <chrono>
+#include <thread>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -589,6 +591,15 @@ void present() {
     vkResetFences(dev, 1, &fence);
     frames++;
     if (shot) writeScreenshot();
+    // headless: pace frames to 60 Hz as the display would (MCX_UNCAPPED=1: as fast as possible);
+    // windowed, the FIFO swapchain paces them
+    static const bool uncapped = getenv("MCX_UNCAPPED") != nullptr;
+    if (!window && !uncapped) {
+        static auto next = std::chrono::steady_clock::now();
+        next += std::chrono::microseconds(16667);
+        auto now = std::chrono::steady_clock::now();
+        if (next > now) std::this_thread::sleep_until(next); else next = now;
+    }
     beginFrame();
 }
 

@@ -110,3 +110,9 @@ MCX_IMPORT(XamUserReadProfileSettings) {
     }
     ctx.r3.u64 = completeOverlapped(overlapped, 0);
 }
+
+// XamContentGetLicenseMask(mask*, overlapped*): the title is fully licensed
+MCX_IMPORT(XamContentGetLicenseMask) {
+    if (ctx.r3.u32) store32(ctx.r3.u32, 0xFFFFFFFF);
+    ctx.r3.u64 = completeOverlapped(ctx.r4.u32, 0);
+}

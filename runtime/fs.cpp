@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -128,7 +129,7 @@ bool traceFs() { static const bool on = getenv("MCX_TRACE_FS") != nullptr; retur
 void logOpen(const std::string& guest, const std::string& host, bool ok) {
     static std::mutex m; static std::set<std::string> seen;
     std::lock_guard g(m);
-    if (seen.insert(guest).second) log("open %s -> %s", guest.c_str(), ok ? host.c_str() : "(not found)");
+    if (seen.insert(guest).second || traceFs()) log("open %s -> %s", guest.c_str(), ok ? host.c_str() : "(not found)");
 }
 
 uint64_t fileTime(const timespec& t) { return uint64_t(t.tv_sec) * 10000000ull + t.tv_nsec / 100 + 116444736000000000ull; }
@@ -223,6 +224,7 @@ MCX_IMPORT(NtQueryFullAttributesFile) {
 
 // NtReadFile(handle, event, apcRoutine, apcContext, ioStatus*, buffer, length, byteOffset*)
 MCX_IMPORT(NtReadFile) {
+    if (ctx.r5.u32) { static std::atomic<int> n; if (n++ < 3) log("NtReadFile with an APC routine (0x%08X): APCs are not delivered", ctx.r5.u32); }
     auto f = handleAs<File>(ctx.r3.u32);
     if (!f || f->fd < 0) { ctx.r3.u64 = STATUS_INVALID_HANDLE; return; }
     uint32_t event = ctx.r4.u32;
