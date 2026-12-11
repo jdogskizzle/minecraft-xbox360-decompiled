@@ -5,6 +5,9 @@
 #include <SDL3/SDL.h>
 #include <atomic>
 #include <chrono>
+#include <sstream>
+#include <string>
+#include <vector>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -63,6 +66,21 @@ PadState read() {
     return s;
 }
 
+std::vector<std::pair<double, uint16_t>> parseScript(const char* text) {
+    static const std::pair<const char*, uint16_t> names[] = {
+        {"a", A}, {"b", B}, {"x", X}, {"y", Y}, {"up", DPAD_UP}, {"down", DPAD_DOWN}, {"left", DPAD_LEFT},
+        {"right", DPAD_RIGHT}, {"start", START}, {"back", BACK}, {"lb", LB}, {"rb", RB}};
+    std::vector<std::pair<double, uint16_t>> out;
+    std::istringstream in(text ? text : "");
+    for (std::string item; std::getline(in, item, ',');) {
+        auto colon = item.find(':');
+        if (colon == std::string::npos) continue;
+        std::string name = item.substr(colon + 1);
+        for (auto& [n, bit] : names) if (name == n) out.push_back({atof(item.c_str()), bit});
+    }
+    return out;
+}
+
 } // namespace
 
 namespace mcx {
@@ -90,11 +108,14 @@ MCX_IMPORT(XamInputGetState) {
     if (ctx.r3.u32 != 0) { ctx.r3.u64 = ERROR_DEVICE_NOT_CONNECTED; return; }
     uint32_t out = ctx.r5.u32;
     std::lock_guard g(stateLock);
-    // MCX_AUTO_INPUT=1 (testing, headless): press A for a quarter second every 5 seconds
-    static const bool autoInput = getenv("MCX_AUTO_INPUT") != nullptr;
-    if (autoInput) {
-        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-        uint16_t b = ms % 5000 < 250 ? A : 0;
+    // MCX_AUTO_INPUT (testing, headless): "seconds:button,..." presses each button for a quarter
+    // second at that time after the first poll, e.g. "20:a,25:down,27:a"
+    static const auto script = parseScript(getenv("MCX_AUTO_INPUT"));
+    if (!script.empty()) {
+        static const auto start = std::chrono::steady_clock::now();
+        double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        uint16_t b = 0;
+        for (auto& [at, bit] : script) if (t >= at && t < at + 0.25) b |= bit;
         if (b != state.buttons) { state.buttons = b; packet++; }
     }
     store32(out, packet);

@@ -191,7 +191,9 @@ VkPipeline pipelineFor(const DrawState& st) {
     cb.attachmentCount = 1; cb.pAttachments = &ba;
     VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_CULL_MODE,
                             VK_DYNAMIC_STATE_FRONT_FACE, VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE, VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
-                            VK_DYNAMIC_STATE_DEPTH_COMPARE_OP, VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY, VK_DYNAMIC_STATE_BLEND_CONSTANTS};
+                            VK_DYNAMIC_STATE_DEPTH_COMPARE_OP, VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY, VK_DYNAMIC_STATE_BLEND_CONSTANTS,
+                            VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE, VK_DYNAMIC_STATE_STENCIL_OP, VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,
+                            VK_DYNAMIC_STATE_STENCIL_WRITE_MASK, VK_DYNAMIC_STATE_STENCIL_REFERENCE};
     VkPipelineDynamicStateCreateInfo dy{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
     dy.dynamicStateCount = sizeof dyn / sizeof *dyn; dy.pDynamicStates = dyn;
     VkFormat colourFormat = VK_FORMAT_R8G8B8A8_UNORM;
@@ -512,6 +514,12 @@ void draw(const DrawState& st, const Constants& k, const Vertex* v, uint32_t cou
     vkCmdSetDepthWriteEnable(cmd, st.depthWrite);
     vkCmdSetDepthCompareOp(cmd, VkCompareOp(st.depthFunc & 7));
     vkCmdSetPrimitiveTopology(cmd, st.topology);
+    vkCmdSetStencilTestEnable(cmd, st.stencil);
+    vkCmdSetStencilOp(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_REPLACE, VK_STENCIL_OP_KEEP,
+                      VkCompareOp(st.stencilFunc & 7));
+    vkCmdSetStencilCompareMask(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, st.stencilReadMask);
+    vkCmdSetStencilWriteMask(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, st.stencilWriteMask);
+    vkCmdSetStencilReference(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, st.stencilRef);
     float bc[4] = {1, 1, 1, 1}; vkCmdSetBlendConstants(cmd, bc);
 
     VkDescriptorBufferInfo ub{uniformRing.buffer, uOff, sizeof(Constants)};

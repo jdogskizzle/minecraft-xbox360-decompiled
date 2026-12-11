@@ -24,7 +24,17 @@ layout(location = 1) out vec4 outColour;
 
 // vertex modes
 const int MODE_WORLD = 0, MODE_WORLD_LIT = 1, MODE_WORLD_NO_WV = 2, MODE_WORLD_NO_WV_LIT = 3,
-          MODE_POSITION_ONLY = 4, MODE_UI = 5;
+          MODE_POSITION_ONLY = 4, MODE_UI = 5, MODE_NINE_SLICE = 6, MODE_NINE_SLICE_UV = 7;
+
+// vs05/vs06: nine-slice panels. Per axis, edges below b.y / above b.z are rescaled about
+// b.x / b.w by 1/scale and stop at the panel's middle; the centre stays.
+float nineSlice(float p, vec4 b, float scale) {
+    float mid = (b.y + b.z) * 0.5;
+    float inv = 1.0 / scale;
+    if (p <= b.y) return min((p - b.x) * inv + b.x, mid);
+    if (p >= b.z) return max((p - b.w) * inv + b.w, mid);
+    return p;
+}
 
 vec4 rows(vec4 v, int c) { return v.x * vs[c] + v.y * vs[c + 1] + v.z * vs[c + 2] + v.w * vs[c + 3]; }
 
@@ -50,12 +60,17 @@ void main() {
         outTexCoord = vec4(inTexCoord, 1.0, 1.0);
         return;
     }
-    if (m == MODE_POSITION_ONLY) {
-        // vs04: texture coordinates from the position, scaled and offset by vecUVScale (c32);
-        // vs05/vs06 also stretch UI panels nine-slice style (vecX/Y/Z): not yet ported
-        gl_Position = rows(rows(vec4(inPosition.xy, 0.0, 1.0), 0), 4);
+    if (m == MODE_POSITION_ONLY || m == MODE_NINE_SLICE || m == MODE_NINE_SLICE_UV) {
+        // vs04: texture coordinates from the position, scaled and offset by vecUVScale (c32).
+        // vs05 (MODE_NINE_SLICE) stretches the position nine-slice style (vecX c33, vecY c34,
+        // vecZ c35) and keeps texture coordinates from the original position; vs06
+        // (MODE_NINE_SLICE_UV) takes them from the stretched one.
+        vec2 p = inPosition.xy;
+        if (m != MODE_POSITION_ONLY) p = vec2(nineSlice(p.x, vs[33], vs[35].x), nineSlice(p.y, vs[34], vs[35].y));
+        vec2 uvSource = m == MODE_NINE_SLICE ? inPosition.xy : p;
+        gl_Position = rows(rows(vec4(p, 0.0, 1.0), 0), 4);
         outColour = vec4(1.0);
-        outTexCoord = vec4(inPosition.xy * vs[32].xy + vs[32].zw, 1.0, 1.0);
+        outTexCoord = vec4(uvSource * vs[32].xy + vs[32].zw, 1.0, 1.0);
         return;
     }
     bool noWV = m == MODE_WORLD_NO_WV || m == MODE_WORLD_NO_WV_LIT;

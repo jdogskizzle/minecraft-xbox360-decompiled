@@ -52,6 +52,8 @@ struct DrawState {
     uint32_t colourMask = 0xF;
     bool depthTest = false, depthWrite = false; uint32_t depthFunc = 3;
     bool cull = false;
+    // stencil: func as the D3D comparison values; the reference replaces the value on pass
+    bool stencil = false; uint32_t stencilFunc = 7, stencilRef = 0, stencilReadMask = 0xFF, stencilWriteMask = 0;
     VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     float viewport[4] = {0, 0, float(FRAME_WIDTH), float(FRAME_HEIGHT)};
 };

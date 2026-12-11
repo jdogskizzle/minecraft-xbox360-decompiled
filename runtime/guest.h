@@ -45,6 +45,8 @@ bool moduleResource(const char* name, uint32_t& address, uint32_t& size);
 
 // Guest path -> host path of an existing game file (fs.cpp).
 bool resolveGamePath(const std::string& guest, std::string& host);
+// Makes "name:" in guest paths refer to a host directory (an empty directory unmounts it).
+void mountPath(const std::string& name, const std::string& hostDir);
 
 // Call a guest function by address (through the recompiled function table).
 void call(PPCContext& ctx, uint32_t guestFunction);

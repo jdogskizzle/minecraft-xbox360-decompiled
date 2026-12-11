@@ -86,6 +86,12 @@ bool resolveUnder(const std::string& root, const std::vector<std::string>& parts
 // Guest path -> host path. Paths that are already host paths (relative to a root handle) pass.
 bool hostPath(std::string guest, bool forCreate, std::string& out) {
     for (int depth = 0; depth < 8; depth++) {
+        // a host path (a mounted content package, or relative to a root directory handle)
+        if (!guest.empty() && guest[0] == '/') {
+            std::replace(guest.begin(), guest.end(), '\\', '/');
+            out = guest;
+            return true;
+        }
         std::replace(guest.begin(), guest.end(), '/', '\\');
         if (guest.rfind("\\??\\", 0) == 0) guest = guest.substr(4);
         auto colon = guest.find(':');
@@ -95,7 +101,6 @@ bool hostPath(std::string guest, bool forCreate, std::string& out) {
         if (it == links.end()) break;
         guest = it->second + guest.substr(colon + 1);
     }
-    if (!guest.empty() && guest[0] == '/') { out = guest; return true; }   // host path from a root directory
     std::string l = lower(guest), rest;
     std::vector<std::string> roots;
     auto starts = [&](const char* p) { if (l.rfind(p, 0) == 0) { rest = guest.substr(std::strlen(p)); return true; } return false; };
@@ -201,6 +206,10 @@ namespace mcx {
 // Guest path ("game:\res\...png") -> host path of an existing file, for runtime code that reads
 // game files itself (e.g. the graphics layer's image loading).
 bool resolveGamePath(const std::string& guest, std::string& host) { return hostPath(guest, false, host); }
+void mountPath(const std::string& name, const std::string& hostDir) {
+    std::lock_guard g(linkLock);
+    if (hostDir.empty()) links.erase(lower(name + ":")); else links[lower(name + ":")] = hostDir;
+}
 }
 
 // NtCreateFile(handle*, access, objectAttributes, ioStatus*, allocationSize*, fileAttributes,

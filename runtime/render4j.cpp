@@ -215,7 +215,7 @@ bool alphaTest = false; float alphaRef = 0.0f; uint32_t alphaFunc = 7;
     };
 MCX_ORIGINAL(82A19710); MCX_ORIGINAL(82A19768); MCX_ORIGINAL(82A197B0); MCX_ORIGINAL(82A19840);
 MCX_ORIGINAL(82A198D8); MCX_ORIGINAL(82A19920); MCX_ORIGINAL(82A19AE8); MCX_ORIGINAL(82A19B78);
-MCX_ORIGINAL(82A19BD0); MCX_ORIGINAL(82A1A9C0);
+MCX_ORIGINAL(82A19BD0); MCX_ORIGINAL(82A1A9C0); MCX_ORIGINAL(82A1AD88);
 STATE_SLOT(66, 82A19710, drawState.blend = ctx.r4.u8 != 0)                                  // StateSetBlendEnable
 STATE_SLOT(67, 82A19768, alphaTest = ctx.r4.u8 != 0)                                        // alpha test enable
 STATE_SLOT(68, 82A197B0, (drawState.srcBlend = ctx.r4.u32, drawState.dstBlend = ctx.r5.u32))   // StateSetBlendFunc
@@ -227,6 +227,8 @@ STATE_SLOT(76, 82A19B78, drawState.depthWrite = ctx.r4.u8 != 0)                 
 STATE_SLOT(77, 82A19BD0, drawState.cull = ctx.r4.u8 != 0)                                   // StateSetFaceCull
 STATE_SLOT(95, 82A1A9C0, (drawState.viewport[0] = float(ctx.r4.u32), drawState.viewport[1] = float(ctx.r5.u32), \
                           drawState.viewport[2] = float(ctx.r6.u32), drawState.viewport[3] = float(ctx.r7.u32)))   // StateSetViewport
+STATE_SLOT(98, 82A1AD88, (drawState.stencil = true, drawState.stencilFunc = ctx.r4.u32, drawState.stencilRef = ctx.r5.u8, \
+                          drawState.stencilReadMask = ctx.r6.u8, drawState.stencilWriteMask = ctx.r7.u8))   // StateSetStencil
 #undef STATE_SLOT
 
 // ---- draws (slot 33) ----
@@ -248,7 +250,7 @@ uint32_t floatBits(float f) { uint32_t u; std::memcpy(&u, &f, 4); return u; }
 int vertexMode(uint32_t format) {
     switch (format) {
     case 2: return 1; case 8: return 2; case 9: return 3;
-    case 4: case 5: case 6: return 4; case 7: return 5;
+    case 4: return 4; case 5: return 6; case 6: return 7; case 7: return 5;
     default: return 0;                // 0, 3 (texgen, approximated)
     }
 }
@@ -256,12 +258,13 @@ int vertexMode(uint32_t format) {
 gpu::Vertex convert(uint32_t format, uint32_t v) {
     gpu::Vertex o{};
     o.colour[0] = o.colour[1] = o.colour[2] = o.colour[3] = 255;
-    auto argb = [&](uint32_t a) { o.colour[3] = load8(a); o.colour[0] = load8(a + 1); o.colour[1] = load8(a + 2); o.colour[2] = load8(a + 3); };
+    // vertex colours are stored as bytes R, G, B, A (the 4J shaders swizzle the D3DCOLOR fetch back)
+    auto rgba = [&](uint32_t a) { for (int i = 0; i < 4; i++) o.colour[i] = load8(a + i); };
     switch (format) {
     case 0: case 2: case 3: case 8: case 9:            // 32 bytes: position, uv, colour, normal, lightmap
         for (int i = 0; i < 3; i++) o.position[i] = bigFloat(v + i * 4);
         o.texCoord[0] = bigFloat(v + 12); o.texCoord[1] = bigFloat(v + 16);
-        argb(v + 20);
+        rgba(v + 20);
         for (int i = 0; i < 4; i++) o.normal[i] = int8_t(load8(v + 24 + i));
         o.lightmap[0] = int16_t(load16(v + 28)); o.lightmap[1] = int16_t(load16(v + 30));
         break;
@@ -271,7 +274,7 @@ gpu::Vertex convert(uint32_t format, uint32_t v) {
     case 7:                                            // 20 bytes: x, y, uv, colour
         o.position[0] = bigFloat(v); o.position[1] = bigFloat(v + 4);
         o.texCoord[0] = bigFloat(v + 8); o.texCoord[1] = bigFloat(v + 12);
-        argb(v + 16);
+        rgba(v + 16);
         break;
     }
     return o;

@@ -6,6 +6,8 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <algorithm>
+#include <vector>
 
 using namespace mcx;
 
@@ -22,23 +24,12 @@ MCX_IMPORT(XGetVideoMode) {
 MCX_IMPORT(XamLoaderGetLaunchDataSize) { store32(ctx.r3.u32, 0); ctx.r3.u64 = ERROR_NOT_FOUND; }
 MCX_IMPORT(XamLoaderGetLaunchData) { ctx.r3.u64 = ERROR_NOT_FOUND; }
 
-// No profile is signed in yet.
-MCX_IMPORT(XamUserGetSigninInfo) { ctx.r3.u64 = ERROR_NO_SUCH_USER; }
-MCX_IMPORT(XamUserGetSigninState) { ctx.r3.u64 = 0; }                   // eXUserSigninState_NotSignedIn
 
 namespace {
 std::string wideString(uint32_t a) {
     std::string s;
     if (a) for (uint16_t c; (c = load16(a)) != 0; a += 2) s += c < 0x80 ? char(c) : '?';
     return s;
-}
-constexpr uint32_t ERROR_IO_PENDING = 997;
-// XOVERLAPPED: result at +0, extended result at +4, completion event handle at +0xC
-uint32_t completeOverlapped(uint32_t overlapped, uint32_t result) {
-    if (!overlapped) return result;
-    store32(overlapped, result); store32(overlapped + 4, 0);
-    if (uint32_t h = load32(overlapped + 0xC)) if (auto e = handleAs<Event>(h)) modify([&] { e->state = true; });
-    return ERROR_IO_PENDING;
 }
 } // namespace
 
@@ -61,10 +52,36 @@ MCX_IMPORT(XamLoaderLaunchTitle) {
 MCX_IMPORT(XamGetLocaleEx) { ctx.r3.u64 = 36; }                          // XC_LOCALE_UNITED_STATES
 
 // ---- system notifications: listeners exist, but no notifications are delivered yet ----
-// XamNotifyCreateListener(areas, ...) -> handle (an event that is never signalled)
-MCX_IMPORT(XamNotifyCreateListener) { ctx.r3.u64 = newHandle(std::make_shared<Event>(true, false)); }
+// Each listener gets "sign-in changed" (player 1 signed in) once, as the console sends it when
+// a profile signs in; nothing else is delivered yet. The listener's event is signalled while
+// it has notifications pending.
+namespace {
+constexpr uint32_t XN_SYS_SIGNINCHANGED = 0x0000000A;
+struct Listener : Event {
+    std::vector<std::pair<uint32_t, uint32_t>> pending;      // id, parameter
+    Listener() : Event(true, true) { pending.push_back({XN_SYS_SIGNINCHANGED, 1}); }
+};
+}
+// XamNotifyCreateListener(areas, ...) -> handle
+MCX_IMPORT(XamNotifyCreateListener) { ctx.r3.u64 = newHandle(std::make_shared<Listener>()); }
 // XNotifyGetNext(handle, matchId, id*, param*) -> TRUE if a notification was returned
-MCX_IMPORT(XNotifyGetNext) { ctx.r3.u64 = 0; }
+MCX_IMPORT(XNotifyGetNext) {
+    auto l = handleAs<Listener>(ctx.r3.u32);
+    uint32_t match = ctx.r4.u32, idOut = ctx.r5.u32, paramOut = ctx.r6.u32;
+    ctx.r3.u64 = 0;
+    if (!l) return;
+    std::lock_guard g(waitLock);
+    for (size_t i = 0; i < l->pending.size(); i++) {
+        auto [id, param] = l->pending[i];
+        if (match && match != id) continue;
+        if (idOut) store32(idOut, id);
+        if (paramOut) store32(paramOut, param);
+        l->pending.erase(l->pending.begin() + i);
+        l->state = !l->pending.empty();
+        ctx.r3.u64 = 1;
+        return;
+    }
+}
 MCX_IMPORT(XNotifyPositionUI) {}
 MCX_IMPORT(XamGetSystemVersion) { ctx.r3.u64 = 0x20446700; }          // 2.0.17559.0, the final dashboard
 
@@ -116,3 +133,53 @@ MCX_IMPORT(XamContentGetLicenseMask) {
     if (ctx.r3.u32) store32(ctx.r3.u32, 0xFFFFFFFF);
     ctx.r3.u64 = completeOverlapped(ctx.r4.u32, 0);
 }
+
+// ---- the local profile: player 1 is signed in locally (offline), the others are not ----
+namespace {
+constexpr uint64_t LOCAL_XUID = 0xE000000000000001ull;     // offline profiles have 0xE... XUIDs
+constexpr uint32_t SIGNED_IN_LOCALLY = 1;
+std::string profileName() {
+    const char* n = getenv("MCX_PROFILE_NAME");
+    std::string s = n && *n ? n : "Player";
+    return s.substr(0, 15);
+}
+}
+
+MCX_IMPORT(XamUserGetSigninState) { ctx.r3.u64 = ctx.r3.u32 == 0 ? SIGNED_IN_LOCALLY : 0; }
+
+// XamUserGetSigninInfo(user, flags, info*): xuid, flags, state, guest number, sponsor, name[16]
+MCX_IMPORT(XamUserGetSigninInfo) {
+    if (ctx.r3.u32 != 0) { ctx.r3.u64 = ERROR_NO_SUCH_USER; return; }
+    uint32_t info = ctx.r5.u32;
+    std::memset(ptr(info), 0, 40);
+    store64(info, LOCAL_XUID);
+    store32(info + 12, SIGNED_IN_LOCALLY);
+    std::string n = profileName();
+    std::memcpy(ptr(info + 24), n.c_str(), n.size());
+    ctx.r3.u64 = 0;
+}
+
+// XamUserGetXUID(user, type mask, xuid*)
+MCX_IMPORT(XamUserGetXUID) {
+    if (ctx.r3.u32 != 0) { ctx.r3.u64 = ERROR_NO_SUCH_USER; return; }
+    store64(ctx.r5.u32, LOCAL_XUID);
+    ctx.r3.u64 = 0;
+}
+
+// XamUserGetName(user, buffer, size)
+MCX_IMPORT(XamUserGetName) {
+    if (ctx.r3.u32 != 0) { ctx.r3.u64 = ERROR_NO_SUCH_USER; return; }
+    std::string n = profileName();
+    uint32_t size = ctx.r5.u32;
+    if (size) { std::memset(ptr(ctx.r4.u32), 0, size); std::memcpy(ptr(ctx.r4.u32), n.c_str(), std::min<size_t>(n.size(), size - 1)); }
+    ctx.r3.u64 = 0;
+}
+
+// XamUserCheckPrivilege(user, privilege, result*): everything allowed
+MCX_IMPORT(XamUserCheckPrivilege) { store32(ctx.r5.u32, 1); ctx.r3.u64 = 0; }
+// XamUserAreUsersFriends(user, xuids*, count, result*, overlapped*): no friends
+MCX_IMPORT(XamUserAreUsersFriends) { if (ctx.r6.u32) store32(ctx.r6.u32, 0); ctx.r3.u64 = completeOverlapped(ctx.r7.u32, 0); }
+// XamUserWriteProfileSettings(title, user, count, settings*, overlapped*): accepted (not stored yet)
+MCX_IMPORT(XamUserWriteProfileSettings) { ctx.r3.u64 = completeOverlapped(ctx.r7.u32, 0); }
+// XamShowSigninUI(users, flags): player 1 is already signed in
+MCX_IMPORT(XamShowSigninUI) { log("sign-in UI requested: player 1 is signed in locally"); ctx.r3.u64 = 0; }
