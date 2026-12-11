@@ -5,6 +5,7 @@
 #include <ppc_recomp_shared.h>
 #include <cstdint>
 #include <cstdio>
+#include <string>
 
 namespace mcx {
 
@@ -28,6 +29,10 @@ void memoryInit();
 uint32_t alloc(uint32_t size, uint32_t align = 16, bool physical = false);
 void free(uint32_t a);
 uint32_t allocSize(uint32_t a);
+// The game's heaps (heap.cpp replaces its heap functions): a separate region, zeroed blocks.
+uint32_t heapAlloc(uint32_t size);
+void heapFree(uint32_t a);
+uint32_t heapSize(uint32_t a);
 // The heap block containing guest address a (linear scan: for queries, not hot paths).
 bool allocContaining(uint32_t a, uint32_t& base, uint32_t& size);
 
@@ -37,6 +42,9 @@ constexpr uint32_t STATUS_SUCCESS = 0, STATUS_UNSUCCESSFUL = 0xC0000001, STATUS_
 
 // A resource section of the executable (XexGetModuleSection), e.g. "media".
 bool moduleResource(const char* name, uint32_t& address, uint32_t& size);
+
+// Guest path -> host path of an existing game file (fs.cpp).
+bool resolveGamePath(const std::string& guest, std::string& host);
 
 // Call a guest function by address (through the recompiled function table).
 void call(PPCContext& ctx, uint32_t guestFunction);

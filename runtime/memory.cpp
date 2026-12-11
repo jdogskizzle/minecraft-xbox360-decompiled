@@ -2,24 +2,36 @@
 // recompiled-function table after the image, and two simple first-fit heaps.
 #include "guest.h"
 #include <sys/mman.h>
+#include <unistd.h>
 #include <cstring>
 #include <map>
 #include <mutex>
 #include <unordered_map>
+#include <vector>
 
 namespace mcx {
 
 uint8_t* g_base;
+constexpr uint32_t PHYSICAL_SIZE = 0x20000000;
 
 namespace {
 struct Heap {
     std::mutex lock;
     std::map<uint32_t, uint32_t> freeBlocks;            // address -> size
     std::unordered_map<uint32_t, uint32_t> used;        // address -> size
+    // freed blocks up to 4 KB are kept per 16-byte size class and reused first
+    static constexpr uint32_t SMALL_LIMIT = 4096;
+    std::vector<uint32_t> small[SMALL_LIMIT / 16 + 1];
     void init(uint32_t lo, uint32_t hi) { freeBlocks[lo] = hi - lo; }
     uint32_t alloc(uint32_t size, uint32_t align) {
         size = (size + 15) & ~15u; if (!size) size = 16;
         std::lock_guard g(lock);
+        if (size <= SMALL_LIMIT && align <= 16 && !small[size / 16].empty()) {
+            uint32_t a = small[size / 16].back(); small[size / 16].pop_back();
+            used[a] = size;
+            std::memset(g_base + a, 0, size);
+            return a;
+        }
         for (auto it = freeBlocks.begin(); it != freeBlocks.end(); ++it) {
             uint32_t start = (it->first + align - 1) & ~(align - 1), pad = start - it->first;
             if (it->second < pad + size) continue;
@@ -38,6 +50,7 @@ struct Heap {
         std::lock_guard g(lock);
         auto u = used.find(a); if (u == used.end()) return;
         uint32_t start = a, size = u->second; used.erase(u);
+        if (size <= SMALL_LIMIT) { small[size / 16].push_back(start); return; }
         auto next = freeBlocks.lower_bound(start);
         if (next != freeBlocks.end() && start + size == next->first) { size += next->second; next = freeBlocks.erase(next); }
         if (next != freeBlocks.begin()) {
@@ -53,17 +66,27 @@ struct Heap {
     }
     uint32_t sizeOf(uint32_t a) { std::lock_guard g(lock); auto u = used.find(a); return u == used.end() ? 0 : u->second; }
 };
-Heap virtualHeap, physicalHeap;
+Heap virtualHeap, physicalHeap, gameHeap;
 } // namespace
 
 void memoryInit() {
     void* p = mmap(nullptr, 0x100000000ull, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     if (p == MAP_FAILED) fatal("cannot reserve the 4 GB guest address space");
     g_base = static_cast<uint8_t*>(p);
+    // physical memory (512 MB) is visible at three mirrors on the console: 0xA0000000 (64 KB
+    // pages), 0xC0000000 (16 MB pages) and 0xE0000000 (4 KB pages). Code converts between them
+    // (MmGetPhysicalAddress and back), so all three map one shared memory object.
+    int fd = memfd_create("mcx-physical", 0);
+    if (fd < 0 || ftruncate(fd, PHYSICAL_SIZE) != 0) fatal("cannot create the physical memory object");
+    for (uint32_t mirror : {0xA0000000u, 0xC0000000u, 0xE0000000u})
+        if (mmap(g_base + mirror, PHYSICAL_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0) == MAP_FAILED)
+            fatal("cannot map physical memory at 0x%08X", mirror);
+    close(fd);
     // first 64 KB stays unused so null-pointer bugs are visible; image is at 0x82000000,
     // the function table follows it (PPC_LOOKUP_FUNC)
-    virtualHeap.init(0x40000000, 0x80000000);
-    physicalHeap.init(0xA0000000, 0xC0000000);
+    virtualHeap.init(0x40000000, 0x60000000);      // NtAllocateVirtualMemory, stacks, kernel objects
+    gameHeap.init(0x60000000, 0x80000000);         // the game's heaps (heap.cpp)
+    physicalHeap.init(0xA0000000, 0xA0000000 + PHYSICAL_SIZE);
 }
 
 uint32_t alloc(uint32_t size, uint32_t align, bool physical) {
@@ -73,6 +96,14 @@ uint32_t alloc(uint32_t size, uint32_t align, bool physical) {
 }
 
 void free(uint32_t a) { (physicalHeap.owns(a) ? physicalHeap : virtualHeap).free(a); }
+uint32_t heapAlloc(uint32_t size) {
+    uint32_t a = gameHeap.alloc(size, 16);
+    if (!a) fatal("game heap exhausted (%u bytes)", size);
+    return a;
+}
+void heapFree(uint32_t a) { gameHeap.free(a); }
+uint32_t heapSize(uint32_t a) { return gameHeap.sizeOf(a); }
+
 bool allocContaining(uint32_t a, uint32_t& base, uint32_t& size) {
     return virtualHeap.containing(a, base, size) || physicalHeap.containing(a, base, size);
 }

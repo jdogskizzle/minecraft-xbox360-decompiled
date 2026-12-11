@@ -5,6 +5,7 @@
 // usage: mcx <default.xex> <game directory> <title update files directory> <user data directory>
 #include "guest.h"
 #include "thread.h"
+#include "gpu.h"
 #include <xex.h>
 #include <image.h>
 #include <chrono>
@@ -171,6 +172,7 @@ int main(int argc, char** argv) {
         }
     }
     startTimeStampBundle();
+    gpu::init();
 
     if (getenv("MCX_SELFTEST")) {
         int rc = 0;

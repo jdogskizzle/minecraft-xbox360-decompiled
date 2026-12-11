@@ -193,6 +193,12 @@ uint32_t readAt(const std::shared_ptr<File>& f, uint32_t buffer, uint32_t length
 
 } // namespace
 
+namespace mcx {
+// Guest path ("game:\res\...png") -> host path of an existing file, for runtime code that reads
+// game files itself (e.g. the graphics layer's image loading).
+bool resolveGamePath(const std::string& guest, std::string& host) { return hostPath(guest, false, host); }
+}
+
 // NtCreateFile(handle*, access, objectAttributes, ioStatus*, allocationSize*, fileAttributes,
 //              shareAccess, disposition, options (on the stack))
 MCX_IMPORT(NtCreateFile) {
