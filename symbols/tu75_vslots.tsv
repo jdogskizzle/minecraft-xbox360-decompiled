@@ -505,16 +505,12 @@ Renderer	56	TextureDataUpdate	4J render API: locks and rewrites the bound textur
 Renderer	57	TextureSetParam	4J render API: (parameter, value) sets filtering/addressing flags of the bound entry.
 Renderer	62	TextureGetTexture	4J render API: returns the Direct3D texture of an id (0 when unused).
 Renderer	63	StateSetColour	4J render API: (r, g, b, a) colour multiplier shader constant.
-Renderer	66	StateSetBlendEnable	4J render API: alpha blending on/off.
 Renderer	68	StateSetBlendFunc	4J render API: (source, destination) blend factors; callers pass (6, 7).
 Renderer	69	StateSetBlendFactor	4J render API: constant blend colour; callers pass 0xFFFFFFFF.
 Renderer	70	StateSetAlphaFunc	4J render API: (reference 0..1, comparison); callers pass (1/255, 4).
 Renderer	71	StateSetDepthFunc	4J render API: comparison; callers pass 3 or 7.
-Renderer	72	StateSetDepthTestEnable	4J render API: depth test on/off.
 Renderer	74	StateSetLineWidth	4J render API: callers pass 2.0.
 Renderer	75	StateSetWriteEnable	4J render API: (red, green, blue, alpha) colour write mask.
-Renderer	76	StateSetDepthMask	4J render API: depth writes on/off.
-Renderer	77	StateSetFaceCull	4J render API: back-face culling on/off.
 Renderer	78	StateSetDepthSlopeAndBias	4J render API: (slope scale, bias).
 Renderer	79	StateSetFogEnable	4J render API: fog on/off (context +0x1045).
 Renderer	80	StateSetFogMode	4J render API: callers pass 1 or 2 (linear, exponential).
@@ -530,3 +526,11 @@ Renderer	95	StateSetViewport	4J render API: (x, y, width, height).
 Renderer	98	StateSetStencil	4J render API: enables stencil and sets function, reference and masks.
 Renderer	101	StateSetLightColour	4J render API: (r, g, b, light 0 or 1), alpha 1.
 Renderer	114	StateRestoreDefaults	4J render API: reapplies the saved depth test, blend, depth mask and cull states.
+Renderer	29	StateStartDepthOnly	4J render API: turns colour writes off for a depth pre-pass; confirmed from the GPU register the Direct3D setter writes.
+Renderer	30	StateEndDepthOnly	4J render API: restores colour writes; confirmed from the GPU register the Direct3D setter writes.
+Renderer	66	StateSetDepthMask	4J render API: depth write enable (RB_DEPTHCONTROL z_write); confirmed from the GPU register the Direct3D setter writes.
+Renderer	67	StateSetBlendEnable	4J render API: alpha blending on/off; confirmed from the GPU register the Direct3D setter writes.
+Renderer	72	StateSetFaceCull	4J render API: face culling on/off (PA_SU_SC_MODE_CNTL); confirmed from the GPU register the Direct3D setter writes.
+Renderer	73	StateSetFaceCullCW	4J render API: cull winding; confirmed from the GPU register the Direct3D setter writes.
+Renderer	76	StateSetDepthTestEnable	4J render API: depth test enable (RB_DEPTHCONTROL z_enable); confirmed from the GPU register the Direct3D setter writes.
+Renderer	77	StateSetAlphaTestEnable	4J render API: alpha test enable (RB_COLORCONTROL); confirmed from the GPU register the Direct3D setter writes.

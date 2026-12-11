@@ -193,6 +193,20 @@ template <> struct Slot<55> { static constexpr bool implemented = true;
             gpu::uploadTexture(e->texture, level, 0, 0, w, h, rgba.data());
         }
     } };
+// TextureDataUpdate(x, y, width, height, data, level): a region of the bound texture (animated
+// blocks, the lightmap every tick)
+template <> struct Slot<56> { static constexpr bool implemented = true;
+    static void run(PPCContext& ctx) {
+        static std::atomic<bool> once; logArgsOnce("TextureDataUpdate", ctx, once);
+        uint32_t x = ctx.r4.u32, y = ctx.r5.u32, w = ctx.r6.u32, h = ctx.r7.u32, data = ctx.r8.u32, level = ctx.r9.u32;
+        std::lock_guard g(gpuLock);
+        auto* e = entry(bound[0]);
+        if (!e || !e->texture.image || !data || !w || !h || level >= e->texture.levels) return;
+        uint32_t lw = std::max(1u, e->texture.width >> level), lh = std::max(1u, e->texture.height >> level);
+        if (x + w > lw || y + h > lh) return;
+        auto rgba = toRgba(data, w, h);
+        gpu::uploadTexture(e->texture, level, x, y, w, h, rgba.data());
+    } };
 // TextureSetParam(parameter, value)
 template <> struct Slot<57> { static constexpr bool implemented = true;
     static void run(PPCContext& ctx) {
@@ -207,6 +221,7 @@ template <> struct Slot<62> { static constexpr bool implemented = true;
 // runs too, so 4J's bookkeeping (saved and restored states) stays as on the console ----
 gpu::DrawState drawState = [] { gpu::DrawState s; s.depthTest = true; s.depthWrite = true; s.depthFunc = 3; return s; }();
 bool alphaTest = false; float alphaRef = 0.0f; uint32_t alphaFunc = 7;
+bool depthOnly = false;              // between the pre-pass calls: no colour writes
 
 #define STATE_SLOT(N, ADDRESS, BODY)                                                         \
     template <> struct Slot<N> {                                                             \
@@ -214,17 +229,21 @@ bool alphaTest = false; float alphaRef = 0.0f; uint32_t alphaFunc = 7;
         static void run(PPCContext& ctx) { BODY; PPCContext c = ctx; __imp__sub_##ADDRESS(c, g_base); } \
     };
 MCX_ORIGINAL(82A19710); MCX_ORIGINAL(82A19768); MCX_ORIGINAL(82A197B0); MCX_ORIGINAL(82A19840);
-MCX_ORIGINAL(82A198D8); MCX_ORIGINAL(82A19920); MCX_ORIGINAL(82A19AE8); MCX_ORIGINAL(82A19B78);
-MCX_ORIGINAL(82A19BD0); MCX_ORIGINAL(82A1A9C0); MCX_ORIGINAL(82A1AD88);
-STATE_SLOT(66, 82A19710, drawState.blend = ctx.r4.u8 != 0)                                  // StateSetBlendEnable
-STATE_SLOT(67, 82A19768, alphaTest = ctx.r4.u8 != 0)                                        // alpha test enable
+MCX_ORIGINAL(82A198D8); MCX_ORIGINAL(82A19920); MCX_ORIGINAL(82A19998); MCX_ORIGINAL(82A19AE8); MCX_ORIGINAL(82A19B78);
+MCX_ORIGINAL(82A19BD0); MCX_ORIGINAL(82A1A9C0); MCX_ORIGINAL(82A1AD88); MCX_ORIGINAL(82A0B928); MCX_ORIGINAL(82A0B988);
+// Which state each slot sets was confirmed from the GPU register its Direct3D setter writes.
+STATE_SLOT(66, 82A19710, drawState.depthWrite = ctx.r4.u8 != 0)                             // StateSetDepthMask
+STATE_SLOT(67, 82A19768, drawState.blend = ctx.r4.u8 != 0)                                  // StateSetBlendEnable
 STATE_SLOT(68, 82A197B0, (drawState.srcBlend = ctx.r4.u32, drawState.dstBlend = ctx.r5.u32))   // StateSetBlendFunc
-STATE_SLOT(70, 82A19840, (alphaRef = float(ctx.f1.f64), alphaFunc = ctx.r5.u32))              // StateSetAlphaFunc(ref, func)
+STATE_SLOT(70, 82A19840, (alphaFunc = ctx.r4.u32, alphaRef = float(ctx.f1.f64)))              // StateSetAlphaFunc(func, ref)
 STATE_SLOT(71, 82A198D8, drawState.depthFunc = ctx.r4.u32)                                  // StateSetDepthFunc
-STATE_SLOT(72, 82A19920, drawState.depthTest = ctx.r4.u8 != 0)                              // StateSetDepthTestEnable
+STATE_SLOT(72, 82A19920, drawState.cull = ctx.r4.u8 != 0)                                   // StateSetFaceCull
+STATE_SLOT(73, 82A19998, drawState.frontClockwise = ctx.r4.u8 == 0)                         // StateSetFaceCullCW
 STATE_SLOT(75, 82A19AE8, drawState.colourMask = (ctx.r4.u8 ? 1 : 0) | (ctx.r5.u8 ? 2 : 0) | (ctx.r6.u8 ? 4 : 0) | (ctx.r7.u8 ? 8 : 0))
-STATE_SLOT(76, 82A19B78, drawState.depthWrite = ctx.r4.u8 != 0)                             // StateSetDepthMask
-STATE_SLOT(77, 82A19BD0, drawState.cull = ctx.r4.u8 != 0)                                   // StateSetFaceCull
+STATE_SLOT(76, 82A19B78, drawState.depthTest = ctx.r4.u8 != 0)                              // StateSetDepthTestEnable
+STATE_SLOT(77, 82A19BD0, alphaTest = ctx.r4.u8 != 0)                                        // StateSetAlphaTestEnable
+STATE_SLOT(29, 82A0B928, depthOnly = true)                                                   // depth-only pre-pass start
+STATE_SLOT(30, 82A0B988, depthOnly = false)                                                  // and end
 STATE_SLOT(95, 82A1A9C0, (drawState.viewport[0] = float(ctx.r4.u32), drawState.viewport[1] = float(ctx.r5.u32), \
                           drawState.viewport[2] = float(ctx.r6.u32), drawState.viewport[3] = float(ctx.r7.u32)))   // StateSetViewport
 STATE_SLOT(98, 82A1AD88, (drawState.stencil = true, drawState.stencilFunc = ctx.r4.u32, drawState.stencilRef = ctx.r5.u8, \
@@ -239,7 +258,7 @@ constexpr uint32_t RENDERER_DEVICE = 0x4, DEVICE_VS_CONSTANTS = 0x780, DEVICE_PS
 MCX_ORIGINAL(82A09F08);                 // returns the calling thread's render context
 MCX_ORIGINAL(82A1D9F8);                 // per-draw setup: shaders, matrices and constants into the device
 MCX_ORIGINAL(82A1ED58);                 // slot 113
-MCX_ORIGINAL(82A1D520);                 // slot 12: MatrixGet: pixel shader index for a pixel shader type
+MCX_ORIGINAL(82A1D520);                 // slot 12: MatrixGet
 
 uint32_t renderContext(PPCContext& ctx) { PPCContext c = ctx; __imp__sub_82A09F08(c, g_base); return c.r3.u32; }
 
@@ -266,7 +285,9 @@ gpu::Vertex convert(uint32_t format, uint32_t v) {
         o.texCoord[0] = bigFloat(v + 12); o.texCoord[1] = bigFloat(v + 16);
         rgba(v + 20);
         for (int i = 0; i < 4; i++) o.normal[i] = int8_t(load8(v + 24 + i));
-        o.lightmap[0] = int16_t(load16(v + 28)); o.lightmap[1] = int16_t(load16(v + 30));
+        // the console GPU swaps vertex data in 32-bit units, so a SHORT2's x is the second
+        // short in memory: u = block light, v = sky light
+        o.lightmap[0] = int16_t(load16(v + 30)); o.lightmap[1] = int16_t(load16(v + 28));
         break;
     case 4: case 5: case 6:                            // 8 bytes: x, y
         o.position[0] = bigFloat(v); o.position[1] = bigFloat(v + 4);
@@ -281,6 +302,54 @@ gpu::Vertex convert(uint32_t format, uint32_t v) {
 }
 
 constexpr uint32_t STRIDES[10] = {32, 8, 32, 32, 8, 8, 8, 20, 32, 32};
+
+// Format 1, the compact terrain format (packed by TU75 82848CA8), 8 bytes per vertex in quads:
+//   w0: vertex 0: bits 30-16 cell offset (x, y, z, 5 bits each); vertices 1, 2, 3: texture u
+//       minimum, v minimum and (u extent << 8 | v extent) in bits 31-16, in 1/4096 units.
+//       bits 15-8 x, bits 7-0 y, in 1/128 block from the cell offset
+//   w1: bits 31-24 z, 23-16 lightmap (block nibble, sky nibble), 15-4 colour RGB444,
+//       2 explicit texture coordinates, 1 right edge (u maximum), 0 bottom edge (v maximum)
+// Positions are (cell + fraction) - 16 blocks. A quad with explicit coordinates is followed by
+// four 8-byte records whose second word is u << 16 | v.
+std::vector<gpu::Vertex> decodeCompact(uint32_t data, uint32_t count) {
+    std::vector<gpu::Vertex> out;
+    out.reserve(count);
+    for (uint32_t i = 0; i + 4 <= count;) {
+        uint32_t w0[4], w1[4];
+        for (int k = 0; k < 4; k++) { w0[k] = load32(data + (i + k) * 8); w1[k] = load32(data + (i + k) * 8 + 4); }
+        bool explicitUv = w1[0] & 4;
+        if (explicitUv && i + 8 > count) break;
+        float cell[3] = {float((w0[0] >> 26) & 31), float((w0[0] >> 21) & 31), float((w0[0] >> 16) & 31)};
+        uint32_t uMin = w0[1] >> 16, vMin = w0[2] >> 16, uExtent = w0[3] >> 24, vExtent = (w0[3] >> 16) & 0xFF;
+        for (int k = 0; k < 4; k++) {
+            gpu::Vertex v{};
+            v.position[0] = cell[0] + ((w0[k] >> 8) & 0xFF) / 128.0f - 16.0f;
+            v.position[1] = cell[1] + (w0[k] & 0xFF) / 128.0f - 16.0f;
+            v.position[2] = cell[2] + (w1[k] >> 24) / 128.0f - 16.0f;
+            uint32_t u, t;
+            if (explicitUv) { uint32_t uv = load32(data + (i + 4 + k) * 8 + 4); u = uv >> 16; t = uv & 0xFFFF; }
+            else { u = uMin + ((w1[k] & 2) ? uExtent : 0); t = vMin + ((w1[k] & 1) ? vExtent : 0); }
+            v.texCoord[0] = u / 4096.0f; v.texCoord[1] = t / 4096.0f;
+            v.colour[0] = uint8_t(((w1[k] >> 12) & 15) * 17);
+            v.colour[1] = uint8_t(((w1[k] >> 8) & 15) * 17);
+            v.colour[2] = uint8_t(((w1[k] >> 4) & 15) * 17);
+            v.colour[3] = 255;
+            uint32_t light = (w1[k] >> 16) & 0xFF;
+            v.lightmap[0] = int16_t(light & 0xF0); v.lightmap[1] = int16_t((light & 0x0F) << 4);   // block, sky
+            out.push_back(v);
+        }
+        i += explicitUv ? 8 : 4;
+    }
+    return out;
+}
+
+// all vertices of a draw in the host layout
+std::vector<gpu::Vertex> convertAll(uint32_t format, uint32_t data, uint32_t count) {
+    if (format == 1) return decodeCompact(data, count);
+    std::vector<gpu::Vertex> v(count);
+    for (uint32_t i = 0; i < count; i++) v[i] = convert(format, data + i * STRIDES[format]);
+    return v;
+}
 
 // D3D primitive types -> vertex lists the PC renderer draws
 std::vector<gpu::Vertex> assemble(uint32_t prim, const std::vector<gpu::Vertex>& in, VkPrimitiveTopology& topo) {
@@ -312,14 +381,23 @@ std::vector<gpu::Vertex> assemble(uint32_t prim, const std::vector<gpu::Vertex>&
     }
 }
 
-struct Recorded { uint32_t prim, format, psType; std::vector<gpu::Vertex> vertices; };
+// A display-list draw. The console records the "local" matrix (stack 3, vertex constants c8-c11:
+// e.g. each chunk's position) into the list with the draw, so it is captured at record time.
+struct Recorded { uint32_t format, psType; VkPrimitiveTopology topology; gpu::Mesh mesh; float local[16]; };
+constexpr uint32_t LOCAL_MATRIX_STACK = 3, LOCAL_MATRIX_REGISTER = 8;
 std::mutex listLock;
 std::unordered_map<int32_t, std::vector<Recorded>> lists;
 int32_t nextList = 1;
 thread_local int32_t recordingList = -1;
 
 void drawConverted(PPCContext& ctx, uint32_t prim, uint32_t format, uint32_t psType,
-                   const std::vector<gpu::Vertex>* converted, uint32_t data, uint32_t count);
+                   const Recorded* recorded, uint32_t data, uint32_t count);
+
+// releases a display list's GPU meshes (gpuLock then listLock)
+void freeList(std::vector<Recorded>& list) {
+    for (auto& r : list) gpu::freeMesh(r.mesh);
+    list.clear();
+}
 
 // DrawVertices(primitive, count, data, vertex format, pixel shader type)
 template <> struct Slot<33> {
@@ -329,17 +407,22 @@ template <> struct Slot<33> {
                  format = ctx.r7.u32, psType = ctx.r8.u32;
         static std::atomic<bool> once; logArgsOnce("DrawVertices", ctx, once);
         uint32_t device = load32(self + RENDERER_DEVICE), context = renderContext(ctx);
-        if (format >= 10 || format == 1 || !count || !data) {
+        if (format >= 10 || !count || !data) {
             static std::atomic<bool> warned;
             if (!warned.exchange(true)) log("DrawVertices: vertex format %u not supported yet", format);
             return;
         }
         if (recordingList >= 0) {                     // inside CBuffStart/CBuffEnd: record, don't draw
-            Recorded r{prim, format, psType, {}};
-            r.vertices.resize(count);
-            for (uint32_t i = 0; i < count; i++) r.vertices[i] = convert(format, data + i * STRIDES[format]);
-            std::lock_guard g(listLock);
-            lists[recordingList].push_back(std::move(r));
+            Recorded r{format, psType, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, {}, {}};
+            {
+                PPCContext m = ctx; m.r4.u64 = LOCAL_MATRIX_STACK; __imp__sub_82A1D520(m, g_base);   // MatrixGet
+                for (int i = 0; i < 16; i++) r.local[i] = bigFloat(m.r3.u32 + i * 4);
+            }
+            auto vertices = assemble(prim, convertAll(format, data, count), r.topology);
+            std::lock_guard g(gpuLock);
+            r.mesh = gpu::createMesh(vertices.data(), uint32_t(vertices.size()));
+            std::lock_guard l(listLock);
+            lists[recordingList].push_back(r);
             return;
         }
         (void)device; (void)context;
@@ -348,8 +431,9 @@ template <> struct Slot<33> {
 };
 
 // draws converted or guest vertices with the current state, constants and textures
+// draws guest vertices, or a recorded display-list mesh, with the current state and constants
 void drawConverted(PPCContext& ctx, uint32_t prim, uint32_t format, uint32_t psType,
-                   const std::vector<gpu::Vertex>* converted, uint32_t data, uint32_t count) {
+                   const Recorded* recorded, uint32_t data, uint32_t count) {
         uint32_t self = ctx.r3.u32, device = load32(self + RENDERER_DEVICE), context = renderContext(ctx);
         (void)context;
         // the game's own per-draw setup puts shaders, matrices and constants into the device
@@ -360,6 +444,7 @@ void drawConverted(PPCContext& ctx, uint32_t prim, uint32_t format, uint32_t psT
         gpu::Constants k{};
         for (int r = 0; r < 40; r++) for (int i = 0; i < 4; i++) k.vs[r][i] = bigFloat(device + DEVICE_VS_CONSTANTS + r * 16 + i * 4);
         for (int r = 0; r < 16; r++) for (int i = 0; i < 4; i++) k.ps[r][i] = bigFloat(device + DEVICE_PS_CONSTANTS + r * 16 + i * 4);
+        if (recorded) std::memcpy(k.vs[LOCAL_MATRIX_REGISTER], recorded->local, sizeof recorded->local);
         k.mode[0] = vertexMode(format); k.mode[1] = int32_t(ps);
         k.mode[2] = alphaTest && alphaFunc != 7; k.alphaRef[0] = alphaRef;
         {
@@ -367,39 +452,21 @@ void drawConverted(PPCContext& ctx, uint32_t prim, uint32_t format, uint32_t psT
             if (ps < 32 && !(seen.fetch_or(1u << ps) & (1u << ps))) log("pixel shader %u first used (format %u)", ps, format);
         }
 
-        static const int traceDraws = getenv("MCX_TRACE_DRAWS") ? atoi(getenv("MCX_TRACE_DRAWS")) : 0;
-        static std::atomic<int> traced;
-        if (traced < traceDraws) {
-            traced++;
-            gpu::Vertex v0 = convert(format, data);
-            for (int m = 0; m < 2; m++) {        // MatrixGet(m): 4J's own matrix stacks
-                PPCContext mc = ctx; mc.r4.u64 = m; __imp__sub_82A1D520(mc, g_base);
-                uint32_t mp = mc.r3.u32;
-                log("  MatrixGet(%d) = 0x%08X: [%.3f %.3f %.3f %.3f] ... [%.3f %.3f %.3f %.3f]  dirty %u", m, mp,
-                    bigFloat(mp), bigFloat(mp + 4), bigFloat(mp + 8), bigFloat(mp + 12),
-                    bigFloat(mp + 48), bigFloat(mp + 52), bigFloat(mp + 56), bigFloat(mp + 60), load8(context + 0x1010 + m));
-            }
-            auto* t = entry(bound[0]);
-            log("draw prim %u count %u format %u ps %u tex %d (%ux%u) v0 (%.2f %.2f %.2f) uv (%.3f %.3f) rgba %u,%u,%u,%u "
-                "matWV.r3 (%.2f %.2f %.2f) matP diag (%.4f %.4f %.4f %.4f) diffuse (%.2f %.2f %.2f %.2f) blend %d %u/%u depth %d/%d",
-                prim, count, format, ps, bound[0], t ? t->texture.width : 0, t ? t->texture.height : 0,
-                v0.position[0], v0.position[1], v0.position[2], v0.texCoord[0], v0.texCoord[1],
-                v0.colour[0], v0.colour[1], v0.colour[2], v0.colour[3], k.vs[3][0], k.vs[3][1], k.vs[3][2],
-                k.vs[4][0], k.vs[5][1], k.vs[6][2], k.vs[7][3], k.ps[0][0], k.ps[0][1], k.ps[0][2], k.ps[0][3],
-                drawState.blend, drawState.srcBlend, drawState.dstBlend, drawState.depthTest, drawState.depthWrite);
-        }
-        std::vector<gpu::Vertex> verts;
-        if (!converted) {
-            verts.resize(count);
-            for (uint32_t i = 0; i < count; i++) verts[i] = convert(format, data + i * STRIDES[format]);
-        }
         gpu::DrawState st = drawState;
-        auto list = assemble(prim, converted ? *converted : verts, st.topology);
+        if (depthOnly) st.colourMask = 0;
+        std::vector<gpu::Vertex> list;
+        if (recorded) st.topology = recorded->topology;
+        else list = assemble(prim, convertAll(format, data, count), st.topology);
         std::lock_guard g(gpuLock);
         auto* d = entry(bound[0]);
         auto* l = entry(bound[VERTEX_SAMPLER]);
-        gpu::draw(st, k, list.data(), uint32_t(list.size()), d ? &d->texture : nullptr, l ? &l->texture : nullptr);
+        const gpu::Texture* dt = d ? &d->texture : nullptr, *lt = l ? &l->texture : nullptr;
+        if (recorded) gpu::drawMesh(st, k, recorded->mesh, dt, lt);
+        else gpu::draw(st, k, list.data(), uint32_t(list.size()), dt, lt);
 }
+
+MCX_ORIGINAL(82A1D0E0);                 // slot 2: MatrixMode
+MCX_ORIGINAL(82A1D110);                 // slot 3: MatrixSetIdentity
 
 // ---- command buffers (display lists, slots 36-45): recorded draws replayed by CBuffCall ----
 template <> struct Slot<36> { static constexpr bool implemented = true;     // CBuffCreate(count) -> first id
@@ -411,33 +478,49 @@ template <> struct Slot<36> { static constexpr bool implemented = true;     // C
     } };
 template <> struct Slot<37> { static constexpr bool implemented = true;     // CBuffDelete(first, count)
     static void run(PPCContext& ctx) {
-        std::lock_guard g(listLock);
-        for (uint32_t i = 0; i < ctx.r5.u32; i++) lists.erase(int32_t(ctx.r4.u32 + i));
+        std::lock_guard g(gpuLock); std::lock_guard l(listLock);
+        for (uint32_t i = 0; i < ctx.r5.u32; i++) {
+            auto it = lists.find(int32_t(ctx.r4.u32 + i));
+            if (it != lists.end()) { freeList(it->second); lists.erase(it); }
+        }
     } };
+// the thread's matrix mode, as the original CBuffStart/CBuffEnd set it: recording writes the
+// local matrix (stack 3), reset to identity; afterwards back to the modelview stack
+void matrixMode(PPCContext& ctx, uint32_t mode, bool identity) {
+    PPCContext m = ctx; m.r4.u64 = mode; __imp__sub_82A1D0E0(m, g_base);       // MatrixMode
+    if (identity) { m = ctx; __imp__sub_82A1D110(m, g_base); }                 // MatrixSetIdentity
+}
+
 template <> struct Slot<38> { static constexpr bool implemented = true;     // CBuffStart(id)
     static void run(PPCContext& ctx) {
+        matrixMode(ctx, LOCAL_MATRIX_STACK, true);
         recordingList = int32_t(ctx.r4.u32);
-        std::lock_guard g(listLock);
-        lists[recordingList].clear();
+        std::lock_guard g(gpuLock); std::lock_guard l(listLock);
+        freeList(lists[recordingList]);
     } };
 template <> struct Slot<39> { static constexpr bool implemented = true;     // CBuffClear(id)
-    static void run(PPCContext& ctx) { std::lock_guard g(listLock); auto it = lists.find(int32_t(ctx.r4.u32)); if (it != lists.end()) it->second.clear(); } };
+    static void run(PPCContext& ctx) {
+        std::lock_guard g(gpuLock); std::lock_guard l(listLock);
+        auto it = lists.find(int32_t(ctx.r4.u32));
+        if (it != lists.end()) freeList(it->second);
+    } };
 template <> struct Slot<40> { static constexpr bool implemented = true;     // CBuffSize(id; -1: all) -> bytes
     static void run(PPCContext& ctx) {
         std::lock_guard g(listLock);
         size_t bytes = 0;
-        for (auto& [id, l] : lists)
+        for (auto& [id, list] : lists)
             if (int32_t(ctx.r4.u32) == -1 || id == int32_t(ctx.r4.u32))
-                for (auto& r : l) bytes += r.vertices.size() * STRIDES[r.format];
+                for (auto& r : list) bytes += size_t(r.mesh.count) * STRIDES[r.format];
         ctx.r3.u64 = uint32_t(bytes);
     } };
 template <> struct Slot<41> { static constexpr bool implemented = true;     // CBuffEnd()
-    static void run(PPCContext&) { recordingList = -1; } };
+    static void run(PPCContext& ctx) { recordingList = -1; matrixMode(ctx, 0, false); } };
 template <> struct Slot<42> { static constexpr bool implemented = true;     // CBuffCall(id, ...)
     static void run(PPCContext& ctx) {
         std::vector<Recorded> copy;
         { std::lock_guard g(listLock); auto it = lists.find(int32_t(ctx.r4.u32)); if (it == lists.end()) return; copy = it->second; }
-        for (auto& r : copy) drawConverted(ctx, r.prim, r.format, r.psType, &r.vertices, 0, uint32_t(r.vertices.size()));
+        // freed meshes stay valid until this frame is presented, so the copy is safe to draw
+        for (auto& r : copy) drawConverted(ctx, 4, r.format, r.psType, &r, 0, r.mesh.count);
         ctx.r3.u64 = 1;
     } };
 template <> struct Slot<43> { static constexpr bool implemented = true; static void run(PPCContext&) {} };   // CBuff tick

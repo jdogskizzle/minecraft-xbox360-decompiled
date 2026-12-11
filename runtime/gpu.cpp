@@ -58,6 +58,25 @@ VkDeviceSize uniformAlign;
 std::map<uint64_t, VkPipeline> pipelines;
 PFN_vkCmdPushDescriptorSetKHR pushDescriptorSet;
 
+// static mesh arena: first fit over free blocks (offset -> size); frees wait for the frame
+Ring meshArena;
+std::map<uint64_t, uint64_t> meshFree;
+std::vector<std::pair<uint64_t, uint64_t>> meshRetired;
+
+void releaseRetired() {
+    for (auto [offset, size] : meshRetired) {
+        auto next = meshFree.lower_bound(offset);
+        if (next != meshFree.end() && offset + size == next->first) { size += next->second; next = meshFree.erase(next); }
+        if (next != meshFree.begin()) {
+            auto prev = std::prev(next);
+            if (prev->first + prev->second == offset) { prev->second += size; continue; }
+        }
+        meshFree[offset] = size;
+    }
+    meshRetired.clear();
+}
+uint64_t meshBytes(uint32_t count) { return (uint64_t(count) * sizeof(Vertex) + 255) & ~255ull; }
+
 void check(VkResult r, const char* what) { if (r != VK_SUCCESS) fatal("Vulkan: %s failed (%d)", what, int(r)); }
 
 uint32_t memoryType(uint32_t bits, VkMemoryPropertyFlags want) {
@@ -130,7 +149,8 @@ VkShaderModule makeShader(const uint32_t* code, size_t bytes) {
 VkSampler makeSampler(VkFilter filter, VkSamplerAddressMode address) {
     VkSamplerCreateInfo ci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     ci.magFilter = filter; ci.minFilter = filter; ci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
-    ci.addressModeU = ci.addressModeV = ci.addressModeW = address; ci.maxLod = 16.0f;
+    // only level 0 for now: levels the game does not upload would sample as black
+    ci.addressModeU = ci.addressModeV = ci.addressModeW = address; ci.maxLod = 0.0f;
     VkSampler s; check(vkCreateSampler(dev, &ci, nullptr, &s), "vkCreateSampler");
     return s;
 }
@@ -230,6 +250,8 @@ void initDrawing() {
     uniformAlign = std::max<VkDeviceSize>(props.limits.minUniformBufferOffsetAlignment, 16);
     vertexRing = makeRing(64u << 20, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
     uniformRing = makeRing(32u << 20, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+    meshArena = makeRing(768u << 20, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+    meshFree[0] = meshArena.size;
     white = createTexture(1, 1, 1);
     const uint8_t px[4] = {255, 255, 255, 255};
     uploadTexture(white, 0, 0, 0, 1, 1, px);
@@ -494,11 +516,46 @@ void destroyTexture(Texture& t) {
     t = Texture{};
 }
 
+static void drawFrom(const DrawState& st, const Constants& k, VkBuffer vertices, VkDeviceSize vOff, uint32_t count,
+                     const Texture* diffuse, const Texture* lightmap);
+
 void draw(const DrawState& st, const Constants& k, const Vertex* v, uint32_t count,
           const Texture* diffuse, const Texture* lightmap) {
     if (!count) return;
     VkDeviceSize vOff = ringAlloc(vertexRing, VkDeviceSize(count) * sizeof(Vertex), 16);
     std::memcpy(vertexRing.map + vOff, v, size_t(count) * sizeof(Vertex));
+    drawFrom(st, k, vertexRing.buffer, vOff, count, diffuse, lightmap);
+}
+
+Mesh createMesh(const Vertex* v, uint32_t count) {
+    Mesh m;
+    if (!count) return m;
+    uint64_t size = meshBytes(count);
+    for (auto it = meshFree.begin(); it != meshFree.end(); ++it) {
+        if (it->second < size) continue;
+        m.offset = it->first; m.count = count;
+        uint64_t rest = it->second - size;
+        meshFree.erase(it);
+        if (rest) meshFree[m.offset + size] = rest;
+        std::memcpy(meshArena.map + m.offset, v, size_t(count) * sizeof(Vertex));
+        return m;
+    }
+    static bool warned;
+    if (!warned) { warned = true; log("GPU mesh arena full: some display lists are dropped"); }
+    return m;
+}
+
+void freeMesh(Mesh& m) {
+    if (m.count) meshRetired.push_back({m.offset, meshBytes(m.count)});
+    m = Mesh{};
+}
+
+void drawMesh(const DrawState& st, const Constants& k, const Mesh& m, const Texture* diffuse, const Texture* lightmap) {
+    if (m.count) drawFrom(st, k, meshArena.buffer, m.offset, m.count, diffuse, lightmap);
+}
+
+static void drawFrom(const DrawState& st, const Constants& k, VkBuffer vertices, VkDeviceSize vOff, uint32_t count,
+                     const Texture* diffuse, const Texture* lightmap) {
     VkDeviceSize uOff = ringAlloc(uniformRing, sizeof(Constants), uniformAlign);
     std::memcpy(uniformRing.map + uOff, &k, sizeof(Constants));
 
@@ -509,7 +566,7 @@ void draw(const DrawState& st, const Constants& k, const Vertex* v, uint32_t cou
     VkRect2D sc{{0, 0}, {FRAME_WIDTH, FRAME_HEIGHT}};
     vkCmdSetScissor(cmd, 0, 1, &sc);
     vkCmdSetCullMode(cmd, st.cull ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE);
-    vkCmdSetFrontFace(cmd, VK_FRONT_FACE_CLOCKWISE);
+    vkCmdSetFrontFace(cmd, st.frontClockwise ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE);
     vkCmdSetDepthTestEnable(cmd, st.depthTest);
     vkCmdSetDepthWriteEnable(cmd, st.depthWrite);
     vkCmdSetDepthCompareOp(cmd, VkCompareOp(st.depthFunc & 7));
@@ -533,7 +590,7 @@ void draw(const DrawState& st, const Constants& k, const Vertex* v, uint32_t cou
     w[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w[1].pImageInfo = &di;
     w[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w[2].pImageInfo = &li;
     pushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 3, w);
-    vkCmdBindVertexBuffers(cmd, 0, 1, &vertexRing.buffer, &vOff);
+    vkCmdBindVertexBuffers(cmd, 0, 1, &vertices, &vOff);
     vkCmdDraw(cmd, count, 1, 0, 0);
 }
 
@@ -597,6 +654,7 @@ void present() {
     }
     check(vkWaitForFences(dev, 1, &fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
     vkResetFences(dev, 1, &fence);
+    releaseRetired();       // the frame is done: freed meshes can be reused
     frames++;
     if (shot) writeScreenshot();
     // headless: pace frames to 60 Hz as the display would (MCX_UNCAPPED=1: as fast as possible);

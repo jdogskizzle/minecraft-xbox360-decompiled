@@ -51,7 +51,7 @@ struct DrawState {
     bool blend = false; uint32_t srcBlend = 1, dstBlend = 0;
     uint32_t colourMask = 0xF;
     bool depthTest = false, depthWrite = false; uint32_t depthFunc = 3;
-    bool cull = false;
+    bool cull = false, frontClockwise = true;
     // stencil: func as the D3D comparison values; the reference replaces the value on pass
     bool stencil = false; uint32_t stencilFunc = 7, stencilRef = 0, stencilReadMask = 0xFF, stencilWriteMask = 0;
     VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -59,6 +59,14 @@ struct DrawState {
 };
 void draw(const DrawState& state, const Constants& constants, const Vertex* vertices, uint32_t count,
           const Texture* diffuse, const Texture* lightmap);
+
+// Static geometry (display lists): vertices uploaded once into a shared GPU arena. A freed
+// mesh's space is reused only after the frame in flight has finished.
+struct Mesh { uint64_t offset = 0; uint32_t count = 0; };
+Mesh createMesh(const Vertex* vertices, uint32_t count);
+void freeMesh(Mesh& mesh);
+void drawMesh(const DrawState& state, const Constants& constants, const Mesh& mesh,
+              const Texture* diffuse, const Texture* lightmap);
 
 VkDevice device();
 VkPhysicalDevice physicalDevice();

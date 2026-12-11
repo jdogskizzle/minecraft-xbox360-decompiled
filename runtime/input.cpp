@@ -66,11 +66,15 @@ PadState read() {
     return s;
 }
 
-std::vector<std::pair<double, uint16_t>> parseScript(const char* text) {
-    static const std::pair<const char*, uint16_t> names[] = {
+// pseudo-button codes for stick moves: STICK + 2 * axis (lx, ly, rx, ry) + (negative ? 1 : 0)
+constexpr uint32_t STICK = 0x10000;
+std::vector<std::pair<double, uint32_t>> parseScript(const char* text) {
+    static const std::pair<const char*, uint32_t> names[] = {
+        {"lsright", STICK}, {"lsleft", STICK + 1}, {"lsup", STICK + 2}, {"lsdown", STICK + 3},
+        {"rsright", STICK + 4}, {"rsleft", STICK + 5}, {"rsup", STICK + 6}, {"rsdown", STICK + 7},
         {"a", A}, {"b", B}, {"x", X}, {"y", Y}, {"up", DPAD_UP}, {"down", DPAD_DOWN}, {"left", DPAD_LEFT},
         {"right", DPAD_RIGHT}, {"start", START}, {"back", BACK}, {"lb", LB}, {"rb", RB}};
-    std::vector<std::pair<double, uint16_t>> out;
+    std::vector<std::pair<double, uint32_t>> out;
     std::istringstream in(text ? text : "");
     for (std::string item; std::getline(in, item, ',');) {
         auto colon = item.find(':');
@@ -115,8 +119,18 @@ MCX_IMPORT(XamInputGetState) {
         static const auto start = std::chrono::steady_clock::now();
         double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         uint16_t b = 0;
-        for (auto& [at, bit] : script) if (t >= at && t < at + 0.25) b |= bit;
-        if (b != state.buttons) { state.buttons = b; packet++; }
+        int16_t lx = 0, ly = 0, rx = 0, ry = 0;
+        for (auto& [at, bit] : script) {
+            // stick moves ("ls..", "rs..") are held for a second
+            if (bit >= STICK && t >= at && t < at + 1.0) {
+                int16_t* axis[4] = {&lx, &ly, &rx, &ry};
+                int code = bit - STICK;
+                *axis[code / 2] = (code & 1) ? -32767 : 32767;
+            } else if (bit < STICK && t >= at && t < at + 0.25) b |= bit;
+        }
+        if (b != state.buttons || lx != state.lx || ly != state.ly || rx != state.rx || ry != state.ry) {
+            state.buttons = b; state.lx = lx; state.ly = ly; state.rx = rx; state.ry = ry; packet++;
+        }
     }
     store32(out, packet);
     store16(out + 4, state.buttons); store8(out + 6, state.lt); store8(out + 7, state.rt);
