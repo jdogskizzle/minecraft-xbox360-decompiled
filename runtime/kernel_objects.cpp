@@ -92,7 +92,8 @@ Clock::time_point deadline(uint32_t timeoutPtr) {
     if (t < 0) return Clock::now() + std::chrono::nanoseconds(-t * 100);
     using namespace std::chrono;
     int64_t nowFt = duration_cast<nanoseconds>(system_clock::now().time_since_epoch()).count() / 100 + 116444736000000000ll;
-    return Clock::now() + nanoseconds((t - nowFt) * 100);
+    // zero or a time already past: due now (t - nowFt would overflow in nanoseconds)
+    return t <= nowFt ? Clock::now() : Clock::now() + nanoseconds((t - nowFt) * 100);
 }
 
 std::shared_ptr<Object> currentThreadObject();

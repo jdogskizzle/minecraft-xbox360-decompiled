@@ -144,3 +144,30 @@ MCX_IMPORT(RtlRaiseException) {
     fatal("guest raised exception 0x%08X (flags 0x%X, address 0x%08X, %u parameters: 0x%08X 0x%08X 0x%08X)",
           load32(r), load32(r + 4), load32(r + 12), load32(r + 16), load32(r + 20), load32(r + 24), load32(r + 28));
 }
+
+// RtlMultiByteToUnicodeN(unicode*, max bytes, written*, multibyte*, bytes) (Latin-1)
+MCX_IMPORT(RtlMultiByteToUnicodeN) {
+    uint32_t dst = ctx.r3.u32, max = ctx.r4.u32 / 2, writtenOut = ctx.r5.u32, src = ctx.r6.u32;
+    uint32_t n = ctx.r7.u32 < max ? ctx.r7.u32 : max;
+    for (uint32_t i = 0; i < n; i++) store16(dst + i * 2, load8(src + i));
+    if (writtenOut) store32(writtenOut, n * 2);
+    ctx.r3.u64 = STATUS_SUCCESS;
+}
+// RtlUnicodeToMultiByteN(multibyte*, max bytes, written*, unicode*, unicode bytes)
+MCX_IMPORT(RtlUnicodeToMultiByteN) {
+    uint32_t dst = ctx.r3.u32, max = ctx.r4.u32, writtenOut = ctx.r5.u32, src = ctx.r6.u32, chars = ctx.r7.u32 / 2;
+    uint32_t n = chars < max ? chars : max;
+    for (uint32_t i = 0; i < n; i++) { uint16_t c = load16(src + i * 2); store8(dst + i, c < 0x100 ? uint8_t(c) : '?'); }
+    if (writtenOut) store32(writtenOut, n);
+    ctx.r3.u64 = STATUS_SUCCESS;
+}
+// RtlTimeFieldsToTime(TIME_FIELDS*, time*) -> BOOLEAN
+MCX_IMPORT(RtlTimeFieldsToTime) {
+    uint32_t f = ctx.r3.u32;
+    std::tm tm{};
+    tm.tm_year = load16(f) - 1900; tm.tm_mon = load16(f + 2) - 1; tm.tm_mday = load16(f + 4);
+    tm.tm_hour = load16(f + 6); tm.tm_min = load16(f + 8); tm.tm_sec = load16(f + 10);
+    time_t secs = timegm(&tm);
+    store64(ctx.r4.u32, (uint64_t(secs) + 11644473600ull) * 10000000ull + uint64_t(load16(f + 12)) * 10000);
+    ctx.r3.u64 = 1;
+}
