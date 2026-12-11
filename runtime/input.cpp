@@ -4,6 +4,7 @@
 #include "guest.h"
 #include <SDL3/SDL.h>
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -89,6 +90,13 @@ MCX_IMPORT(XamInputGetState) {
     if (ctx.r3.u32 != 0) { ctx.r3.u64 = ERROR_DEVICE_NOT_CONNECTED; return; }
     uint32_t out = ctx.r5.u32;
     std::lock_guard g(stateLock);
+    // MCX_AUTO_INPUT=1 (testing, headless): press A for a quarter second every 5 seconds
+    static const bool autoInput = getenv("MCX_AUTO_INPUT") != nullptr;
+    if (autoInput) {
+        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        uint16_t b = ms % 5000 < 250 ? A : 0;
+        if (b != state.buttons) { state.buttons = b; packet++; }
+    }
     store32(out, packet);
     store16(out + 4, state.buttons); store8(out + 6, state.lt); store8(out + 7, state.rt);
     store16(out + 8, uint16_t(state.lx)); store16(out + 10, uint16_t(state.ly));

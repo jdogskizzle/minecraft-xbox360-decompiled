@@ -2,6 +2,7 @@
 // host directories, matched case-insensitively like the console's file systems:
 //   game files:   the title update's files first, then the base game's (both read-only)
 //   update:       the title update's files
+//   pdlcdata:     the title's own content data (music, ...): title update, then base game
 //   anything else (cache:, saves, ...): the writable user directory
 // Every path the game opens is logged once, as a record of what it reads.
 #include "guest.h"
@@ -100,6 +101,8 @@ bool hostPath(std::string guest, bool forCreate, std::string& out) {
     if (starts("game:") || starts("d:") || starts("\\device\\cdrom0") || starts("\\device\\harddisk0\\partition1"))
         roots = {g_updateDir, g_gameDir};
     else if (starts("update:")) roots = {g_updateDir};
+    // the title's own downloadable-content data (music, DLC images): shipped in the title update
+    else if (starts("pdlcdata:")) roots = {g_updateDir, g_gameDir};
     else {
         auto colon = guest.find(':');
         std::string device = colon == std::string::npos ? "other" : lower(guest.substr(0, colon));

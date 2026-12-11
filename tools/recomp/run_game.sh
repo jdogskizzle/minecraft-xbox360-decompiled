@@ -23,5 +23,5 @@ gpu=()
 # MCX_USE_GPU=1 (config.env): the NVIDIA GPU through the container toolkit, else software Vulkan
 [ -n "${MCX_USE_GPU:-}" ] && gpu=(--gpus all -e NVIDIA_DRIVER_CAPABILITIES=all)
 docker run --rm "${gpu[@]}" --cpus="$(( ${MCX_CPU_QUOTA%\%} / 100 ))" --memory="$MCX_MEMORY_MAX" -u "$(id -u):$(id -g)" \
-    -v "$work:$work" -e MCX_TRACE_FS -e MCX_SELFTEST -e MCX_TRACE_MEM -e MCX_TRACE_RENDER -e MCX_SCREENSHOT -e MCX_TRACE_DRAWS -e MCX_SCREENSHOT_EVERY -w "$out" mcx-toolchain \
+    -v "$work:$work" -e MCX_TRACE_FS -e MCX_SELFTEST -e MCX_TRACE_MEM -e MCX_TRACE_RENDER -e MCX_SCREENSHOT -e MCX_TRACE_DRAWS -e MCX_AUTO_INPUT -e MCX_SCREENSHOT_EVERY -w "$out" mcx-toolchain \
     timeout --signal=INT "${1:-60}" ./mcx "$work/default_tu75.xex" "$work/base_files" "$work/tu75_files" "$work/userdata"
