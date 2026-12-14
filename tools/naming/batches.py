@@ -7,7 +7,7 @@ their addresses and unverified names removed, and the Java methods it might be. 
 not given.
 
     batches.py FAMILY [batch size in characters]"""
-import json, os, re, sys
+import json, os, random, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'java'))
@@ -101,9 +101,12 @@ def main():
     hidden = set(claims.values()) | {truth[k] for k in truth if k[0] == 'slot'}
     wanted = {}                 # (class, address) -> (unit key)
     send = []
+    # a few units whose names are already trusted are read too, to measure the readers
+    tests = sorted((k for k in units if k[0] == 'slot' and k in truth), key=str)
+    tests = set(random.Random(1).sample(tests, min(25, len(tests))))
     for key, unit in units.items():
-        tested = key[0] == 'slot' and key in truth
-        if unit['name'] and not tested:
+        tested = key in tests
+        if (unit['name'] or (key in truth and key[0] == 'slot')) and not tested:
             continue
         send.append(key)
         for c, a in unit['address'].items():
@@ -148,7 +151,7 @@ def main():
             flush()
         batch.append(text)
         size += len(text)
-        key_rows[uid] = {'key': list(k), 'truth': truth.get(k), 'claim': claims.get(k),
+        key_rows[uid] = {'key': list(k), 'truth': truth.get(k) if k in tests else None, 'claim': claims.get(k),
                          'matcher': accepted.get(k, [None])[0] if k not in truth else None,
                          'classes': sorted(impls)}
     flush()

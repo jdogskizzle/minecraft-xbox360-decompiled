@@ -38,6 +38,12 @@ GROUPS = {
     'Storage': ['LevelData', 'LevelStorage', 'LevelStorageSource', 'ChunkStorage', 'SavedDataStorage', 'ConsoleSaveFile',
                 'Tag', 'InputStream', 'OutputStream', 'C4JStorage'],
     'World': ['LevelSource', 'LevelChunk'],
+    'Menus': ['UIScene', 'UIControl', 'GuiComponent', 'IUIController', 'AbstractContainerMenu', 'Slot', 'fuiFontSet',
+              'FJ_FuiNode', 'fuiRenderNode', 'Tutorial', 'TutorialTask', 'TutorialHint', 'TutorialConstraint',
+              'IUIScene_DLCUpsell', 'IUIScene_PlayerList', 'IUIScene_AbstractContainerMenu'],
+    'Network': ['CPlatformNetworkManager', 'INetworkPlayer', 'Connection', 'Packet', 'PacketListener',
+                'ClientGamePacketListener', 'ServerGamePacketListener', 'GameModePacket::Data',
+                'ScoreboardPacket::Data', 'Socket::SocketOutputStream'],
 }
 
 
