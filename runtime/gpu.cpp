@@ -50,7 +50,7 @@ bool swapchainStale;
 VkDescriptorSetLayout setLayout;
 VkPipelineLayout pipelineLayout;
 VkShaderModule vertModule, fragModule;
-VkSampler nearestRepeat, linearClamp;
+VkSampler samplers[16];              // indexed by the sampling flags of DrawState
 Texture white;
 struct Ring { VkBuffer buffer; VkDeviceMemory memory; uint8_t* map; VkDeviceSize size, used; };
 Ring vertexRing, uniformRing;
@@ -146,11 +146,15 @@ VkShaderModule makeShader(const uint32_t* code, size_t bytes) {
     return m;
 }
 
-VkSampler makeSampler(VkFilter filter, VkSamplerAddressMode address) {
+VkSampler makeSampler(uint32_t flags) {
     VkSamplerCreateInfo ci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-    ci.magFilter = filter; ci.minFilter = filter; ci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    ci.minFilter = flags & 4 ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+    ci.magFilter = flags & 8 ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+    ci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
     // only level 0 for now: levels the game does not upload would sample as black
-    ci.addressModeU = ci.addressModeV = ci.addressModeW = address; ci.maxLod = 0.0f;
+    ci.addressModeU = flags & 1 ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    ci.addressModeV = flags & 2 ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    ci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE; ci.maxLod = 0.0f;
     VkSampler s; check(vkCreateSampler(dev, &ci, nullptr, &s), "vkCreateSampler");
     return s;
 }
@@ -197,7 +201,7 @@ VkPipeline pipelineFor(const DrawState& st) {
     VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
     vp.viewportCount = 1; vp.scissorCount = 1;
     VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
-    rs.polygonMode = VK_POLYGON_MODE_FILL; rs.lineWidth = 1.0f;
+    rs.polygonMode = VK_POLYGON_MODE_FILL; rs.lineWidth = 1.0f; rs.depthBiasEnable = VK_TRUE;
     VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
     ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
     VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
@@ -213,7 +217,7 @@ VkPipeline pipelineFor(const DrawState& st) {
                             VK_DYNAMIC_STATE_FRONT_FACE, VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE, VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
                             VK_DYNAMIC_STATE_DEPTH_COMPARE_OP, VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY, VK_DYNAMIC_STATE_BLEND_CONSTANTS,
                             VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE, VK_DYNAMIC_STATE_STENCIL_OP, VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,
-                            VK_DYNAMIC_STATE_STENCIL_WRITE_MASK, VK_DYNAMIC_STATE_STENCIL_REFERENCE};
+                            VK_DYNAMIC_STATE_STENCIL_WRITE_MASK, VK_DYNAMIC_STATE_STENCIL_REFERENCE, VK_DYNAMIC_STATE_DEPTH_BIAS};
     VkPipelineDynamicStateCreateInfo dy{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
     dy.dynamicStateCount = sizeof dyn / sizeof *dyn; dy.pDynamicStates = dyn;
     VkFormat colourFormat = VK_FORMAT_R8G8B8A8_UNORM;
@@ -243,8 +247,7 @@ void initDrawing() {
     check(vkCreatePipelineLayout(dev, &plci, nullptr, &pipelineLayout), "vkCreatePipelineLayout");
     vertModule = makeShader(mcx_vert, sizeof mcx_vert);
     fragModule = makeShader(mcx_frag, sizeof mcx_frag);
-    nearestRepeat = makeSampler(VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_REPEAT);
-    linearClamp = makeSampler(VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+    for (uint32_t i = 0; i < 16; i++) samplers[i] = makeSampler(i);
     pushDescriptorSet = reinterpret_cast<PFN_vkCmdPushDescriptorSetKHR>(vkGetDeviceProcAddr(dev, "vkCmdPushDescriptorSetKHR"));
     VkPhysicalDeviceProperties props; vkGetPhysicalDeviceProperties(physical, &props);
     uniformAlign = std::max<VkDeviceSize>(props.limits.minUniformBufferOffsetAlignment, 16);
@@ -570,6 +573,8 @@ static void drawFrom(const DrawState& st, const Constants& k, VkBuffer vertices,
     vkCmdSetDepthTestEnable(cmd, st.depthTest);
     vkCmdSetDepthWriteEnable(cmd, st.depthWrite);
     vkCmdSetDepthCompareOp(cmd, VkCompareOp(st.depthFunc & 7));
+    // D3D's bias is in depth units; Vulkan's in steps of the depth format (about 2^-24)
+    vkCmdSetDepthBias(cmd, st.depthBias * 16777216.0f, 0.0f, st.slopeBias);
     vkCmdSetPrimitiveTopology(cmd, st.topology);
     vkCmdSetStencilTestEnable(cmd, st.stencil);
     vkCmdSetStencilOp(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_REPLACE, VK_STENCIL_OP_KEEP,
@@ -582,8 +587,8 @@ static void drawFrom(const DrawState& st, const Constants& k, VkBuffer vertices,
     VkDescriptorBufferInfo ub{uniformRing.buffer, uOff, sizeof(Constants)};
     const Texture* d = diffuse && diffuse->image ? diffuse : &white;
     const Texture* l = lightmap && lightmap->image ? lightmap : &white;
-    VkDescriptorImageInfo di{nearestRepeat, d->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-    VkDescriptorImageInfo li{linearClamp, l->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkDescriptorImageInfo di{samplers[st.sampling & 15], d->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkDescriptorImageInfo li{samplers[st.vertexSampling & 15], l->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     VkWriteDescriptorSet w[3]{};
     for (int i = 0; i < 3; i++) { w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; w[i].dstBinding = i; w[i].descriptorCount = 1; }
     w[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; w[0].pBufferInfo = &ub;

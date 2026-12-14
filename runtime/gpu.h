@@ -54,6 +54,10 @@ struct DrawState {
     bool cull = false, frontClockwise = true;
     // stencil: func as the D3D comparison values; the reference replaces the value on pass
     bool stencil = false; uint32_t stencilFunc = 7, stencilRef = 0, stencilReadMask = 0xFF, stencilWriteMask = 0;
+    float slopeBias = 0, depthBias = 0;      // D3DRS_SLOPESCALEDEPTHBIAS and D3DRS_DEPTHBIAS
+    // texture sampling, as the console's per-texture flags: clamp u, clamp v, linear
+    // minification, linear magnification (the second is for the vertex texture)
+    uint8_t sampling = 0, vertexSampling = 0;
     VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     float viewport[4] = {0, 0, float(FRAME_WIDTH), float(FRAME_HEIGHT)};
 };

@@ -121,7 +121,7 @@ constexpr uint32_t RENDERER_DEFAULT_TEXTURE = 0x4080;   // Renderer field: id bo
 struct TextureEntry {
     bool used = false;
     gpu::Texture texture;
-    uint32_t param = 0;           // filtering/addressing flags (TextureSetParam)
+    uint8_t sampling = 0;         // clamp u, clamp v, linear min, linear mag (TextureSetParam)
     uint32_t userValue = 0;       // slots 53/54
 };
 TextureEntry textures[MAX_TEXTURES];
@@ -129,6 +129,9 @@ TextureEntry textures[MAX_TEXTURES];
 // lists, texture loading) set state that on the console goes into their command buffers, not
 // into the state the drawing thread uses.
 thread_local int32_t bound[VERTEX_SAMPLER + 1];   // texture id per sampler stage, the last is the vertex texture
+// the texture that data and parameter calls act on: the last bound to stage 0 or as the vertex
+// texture (the console keeps both in the same field)
+thread_local int32_t current;
 
 int32_t resolveId(PPCContext& ctx, int32_t id) {
     return id == -1 ? int32_t(load32(ctx.r3.u32 + RENDERER_DEFAULT_TEXTURE)) : id;
@@ -167,15 +170,16 @@ template <> struct Slot<48> { static constexpr bool implemented = true;      // 
         if (auto* e = entry(int32_t(ctx.r4.u32))) { gpu::destroyTexture(e->texture); *e = TextureEntry{}; }
     } };
 template <> struct Slot<49> { static constexpr bool implemented = true;      // TextureBindSampler(stage, id)
-    static void run(PPCContext& ctx) { if (ctx.r4.u32 < VERTEX_SAMPLER) bound[ctx.r4.u32] = resolveId(ctx, int32_t(ctx.r5.u32)); } };
+    static void run(PPCContext& ctx) { if (ctx.r4.u32 < VERTEX_SAMPLER) bound[ctx.r4.u32] = resolveId(ctx, int32_t(ctx.r5.u32));
+        if (ctx.r4.u32 == 0) current = bound[0]; } };
 template <> struct Slot<50> { static constexpr bool implemented = true;      // TextureBind(id)
-    static void run(PPCContext& ctx) { bound[0] = resolveId(ctx, int32_t(ctx.r4.u32)); } };
+    static void run(PPCContext& ctx) { current = bound[0] = resolveId(ctx, int32_t(ctx.r4.u32)); } };
 template <> struct Slot<52> { static constexpr bool implemented = true;      // TextureBindVertex(id)
-    static void run(PPCContext& ctx) { bound[VERTEX_SAMPLER] = resolveId(ctx, int32_t(ctx.r4.u32)); } };
+    static void run(PPCContext& ctx) { current = bound[VERTEX_SAMPLER] = resolveId(ctx, int32_t(ctx.r4.u32)); } };
 template <> struct Slot<53> { static constexpr bool implemented = true;      // per-texture value of the bound texture
-    static void run(PPCContext& ctx) { if (auto* e = entry(bound[0])) e->userValue = ctx.r4.u32; } };
+    static void run(PPCContext& ctx) { if (auto* e = entry(current)) e->userValue = ctx.r4.u32; } };
 template <> struct Slot<54> { static constexpr bool implemented = true;
-    static void run(PPCContext& ctx) { auto* e = entry(bound[0]); ctx.r3.u64 = e ? e->userValue : 0; } };
+    static void run(PPCContext& ctx) { auto* e = entry(current); ctx.r3.u64 = e ? e->userValue : 0; } };
 
 // TextureData(width, height, data, level, format): level 0 creates the image
 template <> struct Slot<55> { static constexpr bool implemented = true;
@@ -183,7 +187,7 @@ template <> struct Slot<55> { static constexpr bool implemented = true;
         static std::atomic<bool> once; logArgsOnce("TextureData", ctx, once);
         uint32_t w = ctx.r4.u32, h = ctx.r5.u32, data = ctx.r6.u32, level = ctx.r7.u32;
         std::lock_guard g(gpuLock);
-        auto* e = entry(bound[0]);
+        auto* e = entry(current);
         if (!e || !w || !h) return;
         if (level == 0) {
             gpu::destroyTexture(e->texture);
@@ -203,18 +207,23 @@ template <> struct Slot<56> { static constexpr bool implemented = true;
         static std::atomic<bool> once; logArgsOnce("TextureDataUpdate", ctx, once);
         uint32_t x = ctx.r4.u32, y = ctx.r5.u32, w = ctx.r6.u32, h = ctx.r7.u32, data = ctx.r8.u32, level = ctx.r9.u32;
         std::lock_guard g(gpuLock);
-        auto* e = entry(bound[0]);
+        auto* e = entry(current);
         if (!e || !e->texture.image || !data || !w || !h || level >= e->texture.levels) return;
         uint32_t lw = std::max(1u, e->texture.width >> level), lh = std::max(1u, e->texture.height >> level);
         if (x + w > lw || y + h > lh) return;
         auto rgba = toRgba(data, w, h);
         gpu::uploadTexture(e->texture, level, x, y, w, h, rgba.data());
     } };
-// TextureSetParam(parameter, value)
+// TextureSetParam(parameter, value): 1 minification and 2 magnification filter (1: linear),
+// 3 wrap u and 4 wrap v (0: clamp)
 template <> struct Slot<57> { static constexpr bool implemented = true;
     static void run(PPCContext& ctx) {
-        static std::atomic<bool> once; logArgsOnce("TextureSetParam", ctx, once);
-        if (auto* e = entry(bound[0])) e->param = (e->param & ~(0xFu << (ctx.r4.u32 * 4 % 32))) | ((ctx.r5.u32 & 0xF) << (ctx.r4.u32 * 4 % 32));
+        auto* e = entry(current);
+        uint32_t param = ctx.r4.u32, value = ctx.r5.u32;
+        if (!e || param < 1 || param > 4) return;
+        static constexpr uint8_t BIT[5] = {0, 4, 8, 1, 2};
+        bool set = param <= 2 ? value == 1 : value == 0;
+        e->sampling = set ? e->sampling | BIT[param] : e->sampling & ~BIT[param];
     } };
 // TextureGetTexture(id): the console returns the Direct3D texture; any nonzero value means "exists"
 template <> struct Slot<62> { static constexpr bool implemented = true;
@@ -235,7 +244,7 @@ thread_local bool depthOnly = false;       // between the pre-pass calls: no col
     };
 MCX_ORIGINAL(82A19710); MCX_ORIGINAL(82A19768); MCX_ORIGINAL(82A197B0); MCX_ORIGINAL(82A19840);
 MCX_ORIGINAL(82A198D8); MCX_ORIGINAL(82A19920); MCX_ORIGINAL(82A19998); MCX_ORIGINAL(82A19AE8); MCX_ORIGINAL(82A19B78);
-MCX_ORIGINAL(82A19BD0); MCX_ORIGINAL(82A1A9C0); MCX_ORIGINAL(82A1AD88); MCX_ORIGINAL(82A0B928); MCX_ORIGINAL(82A0B988);
+MCX_ORIGINAL(82A19BD0); MCX_ORIGINAL(82A19C28); MCX_ORIGINAL(82A1A9C0); MCX_ORIGINAL(82A1AD88); MCX_ORIGINAL(82A0B928); MCX_ORIGINAL(82A0B988);
 // Which state each slot sets was confirmed from the GPU register its Direct3D setter writes.
 STATE_SLOT(66, 82A19710, drawState.depthWrite = ctx.r4.u8 != 0)                             // StateSetDepthMask
 STATE_SLOT(67, 82A19768, drawState.blend = ctx.r4.u8 != 0)                                  // StateSetBlendEnable
@@ -249,6 +258,7 @@ STATE_SLOT(76, 82A19B78, drawState.depthTest = ctx.r4.u8 != 0)                  
 STATE_SLOT(77, 82A19BD0, alphaTest = ctx.r4.u8 != 0)                                        // StateSetAlphaTestEnable
 STATE_SLOT(29, 82A0B928, depthOnly = true)                                                   // depth-only pre-pass start
 STATE_SLOT(30, 82A0B988, depthOnly = false)                                                  // and end
+STATE_SLOT(78, 82A19C28, (drawState.slopeBias = float(ctx.f1.f64), drawState.depthBias = float(ctx.f2.f64)))   // StateSetDepthSlopeAndBias
 STATE_SLOT(95, 82A1A9C0, (drawState.viewport[0] = float(ctx.r4.u32), drawState.viewport[1] = float(ctx.r5.u32), \
                           drawState.viewport[2] = float(ctx.r6.u32), drawState.viewport[3] = float(ctx.r7.u32)))   // StateSetViewport
 STATE_SLOT(98, 82A1AD88, (drawState.stencil = true, drawState.stencilFunc = ctx.r4.u32, drawState.stencilRef = ctx.r5.u8, \
@@ -473,6 +483,8 @@ void drawConverted(PPCContext& ctx, uint32_t prim, uint32_t format, uint32_t psT
         auto* d = entry(bound[0]);
         auto* l = entry(bound[VERTEX_SAMPLER]);
         const gpu::Texture* dt = d ? &d->texture : nullptr, *lt = l ? &l->texture : nullptr;
+        st.sampling = d ? d->sampling : 0;
+        st.vertexSampling = l ? l->sampling : 0;
         if (recorded) gpu::drawMesh(st, k, recorded->mesh, dt, lt);
         else gpu::draw(st, k, list.data(), uint32_t(list.size()), dt, lt);
 }
