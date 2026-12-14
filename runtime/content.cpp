@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <string>
@@ -22,6 +23,9 @@ namespace {
 constexpr uint32_t DEVICE_ID = 1, CONTENT_DATA_SIZE = 0x134, FILE_NAME = 0x108, FILE_NAME_LENGTH = 42;
 constexpr uint32_t ERROR_PATH_NOT_FOUND = 3, ERROR_NO_MORE_FILES = 18, ERROR_ALREADY_EXISTS = 183,
                    ERROR_INSUFFICIENT_BUFFER = 122, ERROR_INVALID_HANDLE = 6;
+
+// MCX_TRACE_CONTENT=1: log every content (save storage) call
+bool traceContent() { static const bool on = getenv("MCX_TRACE_CONTENT") != nullptr; return on; }
 
 std::string contentRoot() {
     std::string root = g_userDir + "/content";
@@ -57,15 +61,18 @@ struct Enumerator : Object {
 
 // XamShowDeviceSelectorUI(user, type, flags, bytes, device id*, overlapped*): the one device
 MCX_IMPORT(XamShowDeviceSelectorUI) {
+    if (traceContent()) log("content: XamShowDeviceSelectorUI(user %u type %u)", ctx.r3.u32, ctx.r4.u32);
     store32(ctx.r7.u32, DEVICE_ID);
     ctx.r3.u64 = completeOverlapped(ctx.r8.u32, 0);
 }
 
 // XamContentGetDeviceState(device, overlapped*)
-MCX_IMPORT(XamContentGetDeviceState) { ctx.r3.u64 = completeOverlapped(ctx.r4.u32, 0); }
+MCX_IMPORT(XamContentGetDeviceState) {
+    if (traceContent()) log("content: XamContentGetDeviceState(device %u)", ctx.r3.u32); ctx.r3.u64 = completeOverlapped(ctx.r4.u32, 0); }
 
 // XamContentGetDeviceData(device, XDEVICE_DATA*): id, type (1: hard drive), total, free, name
 MCX_IMPORT(XamContentGetDeviceData) {
+    if (traceContent()) log("content: XamContentGetDeviceData(device %u)", ctx.r3.u32);
     uint32_t out = ctx.r4.u32;
     struct statvfs v{};
     uint64_t total = 64ull << 30, free_ = 32ull << 30;
@@ -80,6 +87,7 @@ MCX_IMPORT(XamContentGetDeviceData) {
 
 // XamContentCreateEnumerator(user, device, type, flags, items per call, buffer size*, handle*)
 MCX_IMPORT(XamContentCreateEnumerator) {
+    if (traceContent()) log("content: XamContentCreateEnumerator(user %u device %u type %u flags 0x%X per %u)", ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32);
     uint32_t type = ctx.r5.u32, perCall = ctx.r7.u32 ? ctx.r7.u32 : 1, sizeOut = ctx.r8.u32, handleOut = ctx.r9.u32;
     auto e = std::make_shared<Enumerator>();
     e->perCall = perCall;
@@ -111,6 +119,7 @@ MCX_IMPORT(XamUserCreateAchievementEnumerator) {
 
 // XamEnumerate(handle, flags, buffer, size, items returned*, overlapped*)
 MCX_IMPORT(XamEnumerate) {
+    if (traceContent()) log("content: XamEnumerate(handle 0x%X flags 0x%X size %u overlapped 0x%X)", ctx.r3.u32, ctx.r4.u32, ctx.r6.u32, ctx.r8.u32);
     auto e = handleAs<Enumerator>(ctx.r3.u32);
     uint32_t buffer = ctx.r5.u32, size = ctx.r6.u32, countOut = ctx.r7.u32, overlapped = ctx.r8.u32;
     if (!e) { ctx.r3.u64 = completeOverlapped(overlapped, ERROR_INVALID_HANDLE); return; }
@@ -149,12 +158,14 @@ MCX_IMPORT(XamContentCreateEx) {
 
 // XamContentClose(root name, overlapped*)
 MCX_IMPORT(XamContentClose) {
+    if (traceContent()) log("content: XamContentClose()");
     mountPath(ptr<char>(ctx.r3.u32), "");
     ctx.r3.u64 = completeOverlapped(ctx.r4.u32, 0);
 }
 
 // XamContentDelete(user, content data*, overlapped*)
 MCX_IMPORT(XamContentDelete) {
+    if (traceContent()) log("content: XamContentDelete()");
     std::string dir = packageDir(ctx.r4.u32);
     std::error_code ec;
     uint32_t result = isDirectory(dir) ? 0 : ERROR_PATH_NOT_FOUND;
@@ -164,6 +175,7 @@ MCX_IMPORT(XamContentDelete) {
 
 // XamContentGetCreator(user, content data*, is creator*, xuid*, overlapped*): always the player
 MCX_IMPORT(XamContentGetCreator) {
+    if (traceContent()) log("content: XamContentGetCreator()");
     if (ctx.r5.u32) store32(ctx.r5.u32, 1);
     if (ctx.r6.u32) store64(ctx.r6.u32, 0xE000000000000001ull);
     ctx.r3.u64 = completeOverlapped(ctx.r7.u32, 0);
@@ -171,6 +183,7 @@ MCX_IMPORT(XamContentGetCreator) {
 
 // XamContentSetThumbnail(user, content data*, image, size, overlapped*)
 MCX_IMPORT(XamContentSetThumbnail) {
+    if (traceContent()) log("content: XamContentSetThumbnail()");
     std::string dir = packageDir(ctx.r4.u32);
     if (isDirectory(dir))
         if (FILE* f = std::fopen((dir + "/.thumbnail.png").c_str(), "wb")) {
@@ -182,6 +195,7 @@ MCX_IMPORT(XamContentSetThumbnail) {
 
 // XamContentGetThumbnail(user, content data*, buffer, size*, overlapped*)
 MCX_IMPORT(XamContentGetThumbnail) {
+    if (traceContent()) log("content: XamContentGetThumbnail()");
     std::string path = packageDir(ctx.r4.u32) + "/.thumbnail.png", bytes;
     if (FILE* f = std::fopen(path.c_str(), "rb")) {
         char b[4096]; size_t n;

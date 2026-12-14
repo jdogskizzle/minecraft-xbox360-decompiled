@@ -37,6 +37,7 @@ struct File : Object {
     int fd = -1;
     std::string path;
     bool dir = false;
+    bool async = false;       // opened for overlapped I/O: reads and writes report STATUS_PENDING
     std::vector<std::string> listing;
     size_t next = 0;
     uint64_t pos = 0;
@@ -160,6 +161,8 @@ void signalEvent(uint32_t handle) {
 
 // Opens a file or directory. disposition: 0 supersede, 1 open, 2 create, 3 open-if,
 // 4 overwrite, 5 overwrite-if.
+constexpr uint32_t STATUS_PENDING = 0x103, FILE_SYNCHRONOUS_IO_MASK = 0x30;
+
 uint32_t openFile(uint32_t handlePtr, uint32_t attributes, uint32_t iosb, uint32_t disposition, uint32_t options) {
     std::string guest = objectName(attributes), host;
     bool create = disposition != 1 && disposition != 4;
@@ -172,6 +175,7 @@ uint32_t openFile(uint32_t handlePtr, uint32_t attributes, uint32_t iosb, uint32
     if (exists && disposition == 2) { ioStatus(iosb, STATUS_OBJECT_NAME_COLLISION, 0); return STATUS_OBJECT_NAME_COLLISION; }
     auto f = std::make_shared<File>();
     f->path = host;
+    f->async = !(options & FILE_SYNCHRONOUS_IO_MASK);
     bool writableRoot = host.rfind(g_userDir, 0) == 0;
     if ((options & FILE_DIRECTORY_FILE) || (exists && S_ISDIR(st.st_mode))) {
         if (!exists && !(writableRoot && mkdir(host.c_str(), 0755) == 0)) { ioStatus(iosb, STATUS_ACCESS_DENIED, 0); return STATUS_ACCESS_DENIED; }
@@ -237,8 +241,11 @@ MCX_IMPORT(NtReadFile) {
     auto f = handleAs<File>(ctx.r3.u32);
     if (!f || f->fd < 0) { ctx.r3.u64 = STATUS_INVALID_HANDLE; return; }
     uint32_t event = ctx.r4.u32;
-    ctx.r3.u64 = readAt(f, ctx.r8.u32, ctx.r9.u32, ctx.r10.u32, ctx.r7.u32);
+    uint32_t status = readAt(f, ctx.r8.u32, ctx.r9.u32, ctx.r10.u32, ctx.r7.u32);
     signalEvent(event);
+    // an overlapped read is reported as pending even though the data is already in place and the
+    // status block is complete: callers (the storage system) treat it as asynchronous
+    ctx.r3.u64 = f->async && status == STATUS_SUCCESS ? STATUS_PENDING : status;
 }
 
 // NtReadFileScatter(handle, event, apcRoutine, apcContext, ioStatus*, segments*, length, byteOffset*)
@@ -277,7 +284,7 @@ MCX_IMPORT(NtWriteFile) {
     if (n > 0) f->pos = off + n;
     ioStatus(iosb, status, n > 0 ? uint32_t(n) : 0);
     signalEvent(event);
-    ctx.r3.u64 = status;
+    ctx.r3.u64 = f->async && status == STATUS_SUCCESS ? STATUS_PENDING : status;
 }
 
 MCX_IMPORT(NtFlushBuffersFile) { ioStatus(ctx.r4.u32, STATUS_SUCCESS, 0); ctx.r3.u64 = STATUS_SUCCESS; }
@@ -315,6 +322,7 @@ MCX_IMPORT(NtSetInformationFile) {
     case 14: { std::lock_guard g(f->lock); f->pos = load64(info); break; }             // position
     case 20: if (f->fd < 0 || ftruncate(f->fd, off_t(load64(info))) != 0) status = STATUS_ACCESS_DENIED; break;  // end of file
     case 13: if (load8(info) && f->path.rfind(g_userDir, 0) == 0) { if (f->dir) rmdir(f->path.c_str()); else unlink(f->path.c_str()); } break;  // disposition
+    case 19: break;                      // allocation size: host files grow on write
     default: log("NtSetInformationFile: class %u not implemented", cls); status = STATUS_INVALID_PARAMETER;
     }
     ioStatus(iosb, status, 0);
