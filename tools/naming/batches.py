@@ -72,7 +72,7 @@ def loose(root, limit):
         if address not in owners or library(address):
             continue
         owner = owners[address][0]
-        jc = match.ALIAS.get(owner, owner)
+        jc = match.java_name(owner)
         methods = java.classes.get(jc, {}).get('methods', [])
         names = sorted({f'{m["name"]}({",".join(readable(a) for a in m["args"])})' for m in methods
                         if not m['name'].startswith(('<', 'lambda$', 'access$'))})
@@ -142,7 +142,7 @@ def main():
             body = re.sub(r'\b' + re.escape(c) + r'::\w+\(', f'{c}::THIS_METHOD(', body, count=1)
             parts.append(f'--- {c}\n{body[:4000]}')
         names = sorted({f'{m["name"]}({",".join(readable(a) for a in m["args"])})' for m in pool[unit['class'], unit['kind']]})
-        parts.append('candidates (Java ' + match.ALIAS.get(unit['class'], unit['class']) + '): ' + ' '.join(names[:200]))
+        parts.append('candidates (Java ' + match.java_name(unit['class']) + '): ' + ' '.join(names[:200]))
         text = '\n'.join(parts) + '\n'
         if size + len(text) > limit:
             flush()

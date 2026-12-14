@@ -26,7 +26,24 @@ ALIAS = {'EnderCrystal': 'EndCrystal', 'ThrownExpBottle': 'ThrownExperienceBottl
          'HalfSlabBlock': 'SlabBlock', 'LeafBlock': 'LeavesBlock', 'Bush': 'BushBlock', 'ThinFenceBlock': 'IronBarsBlock',
          'PortalBlock': 'NetherPortalBlock', 'JukeboxBlock::Entity': 'JukeboxBlockEntity',
          'RandomizableLockableContainerBlockEntity': 'RandomizableContainerBlockEntity',
-         'LockableContainerBlockEntity': 'BaseContainerBlockEntity'}
+         'LockableContainerBlockEntity': 'BaseContainerBlockEntity', 'LargeFeature': 'StructureFeature',
+         'MapGenerator': 'WorldCarver', 'LevelSource': 'LevelReader'}
+
+# systems that are not one class tree: a name for several roots
+GROUPS = {
+    'WorldGen': ['StructurePiece', 'StructureStart', 'LargeFeature', 'Feature', 'Biome', 'BiomeSource', 'BiomeDecorator',
+                 'ChunkGenerator', 'ChunkSource', 'Layer', 'MapGenerator', 'Dimension', 'StructurePiece::BlockSelector',
+                 'OceanMonumentPieces::MonumentRoomFitter', 'WoodlandMansionPieces::FloorRoomCollection',
+                 'EndCityPieces::SectionGenerator'],
+    'Storage': ['LevelData', 'LevelStorage', 'LevelStorageSource', 'ChunkStorage', 'SavedDataStorage', 'ConsoleSaveFile',
+                'Tag', 'InputStream', 'OutputStream', 'C4JStorage'],
+    'World': ['LevelSource', 'LevelChunk'],
+}
+
+
+def java_name(console):
+    """the Java class that a console class corresponds to"""
+    return ALIAS.get(console, console.split('::')[-1])
 NOISE = {'entity', 'mob', 'mobs', 'block', 'item', 'random', 'generic', 'tile', 'game'}
 _IMAGE = None
 
@@ -114,6 +131,11 @@ class Hierarchy:
             c = self.base.get(c)
         return out
 
+    def members(self, spec):
+        """the classes of a group, or of the tree under one root"""
+        roots = GROUPS.get(spec, [spec])
+        return {c for root in roots for c in family(root) | {root} if root in self.chain(c)}
+
     def introducer(self, c, slot):
         """The furthest ancestor of c whose vtable already has this slot."""
         best = c
@@ -142,8 +164,8 @@ class Java:
 def load(root, evaluate):
     """-> (units, java, hierarchy, truth). A unit: {'key', 'kind', 'class', 'impls': {class: features},
     'argc': {class: n}, 'address': {class: a}, 'name'}"""
-    h, fam = Hierarchy(), family(root)
-    fam = {c for c in fam if root in h.chain(c)}
+    h = Hierarchy()
+    fam = h.members(root)
     slot_names, guessed = {}, set()     # (class, name) -> slot, for the slots already named
     for line in open(os.path.join(ROOT, 'symbols', 'tu75_vslots.tsv')):
         p = line.rstrip('\n').split('\t')
@@ -215,7 +237,7 @@ def candidates(java, units):
         key = (intro, unit['kind'])
         if key in out:
             continue
-        jc = ALIAS.get(intro, intro)
+        jc = java_name(intro)
         found = []
         if jc in java.classes:
             inherited = {(m['name'], tuple(m['args'])) for a in java.chain(jc)[1:] for m in java.classes[a]['methods']}
@@ -233,7 +255,7 @@ def candidates(java, units):
 
 def score(unit, cand, weight, universe):
     total, shared = 0.0, 0
-    pairs = [(c, ALIAS.get(c, c)) for c in unit['impls']]
+    pairs = [(c, java_name(c)) for c in unit['impls']]
     for c, jc in pairs:
         if jc in cand['impls']:
             ours, theirs = unit['impls'][c], cand['impls'][jc]
@@ -260,7 +282,7 @@ def match(units, java, evaluate_keys, threshold=3.0, margin=1.5):
     pool = candidates(java, units)
     frequency = collections.Counter(f for methods in java.classes.values() for m in methods['methods'] for f in java_features(m))
     weight = {f: max(0.0, math.log(400 / n)) / 2 for f, n in frequency.items()}
-    universe = {ALIAS.get(c, c) for u in units.values() for c in u['impls']} & set(java.classes)
+    universe = {java_name(c) for u in units.values() for c in u['impls']} & set(java.classes)
     accepted = {}
     taken = collections.defaultdict(set)      # introducing class -> java signatures used
     for u in units.values():

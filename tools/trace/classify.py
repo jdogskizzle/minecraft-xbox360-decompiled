@@ -75,6 +75,7 @@ def main():
         return common
 
     arguments = takes_r3()
+    fam = h.members(root)
     checked = right = compatible = 0
     owners = []
     for address, classes in seen.items():
@@ -86,11 +87,11 @@ def main():
             continue
         if '::' in name:
             known = name.rsplit('::', 1)[0]
-            if root in h.chain(known):
+            if known in fam:
                 checked += 1
                 right += owner == known
                 compatible += owner == known or known in h.chain(owner) or owner in h.chain(known)
-        elif root in h.chain(owner):
+        elif owner in fam:
             owners.append((address, name, owner, sum(classes.values()), len(classes)))
     with open(os.path.join(WORK, 'trace', 'owners.tsv'), 'w') as f:
         for row in sorted(owners):

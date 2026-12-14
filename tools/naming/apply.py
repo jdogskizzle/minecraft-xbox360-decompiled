@@ -8,7 +8,9 @@ import collections, glob, json, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'analysis'))
-from decomp import ROOT, WORK, family
+sys.path.insert(0, os.path.join(HERE, '..', 'java'))
+from decomp import ROOT, WORK
+from match import Hierarchy
 
 ORDER_ONLY = re.compile(r'alignment|declaration order')
 IDENTIFIER = re.compile(r'^~?[A-Za-z_]\w*$')
@@ -26,7 +28,7 @@ def main():
     root = sys.argv[1]
     base = os.path.join(WORK, 'naming', root)
     key = json.load(open(os.path.join(base, 'key.json')))
-    classes = family(root)
+    classes = Hierarchy().members(root)
     slots_path = os.path.join(ROOT, 'symbols', 'tu75_vslots.tsv')
     symbols_path = os.path.join(ROOT, 'symbols', 'tu75.tsv')
 
