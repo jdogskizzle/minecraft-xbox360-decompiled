@@ -4,7 +4,7 @@ Tooling to decompile the final Xbox 360 Edition release (Title Update 75), with 
 extending the game and bringing it forward one Java Edition release at a time (1.14, 1.14.1,
 …), targeting real Xbox 360 hardware and the Xenia emulator.
 
-This repository contains tools, scripts and symbol names only. It contains no game code
+This repository contains tools, a PC runtime, a modding SDK and symbol names only. It contains no game code
 or assets: everything derived from the game is generated locally from a user-supplied copy
 into the git-ignored `work/` folder. Assets needed for later Java versions are downloaded
 from official sources at build time rather than stored in the repository.
@@ -156,12 +156,15 @@ committed.
 | Build the PC executable | `tools/recomp/build_runtime.sh` | the runtime plus weak stubs for imports it does not implement yet (each logs its first call); `imports.txt` lists all 271 |
 | Run | `tools/recomp/run_game.sh [seconds]` | unpacks the base game and title update files on first use; `MCX_SELFTEST=1` checks recompiled library routines, `MCX_TRACE_FS=1` logs file access |
 
-The runtime so far: guest memory and heaps, the loader (image, function table, import
-variables, resources), threads, TLS, kernel objects and waits, critical sections, files (base
-game with the title update's files layered over it, case-insensitive, writable user data),
-time, strings, notifications, profile setting defaults. Startup runs through the CRT, the
-display, audio and network setup and the loading of fonts, models and textures. Graphics (a
-Xenos GPU implementation), audio output, input and saves are still to come.
+The PC build plays: menus, creating, saving and loading worlds, mini game lobbies, keyboard
+and controller, and sound. Graphics replace the game's render layer (4J's `Renderer`) on
+Vulkan (`runtime/render4j.cpp`). `tools/wolf/install.sh` installs it as a Wolf
+(Games on Whales) app. Not done yet: mipmaps, save thumbnails, online features.
+
+## Mods and the SDK
+
+New features are ordinary C++ in `mods/`, written against the typed game objects in `sdk/`
+without touching generated code. See [sdk/README.md](sdk/README.md).
 
 ## PS4 Edition reference
 

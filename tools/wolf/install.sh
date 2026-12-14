@@ -18,6 +18,11 @@ ctx="$(mktemp -d)"; trap 'rm -rf "$ctx"' EXIT
 cp "$root/tools/wolf/Dockerfile" "$root/tools/wolf/startup-app.sh" "$bin" "$ctx/"
 docker build -q -t local/mcx:latest "$ctx"
 
+# the mods chosen in config.env (and their settings) become the app's environment
+mod_env=""
+[ -n "${MCX_MODS:-}" ] && mod_env+=", 'MCX_MODS=$MCX_MODS'"
+for v in $(compgen -v MCX_MOD_); do mod_env+=", '$v=${!v}'"; done
+
 app="$ctx/app.toml"
 cat > "$app" <<TOML
     # mcx-app-begin (managed by minecraft_xbox360/tools/wolf/install.sh)
@@ -39,7 +44,7 @@ cat > "$app" <<TOML
 }
 '''
         devices = [ '/dev/uinput:/dev/uinput:rwm' ]
-        env = [ 'RUN_SWAY=true', 'GOW_REQUIRED_DEVICES=/dev/uinput /dev/input/* /dev/dri/* /dev/nvidia*' ]
+        env = [ 'RUN_SWAY=true', 'GOW_REQUIRED_DEVICES=/dev/uinput /dev/input/* /dev/dri/* /dev/nvidia*'$mod_env ]
         image = 'local/mcx:latest'
         mounts = [ '$work_abs:/mcx:rw' ]
         name = 'WolfMinecraftX360'

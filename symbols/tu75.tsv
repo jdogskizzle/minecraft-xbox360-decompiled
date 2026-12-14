@@ -1310,3 +1310,26 @@ address	kind	name	signature	comment	flags
 82C7E238	label	SoundEvents::block_bubble_column_whirlpool_inside		Sound event "block.bubble_column.whirlpool_inside", created by the sound registry (8258E210) from its name and stored here.
 82CE4D40	label	RenderManager		The global 4J Renderer instance (C4JRender), created by Renderer::Renderer; game code calls the render API through its vtable (616 call sites).
 82CE4D18	label	RenderManagerCopy		Second pointer to the global Renderer instance, set alongside RenderManager.
+82230EA0	func	Block::setDestroyTime		setDestroyTime(float): stores the hardness at +0x40 and raises the explosion resistance (+0x44) to five times it.
+82C64580	label	Blocks::air		"air", stored by Blocks::init.
+82C64584	label	Blocks::stone		"stone", stored by Blocks::init.
+82C64588	label	Blocks::grass		"grass", stored by Blocks::init.
+82C6458C	label	Blocks::dirt		"dirt", stored by Blocks::init.
+82C64590	label	Blocks::cobblestone		"cobblestone", stored by Blocks::init.
+82C64594	label	Blocks::planks		"planks", stored by Blocks::init.
+82C64598	label	Blocks::sapling		"sapling", stored by Blocks::init.
+82C6459C	label	Blocks::bedrock		"bedrock", stored by Blocks::init.
+82C645A0	label	Blocks::flowing_water		"flowing_water", stored by Blocks::init.
+82C645A4	label	Blocks::water		"water", stored by Blocks::init.
+82C645A8	label	Blocks::flowing_lava		"flowing_lava", stored by Blocks::init.
+82C645AC	label	Blocks::lava		"lava", stored by Blocks::init.
+82C645B0	label	Blocks::sand		"sand", stored by Blocks::init.
+82C645B4	label	Blocks::gravel		"gravel", stored by Blocks::init.
+82C645B8	label	Blocks::gold_ore		"gold_ore", stored by Blocks::init.
+82C645BC	label	Blocks::iron_ore		"iron_ore", stored by Blocks::init.
+82C645C0	label	Blocks::coal_ore		"coal_ore", stored by Blocks::init.
+82C645C4	label	Blocks::log		"log", stored by Blocks::init.
+82C645C8	label	Blocks::log2		"log2", stored by Blocks::init.
+82C645CC	label	Blocks::leaves		"leaves", stored by Blocks::init.
+82C645D0	label	Blocks::leaves2		"leaves2", stored by Blocks::init.
+82C645D4	label	Blocks::sponge		"sponge", stored by Blocks::init.

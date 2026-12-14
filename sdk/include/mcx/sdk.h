@@ -1,0 +1,234 @@
+// The modding SDK: write game features as ordinary C++ against typed game objects.
+//
+//   - Game objects are overlays on the game's own memory: `creeper->maxSwell() = 60;`
+//   - Game functions are called like C++ functions: `game::Block::getId(block)`
+//   - A mod replaces a game function with MCX_OVERRIDE, and can call the original
+//
+// This header is the PC implementation (the game statically recompiled, guest memory
+// big-endian, guest pointers 32-bit). Mod code uses only the names declared here, so that a
+// console implementation can provide the same names over native code.
+#pragma once
+#include <ppc_recomp_shared.h>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <type_traits>
+
+namespace mcx {
+
+extern uint8_t* g_base;                    // guest memory (runtime/)
+
+// ---- values in game memory ----
+template <class T> T fromGame(T v) {
+    if constexpr (sizeof(T) == 1) return v;
+    else {
+        using U = std::conditional_t<sizeof(T) == 2, uint16_t, std::conditional_t<sizeof(T) == 4, uint32_t, uint64_t>>;
+        U u; std::memcpy(&u, &v, sizeof v);
+        if constexpr (sizeof(T) == 2) u = __builtin_bswap16(u);
+        else if constexpr (sizeof(T) == 4) u = __builtin_bswap32(u);
+        else u = __builtin_bswap64(u);
+        std::memcpy(&v, &u, sizeof v);
+        return v;
+    }
+}
+
+// A number as the game stores it (big-endian). Reads and writes convert.
+template <class T> struct be {
+    T raw;
+    operator T() const { return fromGame(raw); }
+    be& operator=(T v) { raw = fromGame(v); return *this; }
+    be& operator=(const be& o) = default;
+    be& operator+=(T v) { return *this = T(*this) + v; }
+    be& operator-=(T v) { return *this = T(*this) - v; }
+    be& operator*=(T v) { return *this = T(*this) * v; }
+};
+
+// Game address <-> host pointer (null stays null).
+template <class T> T* fromAddress(uint32_t a) { return a ? reinterpret_cast<T*>(g_base + a) : nullptr; }
+inline uint32_t toAddress(const void* p) { return p ? uint32_t(static_cast<const uint8_t*>(p) - g_base) : 0; }
+
+// A pointer as the game stores it (32-bit, big-endian).
+template <class T> struct ptr32 {
+    be<uint32_t> address;
+    T* get() const { return fromAddress<T>(address); }
+    operator T*() const { return get(); }
+    T* operator->() const { return get(); }
+    ptr32& operator=(T* p) { address = toAddress(p); return *this; }
+};
+
+// A field of a game object at a known offset: MCX_FIELD(float, destroyTime, 0x40) gives
+// `mcx::be<float>& destroyTime()`.
+#define MCX_FIELD(Type, name, offset)                                                        \
+    ::mcx::be<Type>& name() { return *reinterpret_cast<::mcx::be<Type>*>(reinterpret_cast<char*>(this) + (offset)); }
+#define MCX_POINTER_FIELD(Type, name, offset)                                                \
+    ::mcx::ptr32<Type>& name() { return *reinterpret_cast<::mcx::ptr32<Type>*>(reinterpret_cast<char*>(this) + (offset)); }
+
+// ---- calling convention ----
+// Every argument takes an integer register slot (r3..r10); floating-point arguments are passed
+// in f1, f2, ... and leave their integer slot unused. Stack arguments are not supported.
+namespace abi {
+
+PPCContext*& current();                    // the running thread's context inside an override
+PPCContext& require();                     // current(), or a fatal error outside one
+
+inline PPCRegister& gpr(PPCContext& c, int i) {
+    switch (i) {
+    case 0: return c.r3; case 1: return c.r4; case 2: return c.r5; case 3: return c.r6;
+    case 4: return c.r7; case 5: return c.r8; case 6: return c.r9; default: return c.r10;
+    }
+}
+inline PPCRegister& fpr(PPCContext& c, int i) {
+    switch (i) {
+    case 0: return c.f1; case 1: return c.f2; case 2: return c.f3; case 3: return c.f4;
+    case 4: return c.f5; case 5: return c.f6; case 6: return c.f7; default: return c.f8;
+    }
+}
+
+struct Slots { int integer = 0, floating = 0; };
+
+template <class T> void put(PPCContext& c, Slots& s, T v) {
+    if constexpr (std::is_floating_point_v<T>) fpr(c, s.floating++).f64 = v;
+    else if constexpr (std::is_pointer_v<T>) gpr(c, s.integer).u64 = toAddress(v);
+    else if constexpr (std::is_signed_v<T>) gpr(c, s.integer).u64 = uint64_t(int64_t(v));
+    else gpr(c, s.integer).u64 = uint64_t(v);
+    s.integer++;
+}
+template <class T> T take(PPCContext& c, Slots& s) {
+    T v;
+    if constexpr (std::is_floating_point_v<T>) v = T(fpr(c, s.floating++).f64);
+    else if constexpr (std::is_pointer_v<T>) v = fromAddress<std::remove_pointer_t<T>>(gpr(c, s.integer).u32);
+    else if constexpr (std::is_same_v<T, bool>) v = gpr(c, s.integer).u8 != 0;
+    else v = T(gpr(c, s.integer).u64);
+    s.integer++;
+    return v;
+}
+template <class R> R result(PPCContext& c) {
+    Slots s;
+    if constexpr (!std::is_void_v<R>) return take<R>(c, s);
+}
+
+template <class R, class... A> R invoke(PPCFunc* function, A... args) {
+    static_assert(sizeof...(A) <= 8, "stack arguments are not supported");
+    PPCContext c = require();              // a copy: the caller's registers stay as they are
+    [[maybe_unused]] Slots s;
+    (put(c, s, args), ...);
+    function(c, g_base);
+    return result<R>(c);
+}
+
+} // namespace abi
+
+PPCFunc* gameFunction(uint32_t address);   // includes overrides
+
+// ---- game functions ----
+// A game function at a fixed address with a known signature. operator() calls whatever is
+// there now (including a mod's override); original() calls the game's own code.
+template <uint32_t Address, class Signature> struct Function;
+template <uint32_t Address, class R, class... A> struct Function<Address, R(A...)> {
+    static constexpr uint32_t address = Address;
+    using Return = R;
+    static inline PPCFunc* unmodified = nullptr;       // set by MCX_OVERRIDE
+    R operator()(A... args) const { return abi::invoke<R>(gameFunction(Address), args...); }
+    R original(A... args) const { return abi::invoke<R>(unmodified ? unmodified : gameFunction(Address), args...); }
+};
+
+// A virtual call through the object's vtable (slot numbers as in symbols/tu75_vslots.tsv).
+template <class R, class T, class... A> R vcall(T* object, int slot, A... args) {
+    uint32_t vtable = *reinterpret_cast<be<uint32_t>*>(object);
+    uint32_t function = *fromAddress<be<uint32_t>>(vtable + slot * 4);
+    return abi::invoke<R>(gameFunction(function), object, args...);
+}
+
+// A global variable of the game holding a pointer to an object (the registries).
+template <class T, uint32_t Address> struct Global {
+    static constexpr uint32_t address = Address;
+    T* get() const { return fromAddress<ptr32<T>>(Address)->get(); }
+    operator T*() const { return get(); }
+    T* operator->() const { return get(); }
+};
+
+// ---- temporaries the game can see ----
+// Zeroed space on the game's stack, released when it goes out of scope (last made, first
+// released, as ordinary local variables are).
+class StackSpace {
+public:
+    explicit StackSpace(uint32_t size) : context(abi::require()), saved(context.r1.u32) {
+        // keep clear of the areas callees use just above and below their caller's frame
+        uint32_t sp = (saved - size - 0x100) & ~15u;
+        *reinterpret_cast<be<uint32_t>*>(g_base + sp) = saved;
+        context.r1.u64 = sp;
+        memory = g_base + sp + 0x80;
+        std::memset(memory, 0, size);
+    }
+    ~StackSpace() { context.r1.u64 = saved; }
+    StackSpace(const StackSpace&) = delete;
+    void* get() const { return memory; }
+
+private:
+    PPCContext& context;
+    uint32_t saved;
+    uint8_t* memory;
+};
+
+// ---- mods ----
+// A mod is off unless named in MCX_MODS (comma-separated, or "all").
+class Mod {
+public:
+    Mod(const char* name, const char* description);
+    bool enabled() const;
+    // A setting from MCX_MOD_<NAME>_<KEY> (upper case), or the given default.
+    double option(const char* key, double fallback) const;
+    void log(const char* format, ...) const __attribute__((format(printf, 2, 3)));
+    const char* const name;
+    const char* const description;
+};
+
+// Runs after the game has registered its blocks and filled game::Blocks. Any number of mods
+// can listen (MCX_OVERRIDE allows only one override per game function).
+struct OnBlocksReady {
+    OnBlocksReady(const Mod& mod, void (*listener)());
+};
+
+namespace abi {
+template <class F> struct Override;
+template <uint32_t Address, class R, class... A> struct Override<Function<Address, R(A...)>> {
+    using Implementation = R (*)(A...);
+    static void enter(PPCContext& ctx, Implementation implementation) {
+        PPCContext* previous = current();
+        current() = &ctx;
+        [[maybe_unused]] Slots s;
+        // braces: the arguments are read in order
+        struct Arguments { std::tuple<A...> values; } args{std::tuple<A...>{take<A>(ctx, s)...}};
+        if constexpr (std::is_void_v<R>) std::apply(implementation, args.values);
+        else {
+            R value = std::apply(implementation, args.values);
+            Slots out;
+            put(ctx, out, value);
+        }
+        current() = previous;
+    }
+};
+struct Original { Original(PPCFunc*& slot, PPCFunc* function) { slot = function; } };
+} // namespace abi
+
+} // namespace mcx
+
+// Replaces a game function while `mod` is enabled.
+//   MCX_OVERRIDE(mod, MCX_ADDR_Blocks_init, game::Blocks_init, ()) { game::Blocks_init.original(); }
+// The address must be the function's own (checked at compile time).
+#define MCX_OVERRIDE(mod, at, function, parameters) MCX_OVERRIDE_(mod, at, function, parameters)
+#define MCX_OVERRIDE_(mod, at, function, parameters)                                              \
+    static_assert(decltype(function)::address == 0x##at, "address and function do not match");     \
+    static decltype(function)::Return mcx_override_##at parameters;                               \
+    extern "C" PPC_FUNC(__imp__sub_##at);                                                         \
+    static const ::mcx::abi::Original mcx_original_##at{decltype(function)::unmodified, __imp__sub_##at}; \
+    PPC_FUNC(sub_##at) {                                                                          \
+        if (!(mod).enabled()) return __imp__sub_##at(ctx, base);                                  \
+        ::mcx::abi::Override<std::remove_const_t<decltype(function)>>::enter(ctx, mcx_override_##at); \
+    }                                                                                                  \
+    static decltype(function)::Return mcx_override_##at parameters
+
+// An address from the symbol database as a number: MCX_ADDRESS(MCX_ADDR_Block_getId).
+#define MCX_ADDRESS(token) MCX_ADDRESS_(token)
+#define MCX_ADDRESS_(token) 0x##token
