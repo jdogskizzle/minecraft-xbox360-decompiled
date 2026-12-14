@@ -18,6 +18,7 @@ run_limited "$root/third_party/ghidra/support/analyzeHeadless" "$target_project"
     -postScript BuildClassTypes.java \
     "${proto_steps[@]}" \
     -postScript BuildClassTypes.java \
+    -postScript ApplyFieldNames.java "$root/symbols/tu75_fields.tsv" "$work/rtti_classes.tsv" \
     -log "$target_project/apply.log" -scriptlog "$target_project/apply_script.log" > "$target_project/apply.out" 2>&1
 if grep -aq 'SCRIPT ERROR' "$target_project/apply.out"; then grep -a -A3 'SCRIPT ERROR' "$target_project/apply.out" >&2; exit 1; fi
-grep -ah -E 'vslots:|symbols:|types:|prototypes:' "$target_project/apply_script.log" | tail -5 | sed 's/^.*INFO  //'
+grep -ah -E 'vslots:|symbols:|types:|prototypes:|fields:' "$target_project/apply_script.log" | tail -6 | sed 's/^.*INFO  //'
