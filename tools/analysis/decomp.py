@@ -51,6 +51,16 @@ def string_at(va):
         a.append(chr(_IMG[o])); o += 1
     return ''.join(a) if len(a) >= 2 and o < len(_IMG) and _IMG[o] == 0 else None
 
+def library(address):
+    """True for platform and middleware code (symbols/tu75_regions.tsv)."""
+    value = int(address, 16)
+    for line in open(os.path.join(ROOT, 'symbols', 'tu75_regions.tsv')):
+        if not line.startswith('#'):
+            start, end = line.split('\t')[:2]
+            if int(start, 16) <= value < int(end, 16):
+                return True
+    return False
+
 def signature(text):
     """(return type, parameter list without this) parsed from a decompiled function header."""
     head = ' '.join(text.split('{', 1)[0].split())

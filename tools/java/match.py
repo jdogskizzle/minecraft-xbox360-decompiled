@@ -22,7 +22,11 @@ ALIAS = {'EnderCrystal': 'EndCrystal', 'ThrownExpBottle': 'ThrownExperienceBottl
          'AgableMob': 'AgableMob', 'EvocationIllager': 'Evoker', 'IllusionIllager': 'Illusioner',
          'EvocationFangs': 'EvokerFangs', 'EyeOfEnderSignal': 'EyeOfEnder', 'FireworksRocketEntity': 'FireworkRocketEntity',
          'MinecartContainer': 'AbstractMinecartContainer', 'MinecartRideable': 'Minecart', 'Fish': 'AbstractFish',
-         'TippableArrow': 'Arrow', 'VindicationIllager': 'Vindicator', 'MultiplayerLocalPlayer': 'LocalPlayer'}
+         'TippableArrow': 'Arrow', 'VindicationIllager': 'Vindicator', 'MultiplayerLocalPlayer': 'LocalPlayer',
+         'HalfSlabBlock': 'SlabBlock', 'LeafBlock': 'LeavesBlock', 'Bush': 'BushBlock', 'ThinFenceBlock': 'IronBarsBlock',
+         'PortalBlock': 'NetherPortalBlock', 'JukeboxBlock::Entity': 'JukeboxBlockEntity',
+         'RandomizableLockableContainerBlockEntity': 'RandomizableContainerBlockEntity',
+         'LockableContainerBlockEntity': 'BaseContainerBlockEntity'}
 NOISE = {'entity', 'mob', 'mobs', 'block', 'item', 'random', 'generic', 'tile', 'game'}
 _IMAGE = None
 

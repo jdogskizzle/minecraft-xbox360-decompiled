@@ -1,0 +1,4 @@
+# Address ranges of TU75 that are not game code (platform and middleware libraries): start, end,
+# evidence. Functions here are not sent for naming. Found by the absence of RTTI game classes
+# and by the strings they use.
+82A30000	82BB0000	UI library, zlib, libpng, Miles sound, Direct3D (82B6D000-82B82000), C runtime

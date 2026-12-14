@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.join(HERE, '..', 'java'))
 sys.path.insert(0, os.path.join(HERE, '..', 'analysis'))
 import match
 from java_methods import load_mappings, PRIM
-from decomp import WORK, functions, string_at
+from decomp import WORK, functions, string_at, library
 
 NOTE = re.compile(r'/\* WARNING[^*]*\*/\n?', re.S)
 DECLARATION = re.compile(r'^  (?:undefined\d?|u?int|char|bool|float|double|longlong|ulonglong|short|byte|void \*|\w+ \*+) ?\**\w+(?: \[\d+\])?;\n', re.M)
@@ -69,7 +69,7 @@ def loose(root, limit):
         batch, size = [], 0
 
     for name, address, text in sorted(functions(), key=lambda f: (owners.get(f[1], ('', 0))[0], f[1])):
-        if address not in owners:
+        if address not in owners or library(address):
             continue
         owner = owners[address][0]
         jc = match.ALIAS.get(owner, owner)
