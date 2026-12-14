@@ -18,10 +18,12 @@ if [ ! -d "$work/tu75_files" ]; then
     python3 -I "$root/tools/stfs.py" extract "$MCX_TU_PACKAGE" "$work/tu75_files" > /dev/null
     rm -f "$work/tu75_files/default.xexp"
 fi
-mkdir -p "$work/userdata"
+# MCX_USERDATA: another writable user directory (test runs that should not touch saves)
+userdata="${MCX_USERDATA:-$work/userdata}"
+mkdir -p "$userdata"
 gpu=()
 # MCX_USE_GPU=1 (config.env): the NVIDIA GPU through the container toolkit, else software Vulkan
 [ -n "${MCX_USE_GPU:-}" ] && gpu=(--gpus all -e NVIDIA_DRIVER_CAPABILITIES=all)
 docker run --rm "${gpu[@]}" --cpus="$(( ${MCX_CPU_QUOTA%\%} / 100 ))" --memory="$MCX_MEMORY_MAX" -u "$(id -u):$(id -g)" \
-    -v "$work:$work" -e MCX_TRACE_FS -e MCX_TRACE_CONTENT -e MCX_SELFTEST -e SDL_AUDIO_DRIVER -e SDL_AUDIO_DISK_OUTPUT_FILE -e MCX_TRACE_MEM -e MCX_TRACE_RENDER -e MCX_SCREENSHOT -e MCX_TRACE_DRAWS -e MCX_TRACE_FROM -e MCX_AUTO_INPUT -e MCX_TRACE_THREADS -e MCX_UNCAPPED -e MCX_PROFILE_NAME -e MCX_MODS $(env | sed -n 's/^\(MCX_MOD_[A-Z0-9_]*\)=.*/-e \1/p') -e MCX_SCREENSHOT_EVERY -w "$out" mcx-toolchain \
-    timeout --signal=INT "${1:-60}" ./mcx "$work/default_tu75.xex" "$work/base_files" "$work/tu75_files" "$work/userdata"
+    -v "$work:$work" -e MCX_TRACE_FS -e MCX_TRACE_CONTENT -e MCX_SELFTEST -e SDL_AUDIO_DRIVER -e SDL_AUDIO_DISK_OUTPUT_FILE -e MCX_TRACE_MEM -e MCX_TRACE_RENDER -e MCX_SCREENSHOT -e MCX_TRACE_DRAWS -e MCX_TRACE_FROM -e MCX_AUTO_INPUT -e MCX_TRACE_THREADS -e MCX_UNCAPPED -e MCX_PROFILE_NAME -e MCX_MODS -e MCX_TRACE_VTABLES -e MCX_TRACE_OUT $(env | sed -n 's/^\(MCX_MOD_[A-Z0-9_]*\)=.*/-e \1/p') -e MCX_SCREENSHOT_EVERY -w "$out" mcx-toolchain \
+    timeout --signal=INT "${1:-60}" "./${MCX_BINARY:-mcx}" "$work/default_tu75.xex" "$work/base_files" "$work/tu75_files" "$userdata"

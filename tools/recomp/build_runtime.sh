@@ -6,16 +6,21 @@
 # git-ignored): run it with  $MCX_WORK_DIR/recomp/mcx <default_tu75.xex> <game dir>.
 set -euo pipefail
 . "$(dirname "$0")/../lib/ghidra_env.sh"
-out="$work/recomp"; obj="$out/obj"; mkdir -p "$obj"
+out="$work/recomp"
+# MCX_TRACE_BUILD=1: a second executable, mcx_trace, whose recompiled functions record the
+# classes of their arguments (tools/trace/); it has its own objects
+o=obj; binary=mcx; trace=()
+[ -n "${MCX_TRACE_BUILD:-}" ] && { o=obj_trace; binary=mcx_trace; trace=(-O1 -include "$root/tools/trace/prologue.h"); }
+obj="$out/$o"; mkdir -p "$obj"
 simde="$root/third_party/XenonRecomp/thirdparty/simde"
 jobs="$(( ${MCX_CPU_QUOTA%\%} / 100 ))"
 cxx=(clang++ -std=c++20 -O2 -march=x86-64-v3 -fno-strict-aliasing -I "$out/ppc" -I "$simde")
 docker run --rm --cpus="$jobs" --memory="$MCX_MEMORY_MAX" -u "$(id -u):$(id -g)" \
     -v "$root:$root" -v "$work:$work" -w "$out" mcx-toolchain sh -c '
     set -e
-    ls ppc/*.cpp | xargs -P '"$jobs"' -I{} sh -c '\''o=obj/$(basename {} .cpp).o; [ "$o" -nt {} ] || '"${cxx[*]}"' -c {} -o "$o"'\''
-    nm -u --format=just-symbols obj/ppc_*.o | sort -u > undefined.txt
-    nm --defined-only --format=just-symbols obj/ppc_*.o | sort -u > defined.txt
+    ls ppc/*.cpp | xargs -P '"$jobs"' -I{} sh -c '\''o='"$o"'/$(basename {} .cpp).o; [ "$o" -nt {} ] || '"${cxx[*]} ${trace[*]}"' -c {} -o "$o"'\''
+    nm -u --format=just-symbols '"$o"'/ppc_*.o | sort -u > undefined.txt
+    nm --defined-only --format=just-symbols '"$o"'/ppc_*.o | sort -u > defined.txt
     comm -23 undefined.txt defined.txt > missing.txt'
 python3 -I - "$out" <<'PY'
 import sys, subprocess
@@ -48,13 +53,14 @@ rt=(-I "$root/sdk/include" -I "$root/runtime" -I "$xr/XenonUtils" -I "$stb" -I "
 docker run --rm --cpus="$jobs" --memory="$MCX_MEMORY_MAX" -u "$(id -u):$(id -g)" \
     -v "$root:$root" -v "$work:$work" -w "$out" mcx-toolchain sh -c "
     set -e
-    ${cxx[*]} -c stubs.cpp -o obj/stubs.o
-    mkdir -p obj/runtime obj/mods gen
+    ${cxx[*]} -c stubs.cpp -o $o/stubs.o
+    mkdir -p $o/runtime $o/mods gen
+    [ $o = obj_trace ] && ${cxx[*]} -I '$root/tools/trace' -c '$root/tools/trace/trace.cpp' -o $o/trace.o
     for sh in '$root'/runtime/shaders/*.vert '$root'/runtime/shaders/*.frag; do
         n=\$(basename \$sh | tr . _)
         glslangValidator -V --quiet --vn \$n -o gen/\$n.h \$sh
     done
-    for f in '$root'/runtime/*.cpp; do ${cxx[*]} ${rt[*]} -c \$f -o obj/runtime/\$(basename \$f .cpp).o; done
-    for f in '$root'/mods/*.cpp; do ${cxx[*]} ${rt[*]} -c \$f -o obj/mods/\$(basename \$f .cpp).o; done
-    clang++ -fuse-ld=lld obj/*.o obj/runtime/*.o obj/mods/*.o '$xr/build/XenonUtils/libXenonUtils.a' -lvulkan -lSDL3 -lpthread -o mcx
-    ls -la mcx"
+    for f in '$root'/runtime/*.cpp; do ${cxx[*]} ${rt[*]} -c \$f -o $o/runtime/\$(basename \$f .cpp).o; done
+    for f in '$root'/mods/*.cpp; do ${cxx[*]} ${rt[*]} -c \$f -o $o/mods/\$(basename \$f .cpp).o; done
+    clang++ -fuse-ld=lld $o/*.o $o/runtime/*.o $o/mods/*.o '$xr/build/XenonUtils/libXenonUtils.a' -lvulkan -lSDL3 -lpthread -o $binary
+    ls -la $binary"
