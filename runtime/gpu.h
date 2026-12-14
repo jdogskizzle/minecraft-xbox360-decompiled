@@ -41,7 +41,7 @@ struct Vertex {
 };
 // Uniform data: the game's vertex/pixel shader constants plus the shader selection (std140).
 struct Constants {
-    float vs[40][4];
+    float vs[229][4];
     float ps[16][4];
     int32_t mode[4];         // x: vertex mode, y: pixel shader, z: alpha test on
     float alphaRef[4];

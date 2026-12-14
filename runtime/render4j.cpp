@@ -270,16 +270,19 @@ uint32_t renderContext(PPCContext& ctx) { PPCContext c = ctx; __imp__sub_82A09F0
 float bigFloat(uint32_t a) { uint32_t u = load32(a); float f; std::memcpy(&f, &u, 4); return f; }
 uint32_t floatBits(float f) { uint32_t u; std::memcpy(&u, &f, 4); return u; }
 
-// vertex shader mode per vertex format (see shaders/mcx.vert)
-int vertexMode(uint32_t format) {
-    switch (format) {
-    // formats 8 and 9 (entity models) also need the camera matrix (c0): without it they are drawn
-    // around the camera
-    case 2: return 1; case 9: return 1;
+// vertex shader mode per vertex shader (see shaders/mcx.vert)
+int vertexMode(uint32_t shader) {
+    switch (shader) {
+    case 2: return 1;
     case 4: return 4; case 5: return 6; case 6: return 7; case 7: return 5;
+    case 8: return 8; case 9: return 9;    // skinned entity models
     default: return 0;                // 0, 3 (texgen, approximated)
     }
 }
+// render context: the lighting switch, which moves formats 0 and 8 to their lit shaders, and the
+// bone matrices (4 registers each) queued for the next display list
+constexpr uint32_t CONTEXT_LIGHTING = 0x1068, CONTEXT_BONE_COUNT = 0x12F8, CONTEXT_BONES = 0x1300;
+constexpr uint32_t BONE_REGISTER = 37, BONE_REGISTERS = 192;
 
 gpu::Vertex convert(uint32_t format, uint32_t v) {
     gpu::Vertex o{};
@@ -291,7 +294,8 @@ gpu::Vertex convert(uint32_t format, uint32_t v) {
         for (int i = 0; i < 3; i++) o.position[i] = bigFloat(v + i * 4);
         o.texCoord[0] = bigFloat(v + 12); o.texCoord[1] = bigFloat(v + 16);
         rgba(v + 20);
-        for (int i = 0; i < 4; i++) o.normal[i] = int8_t(load8(v + 24 + i));
+        // a 32-bit attribute: x, y, z are bytes 3, 2, 1 and byte 0 is the bone index (formats 8, 9)
+        for (int i = 0; i < 4; i++) o.normal[i] = int8_t(load8(v + 27 - i));
         // the console GPU swaps vertex data in 32-bit units, so a SHORT2's x is the second
         // short in memory: u = block light, v = sky light
         o.lightmap[0] = int16_t(load16(v + 30)); o.lightmap[1] = int16_t(load16(v + 28));
@@ -442,17 +446,18 @@ template <> struct Slot<33> {
 void drawConverted(PPCContext& ctx, uint32_t prim, uint32_t format, uint32_t psType,
                    const Recorded* recorded, uint32_t data, uint32_t count) {
         uint32_t self = ctx.r3.u32, device = load32(self + RENDERER_DEVICE), context = renderContext(ctx);
-        (void)context;
+        uint32_t shader = format;
+        if (load8(context + CONTEXT_LIGHTING)) shader = format == 0 ? 2 : format == 8 ? 9 : format;
         // the game's own per-draw setup puts shaders, matrices and constants into the device
         { PPCContext c = ctx; c.r4.u64 = format; c.r5.u64 = psType; __imp__sub_82A1D9F8(c, g_base); }
         PPCContext c = ctx; c.r4.u64 = psType; __imp__sub_82A1ED58(c, g_base);
         uint32_t ps = c.r3.u32;
 
         gpu::Constants k{};
-        for (int r = 0; r < 40; r++) for (int i = 0; i < 4; i++) k.vs[r][i] = bigFloat(device + DEVICE_VS_CONSTANTS + r * 16 + i * 4);
+        for (int r = 0; r < int(BONE_REGISTER + BONE_REGISTERS); r++) for (int i = 0; i < 4; i++) k.vs[r][i] = bigFloat(device + DEVICE_VS_CONSTANTS + r * 16 + i * 4);
         for (int r = 0; r < 16; r++) for (int i = 0; i < 4; i++) k.ps[r][i] = bigFloat(device + DEVICE_PS_CONSTANTS + r * 16 + i * 4);
         if (recorded) std::memcpy(k.vs[LOCAL_MATRIX_REGISTER], recorded->local, sizeof recorded->local);
-        k.mode[0] = vertexMode(format); k.mode[1] = int32_t(ps);
+        k.mode[0] = vertexMode(shader); k.mode[1] = int32_t(ps);
         k.mode[2] = alphaTest && alphaFunc != 7; k.alphaRef[0] = alphaRef;
         {
             static std::atomic<uint32_t> seen;
@@ -530,6 +535,14 @@ template <> struct Slot<42> { static constexpr bool implemented = true;     // C
     static void run(PPCContext& ctx) {
         std::vector<Recorded> copy;
         { std::lock_guard g(listLock); auto it = lists.find(int32_t(ctx.r4.u32)); if (it == lists.end()) return; copy = it->second; }
+        if (ctx.r5.u8) {     // as the console's replay does: put the queued bone matrices in c37...
+            uint32_t device = load32(ctx.r3.u32 + RENDERER_DEVICE), context = renderContext(ctx);
+            uint32_t registers = std::min(load32(context + CONTEXT_BONE_COUNT) * 4, BONE_REGISTERS);
+            if (registers) {
+                std::memcpy(ptr(device + DEVICE_VS_CONSTANTS + BONE_REGISTER * 16), ptr(context + CONTEXT_BONES), registers * 16);
+                store32(context + CONTEXT_BONE_COUNT, 0);
+            }
+        }
         // freed meshes stay valid until this frame is presented, so the copy is safe to draw
         for (auto& r : copy) drawConverted(ctx, 4, r.format, r.psType, &r, 0, r.mesh.count);
         ctx.r3.u64 = 1;

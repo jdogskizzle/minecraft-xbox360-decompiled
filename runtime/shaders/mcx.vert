@@ -11,8 +11,9 @@ layout(location = 3) in vec4 inNormal;
 layout(location = 4) in vec2 inLightmap;   // raw 16-bit lightmap coordinates
 
 layout(set = 0, binding = 0, std140) uniform Constants {
-    vec4 vs[40];        // c0..c39: matWV c0, matP c4, matWV2 c8, vecFog c12, lights c13-c17,
-                        // matUV c19, vecUVT2 c23, matTexGen c24/c28, vecUVScale c32, vecX/Y/Z c33-35
+    vec4 vs[229];       // c0..c228: matWV c0, matP c4, matWV2 c8, vecFog c12, lights c13-c17,
+                        // matUV c19, vecUVT2 c23, matTexGen c24/c28, vecUVScale c32, vecX/Y/Z c33-35,
+                        // bone matrices c37 (48 of them)
     vec4 ps[16];        // pixel shader constants c0..c15
     ivec4 mode;         // x: vertex mode, y: pixel shader, z: alpha test on, w: unused
     vec4 alphaRef;      // x: alpha test reference
@@ -24,7 +25,8 @@ layout(location = 1) out vec4 outColour;
 
 // vertex modes
 const int MODE_WORLD = 0, MODE_WORLD_LIT = 1, MODE_WORLD_NO_WV = 2, MODE_WORLD_NO_WV_LIT = 3,
-          MODE_POSITION_ONLY = 4, MODE_UI = 5, MODE_NINE_SLICE = 6, MODE_NINE_SLICE_UV = 7;
+          MODE_POSITION_ONLY = 4, MODE_UI = 5, MODE_NINE_SLICE = 6, MODE_NINE_SLICE_UV = 7,
+          MODE_SKINNED = 8, MODE_SKINNED_LIT = 9;
 
 // vs05/vs06: nine-slice panels. Per axis, edges below b.y / above b.z are rescaled about
 // b.x / b.w by 1/scale and stop at the panel's middle; the centre stays.
@@ -74,19 +76,24 @@ void main() {
         return;
     }
     bool noWV = m == MODE_WORLD_NO_WV || m == MODE_WORLD_NO_WV_LIT;
+    bool skinned = m == MODE_SKINNED || m == MODE_SKINNED_LIT;
+    // vs08/vs09: entity models keep all their parts in one display list; each vertex names the
+    // bone matrix (world-view of its part) that takes the place of matWV
+    int matrix = skinned ? 37 + 4 * int(inNormal.w * 127.0 + 0.5) : 0;
     vec4 world = rows(vec4(inPosition, 1.0), 8);              // matWV2
-    vec4 view = noWV ? world : rows(world, 0);                // matWV
+    vec4 view = noWV ? world : rows(world, matrix);           // matWV or the bone
     gl_Position = rows(view, 4);                              // matP
 
     // lightmap: raw coordinates / 256, clamped below by vecUVT2, wrapped
     vec2 lm = fract(max(inLightmap * (1.0 / 256.0), vs[23].xy));
     vec3 light = texture(lightmapTexture, lm).rgb;
     vec4 colour = vec4(inColour.rgb * light, inColour.a);
-    if (m == MODE_WORLD_LIT || m == MODE_WORLD_NO_WV_LIT) {
+    if (m == MODE_WORLD_LIT || m == MODE_WORLD_NO_WV_LIT || m == MODE_SKINNED_LIT) {
         // two directional lights and ambient (vecLight0/1 c13/14, colours c15/16, ambient c17)
-        vec3 n = normalize(inNormal.xyz);
+        vec4 worldNormal = rows(vec4(inNormal.xyz, 0.0), 8);
+        vec3 n = normalize((noWV ? worldNormal : rows(worldNormal, matrix)).xyz);
         vec3 lit = vs[17].rgb + max(dot(n, vs[13].xyz), 0.0) * vs[15].rgb + max(dot(n, vs[14].xyz), 0.0) * vs[16].rgb;
-        colour.rgb = inColour.rgb * min(lit, vec3(1.0));
+        colour.rgb *= min(lit, vec3(1.0));
     }
     outColour = colour;
     vec2 uv = inTexCoord.x * vs[19].xy + inTexCoord.y * vs[20].xy + vs[22].xy;   // matUV rows 0, 1, 3

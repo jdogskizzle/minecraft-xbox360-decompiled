@@ -6,7 +6,7 @@ layout(location = 0) in vec4 inTexCoord;   // xy: texture coordinates, z: fog fa
 layout(location = 1) in vec4 inColour;
 
 layout(set = 0, binding = 0, std140) uniform Constants {
-    vec4 vs[40];
+    vec4 vs[229];
     vec4 ps[16];       // diffuse_colour c0, fog_colour c1, lod c2, lerp_colour c3, add_colour c4,
                        // texLayer_colour c5..c8, tex_size c9
     ivec4 mode;

@@ -249,7 +249,7 @@ void initDrawing() {
     VkPhysicalDeviceProperties props; vkGetPhysicalDeviceProperties(physical, &props);
     uniformAlign = std::max<VkDeviceSize>(props.limits.minUniformBufferOffsetAlignment, 16);
     vertexRing = makeRing(64u << 20, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
-    uniformRing = makeRing(32u << 20, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+    uniformRing = makeRing(128u << 20, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     meshArena = makeRing(768u << 20, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
     meshFree[0] = meshArena.size;
     white = createTexture(1, 1, 1);
