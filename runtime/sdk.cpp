@@ -116,4 +116,7 @@ MCX_OVERRIDE(core, 822562B0, blocksInit, ()) {
     }
     for (auto& [mod, listener] : blockListeners())
         if (mod->enabled()) listener();
+    if (getenv("MCX_HARNESS")) {      // the differential test harness (runtime/harness.cpp) instead of the title
+        harness::start();
+    }
 }

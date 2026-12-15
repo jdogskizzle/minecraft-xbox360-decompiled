@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Differential test of the rewritten game source: the game's original code against the rewrite, on
+# identical artificial objects (see sdk/include/mcx/harness.h). No world, no window.
+#   tools/recomp/run_harness.sh [runs per method, default 200] [seconds to allow, default 600]
+# Extra variables: MCX_HARNESS_ONLY=<text> (only methods with this in the name), MCX_HARNESS_SEED=<n>,
+# MCX_HARNESS_VERBOSE=1. Run tools/recomp/build_runtime.sh first. Exit status 1 if any method differs.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+. "$root/tools/lib/ghidra_env.sh"
+work="${MCX_WORK:-$root/work}"
+scratch="$(mktemp -d "$work/trace/user_harness.XXXXXX")"          # a throwaway copy: the harness must never touch real saves
+trap 'rm -rf "$scratch"' EXIT
+[ -d "$work/userdata" ] && cp -a "$work/userdata/." "$scratch/"
+MCX_USERDATA="$scratch" MCX_HARNESS="${1:-200}" bash "$root/tools/recomp/run_game.sh" "${2:-600}" 2>&1 | grep -a "harness:" | sed 's/^\[mcx\] harness: //'
+exit "${PIPESTATUS[0]}"

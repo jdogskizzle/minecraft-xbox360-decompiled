@@ -35,6 +35,7 @@ void heapFree(uint32_t a);
 uint32_t heapSize(uint32_t a);
 // The heap block containing guest address a (linear scan: for queries, not hot paths).
 bool allocContaining(uint32_t a, uint32_t& base, uint32_t& size);
+bool gameHeapContaining(uint32_t a, uint32_t& base, uint32_t& size);   // the same, for the game's own heap
 
 // NTSTATUS / Win32 codes the imports return
 constexpr uint32_t STATUS_SUCCESS = 0, STATUS_UNSUCCESSFUL = 0xC0000001, STATUS_NO_MEMORY = 0xC0000017,
@@ -50,6 +51,14 @@ void mountPath(const std::string& name, const std::string& hostDir);
 
 // Call a guest function by address (through the recompiled function table).
 void call(PPCContext& ctx, uint32_t guestFunction);
+
+namespace harness {
+// While the test harness runs a function, a fault there jumps back to it instead of ending the program.
+extern thread_local struct __jmp_buf_tag* guard;
+extern thread_local uint32_t faultAddress;   // where the last guarded fault happened (guest address, or 0)
+int runAll();
+void start();      // MCX_HARNESS: run on a thread of its own once the game has set up its entity data
+}
 
 [[noreturn]] void fatal(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 void log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));

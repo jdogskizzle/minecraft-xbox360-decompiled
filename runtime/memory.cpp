@@ -107,6 +107,7 @@ uint32_t heapSize(uint32_t a) { return gameHeap.sizeOf(a); }
 bool allocContaining(uint32_t a, uint32_t& base, uint32_t& size) {
     return virtualHeap.containing(a, base, size) || physicalHeap.containing(a, base, size);
 }
+bool gameHeapContaining(uint32_t a, uint32_t& base, uint32_t& size) { return gameHeap.containing(a, base, size); }
 uint32_t allocSize(uint32_t a) { uint32_t s = virtualHeap.sizeOf(a); return s ? s : physicalHeap.sizeOf(a); }
 
 } // namespace mcx

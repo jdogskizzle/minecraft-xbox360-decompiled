@@ -3,6 +3,7 @@
 // variable imports, and runs the title's entry point on a guest main thread.
 //
 // usage: mcx <default.xex> <game directory> <title update files directory> <user data directory>
+#include <csetjmp>
 #include "guest.h"
 #include "thread.h"
 #include "gpu.h"
@@ -41,6 +42,10 @@ void log(const char* fmt, ...) {
 }
 
 void fatal(const char* fmt, ...) {
+    if (harness::guard) {            // the test harness gave the game's code an object it could not work with
+        harness::faultAddress = 0;
+        siglongjmp(harness::guard, 1);
+    }
     va_list ap; va_start(ap, fmt);
     std::fputs("[mcx] fatal: ", stderr); std::vfprintf(stderr, fmt, ap); std::fputc('\n', stderr);
     va_end(ap);
@@ -132,6 +137,11 @@ void onInterrupt(int) {
 }
 
 void onFault(int sig, siginfo_t* info, void*) {
+    if (harness::guard) {
+        uintptr_t at = reinterpret_cast<uintptr_t>(info->si_addr), base = reinterpret_cast<uintptr_t>(g_base);
+        harness::faultAddress = at >= base && at < base + 0x100000000ull ? uint32_t(at - base) : 0;
+        siglongjmp(harness::guard, 1);
+    }
     uintptr_t a = reinterpret_cast<uintptr_t>(info->si_addr), b = reinterpret_cast<uintptr_t>(g_base);
     if (a >= b && a < b + 0x100000000ull) fatal("signal %d at guest address 0x%08X", sig, uint32_t(a - b));
     fatal("signal %d at host address %p", sig, info->si_addr);

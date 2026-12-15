@@ -45,6 +45,22 @@ Calling convention (from the binary): every argument uses one integer register s
 floating-point arguments travel in `f1`, `f2`, ... leaving their slot unused. More than eight
 arguments and returning structures by value are not supported yet.
 
+## Testing rewritten source against the game
+
+`tools/recomp/run_harness.sh` runs the game's original code and each rewritten method on identical,
+artificial objects (random field values, a fake level, the game's own synched-value item objects) and
+compares the return value and every byte either one wrote. It needs no world and no window.
+Each method's runs happen in a forked copy of the process, because the game's code may write through
+garbage pointers; a crash or hang there costs one run.
+
+Each method ends up as one of: identical, different (with the first difference named: `object +0x74C`,
+`synched value +0x15C`, a return value), or needing a real world (the game's own code, such as a call
+to a parent class, faults on an artificial object). Heap pointers compare by block size, since two
+allocations cannot share an address. Methods that take text or pointers are not covered yet.
+
+An identical result over random inputs is stronger than a play test (it reaches values a game never
+produces), but it is not a proof, and it says nothing about methods that need a world.
+
 ## Console
 
 Only the PC implementation of `mcx/sdk.h` exists. The console target will need its own,
