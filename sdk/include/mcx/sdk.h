@@ -181,7 +181,8 @@ private:
 };
 
 // ---- mods ----
-// A mod is off unless named in MCX_MODS (comma-separated, or "all").
+// A mod is off unless named in MCX_MODS (comma-separated; "all", or "rewrites" for every
+// rewritten game class).
 class Mod {
 public:
     Mod(const char* name, const char* description);

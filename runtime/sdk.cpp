@@ -73,7 +73,8 @@ void reportCheck(const Mod& mod, const char* what, bool same, const std::string&
 
 Mod::Mod(const char* name, const char* description) : name(name), description(description) { mods().push_back(this); }
 bool Mod::enabled() const {
-    return std::strcmp(name, "core") == 0 || requested().count("all") || requested().count(name);
+    return std::strcmp(name, "core") == 0 || requested().count("all") || requested().count(name) ||
+           (requested().count("rewrites") && std::strncmp(name, "rewrite_", 8) == 0);   // every rewritten class
 }
 double Mod::option(const char* key, double fallback) const {
     std::string variable = std::string("MCX_MOD_") + name + "_" + key;

@@ -34,6 +34,60 @@ def parse_params(text):
     return out
 
 
+class Binder:
+    """Finds the virtual slot and the address of a class's own implementation of a method."""
+
+    def __init__(self, declared_bases):
+        self.declared = declared_bases
+        self.h = Hierarchy()
+        self.image = open(os.path.join(WORK, 'default_tu75.exe'), 'rb').read()
+        self.vtable = {}
+        for line in open(os.path.join(WORK, 'rtti_classes.tsv')):
+            p = line.rstrip('\n').split('\t')
+            if p[0] != 'class' and p[3] == '0': self.vtable[p[0]] = int(p[2], 16)
+        self.slot_rows = {}                            # (class, name) -> slot
+        for line in open(os.path.join(ROOT, 'symbols', 'tu75_vslots.tsv')):
+            p = line.rstrip('\n').split('\t')
+            if not line.startswith('#') and len(p) >= 3 and p[1].isdigit(): self.slot_rows[p[0], p[2]] = int(p[1])
+        self.by_name = {}
+        for name, address, _ in functions():
+            self.by_name.setdefault(name, []).append(address.upper())
+
+    def chain(self, c):
+        out = []
+        while c and c not in out:
+            out.append(c)
+            c = self.declared[c] if c in self.declared else self.h.base.get(c)
+        return out
+
+    def slot_of(self, cls, method):
+        """(introducing class, slot) when the name is a virtual method of cls, else None; ValueError if unclear"""
+        found = {(c, self.slot_rows[c, method]) for c in self.chain(cls) if (c, method) in self.slot_rows}
+        if len(found) > 1: raise ValueError(f'{cls}::{method} could be several slots {sorted(found)}')
+        return found.pop() if found else None
+
+    def entry(self, cls, slot):
+        base = self.vtable.get(cls)
+        if base is None: raise ValueError(f'{cls} has no vtable')
+        return f'{struct.unpack_from(">I", self.image, base - 0x82000000 + 4 * slot)[0]:08X}'
+
+    def resolve(self, cls, method, comment):
+        """-> (slot or None, introducing class or None, address of cls's own implementation)"""
+        slot = int(comment) if comment else None
+        introducer = cls if comment else None
+        if slot is None:
+            try:
+                found = self.slot_of(cls, method)
+            except ValueError as e:
+                raise SystemExit(f'{e}; add // slot N')
+            if found: introducer, slot = found
+        if slot is not None:
+            return slot, introducer, self.entry(cls, slot)
+        found = self.by_name.get(f'{cls}::{method}', [])
+        if len(found) != 1: raise SystemExit(f'{cls}::{method}: {len(found)} functions with that name in the game')
+        return None, None, found[0]
+
+
 def main():
     game, output = sys.argv[1], sys.argv[2]
     headers = sorted(glob.glob(os.path.join(game, '**', '*.h'), recursive=True))
@@ -50,43 +104,8 @@ def main():
             methods = [(r.group(1).strip(), r.group(2), parse_params(r.group(3)), r.group(4)) for r in METHOD.finditer(m.group(3))]
             classes[m.group(1)] = (m.group(2), methods, os.path.relpath(header, game))
 
-    h = Hierarchy()
-    image = open(os.path.join(WORK, 'default_tu75.exe'), 'rb').read()
-    vtable = {}
-    for line in open(os.path.join(WORK, 'rtti_classes.tsv')):
-        p = line.rstrip('\n').split('\t')
-        if p[0] != 'class' and p[3] == '0': vtable[p[0]] = int(p[2], 16)
-    slot_rows = {}                                 # (class, name) -> slot
-    for line in open(os.path.join(ROOT, 'symbols', 'tu75_vslots.tsv')):
-        p = line.rstrip('\n').split('\t')
-        if not line.startswith('#') and len(p) >= 3 and p[1].isdigit(): slot_rows[p[0], p[2]] = int(p[1])
-    by_name = {}
-    for name, address, _ in functions():
-        by_name.setdefault(name, []).append(address.upper())
-
-    def chain(c):
-        out = []
-        while c and c not in out:
-            out.append(c); c = classes[c][0] if c in classes else h.base.get(c)
-        return out
-
-    def resolve(cls, method, comment):
-        """-> (slot or None, introducing class or None, address of cls's own implementation)"""
-        slot = int(comment) if comment else None
-        introducer = cls if comment else None
-        if slot is None:
-            found = {(c, slot_rows[c, method]) for c in chain(cls) if (c, method) in slot_rows}
-            if len(found) > 1:
-                raise SystemExit(f'{cls}::{method} could be several slots {sorted(found)}; add // slot N')
-            if found: introducer, slot = found.pop()
-        if slot is not None:
-            base = vtable.get(cls)
-            if base is None: raise SystemExit(f'{cls} has no vtable')
-            return slot, introducer, f'{struct.unpack_from(">I", image, base - 0x82000000 + 4 * slot)[0]:08X}'
-        found = by_name.get(f'{cls}::{method}', [])
-        if len(found) != 1: raise SystemExit(f'{cls}::{method}: {len(found)} functions with that name in the game')
-        return None, None, found[0]
-
+    binder = Binder({c: v[0] for c, v in classes.items()})
+    resolve = binder.resolve
     out = ['// Generated by tools/bind/bind.py from the class headers in work/game. Do not edit.', '#include <mcx/sdk.h>']
     out += [f'#include "{info[2]}"' for info in classes.values()] if False else [f'#include "{os.path.relpath(p, game)}"' for p in headers]
     out += ['', 'using namespace mcx;', '']
