@@ -149,6 +149,13 @@ template <class R, class T, class... A> R vcall(T* object, int slot, A... args) 
     return abi::invoke<R>(gameFunction(function), object, args...);
 }
 
+// The same for a method that returns a structure: the game passes the address of the result before the object.
+template <class R, class T, class First, class... A> R vcallResultFirst(T* object, int slot, First first, A... args) {
+    uint32_t vtable = *reinterpret_cast<be<uint32_t>*>(object);
+    uint32_t function = *fromAddress<be<uint32_t>>(vtable + slot * 4);
+    return abi::invoke<R>(gameFunction(function), first, object, args...);
+}
+
 // A global variable of the game holding a pointer to an object (the registries).
 template <class T, uint32_t Address> struct Global {
     static constexpr uint32_t address = Address;

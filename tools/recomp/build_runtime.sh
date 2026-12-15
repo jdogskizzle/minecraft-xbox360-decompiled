@@ -51,7 +51,7 @@ stb="$root/third_party/stb"
 # SDK headers that follow from the symbol database (function addresses, block/item registries)
 python3 "$root/tools/sdk/gen.py" "$root/symbols/tu75.tsv" "$out/gen"
 # the glue between the rewritten game source (work/game) and the running game
-[ -d "$work/game" ] && python3 -I "$root/tools/bind/bind.py" "$work/game" "$out/gen/game/glue.cpp"
+[ -d "$work/game" ] && python3 -I "$root/tools/bind/bind.py" "$work/game" "$out/gen/game/glue.cpp" "$out/gen/game_src"
 # objects of removed sources must not stay in the link
 rm -f "$obj"/runtime/*.o "$obj"/mods/*.o "$obj"/game/*.o
 rt=(-I "$root/sdk/include" -I "$root/runtime" -I "$xr/XenonUtils" -I "$stb" -I "$out/gen" -g ${harness[*]:-})
@@ -69,6 +69,6 @@ run_guarded "docker kill mcx-link-$$" docker run --rm --name "mcx-link-$$" --cpu
     for f in '$root'/mods/*.cpp; do ${cxx[*]} ${rt[*]} -c \$f -o $o/mods/\$(basename \$f .cpp).o; done
     # the game's rewritten source, kept in the work directory (local only): work/game/<system>/*.cpp
     mkdir -p $o/game
-    for f in '$work'/game/*/*.cpp gen/game/glue.cpp; do [ -e \$f ] || continue; ${cxx[*]} ${rt[*]} -I '$work'/game -c \$f -o $o/game/\$(basename \$(dirname \$f))_\$(basename \$f .cpp).o; done
+    for f in gen/game_src/*/*.cpp gen/game/glue.cpp; do [ -e \$f ] || continue; ${cxx[*]} ${rt[*]} -I gen/game_src -c \$f -o $o/game/\$(basename \$(dirname \$f))_\$(basename \$f .cpp).o; done
     clang++ -fuse-ld=lld $o/*.o $o/runtime/*.o $o/mods/*.o $o/game/*.o '$xr/build/XenonUtils/libXenonUtils.a' -lvulkan -lSDL3 -lpthread -o $binary
     ls -la $binary"

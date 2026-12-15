@@ -59,14 +59,14 @@ void requireInitialised(uint32_t address) { needed().push_back(address); }
 void declareData(uint32_t accessorGlobal, uint32_t itemVtable, bool flag) { items().push_back({accessorGlobal, itemVtable, flag}); if (!defaultItemVtable) defaultItemVtable = itemVtable; }
 void add(Case c) { cases().push_back(std::move(c)); }
 
-Sandbox::~Sandbox() { for (uint32_t b : block) if (b) mcx::free(b); }
+Sandbox::~Sandbox() { if (block[0]) mcx::free(block[0]); }
 
 bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
     if (!noop) return false;
     uint64_t seed = rng.next();
-    for (int copy = 0; copy < 2; copy++) {
+    for (int copy = 0; copy < 1; copy++) {
         Rng r{seed * 2 + 1};
-        uint32_t block = sandbox.block[copy] = alloc(BLOCK, 0x10000);   // same low 16 bits in both copies: callees may truncate a returned pointer
+        uint32_t block = sandbox.block[0] = alloc(BLOCK, 0x10000);
         scramble(block, BLOCK, r);
         store32(block + OBJECT, vtable);
         // the world: only whether this is a client matters so far
@@ -90,20 +90,25 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
         // an object that mocked calls can return: its vtable's every entry is a function that does nothing
         store32(block + MOCK, block + MOCK_VTABLE);
         for (uint32_t i = 0; i < 0x100; i++) store32(block + MOCK_VTABLE + 4 * i, noop);
-        sandbox.object[copy] = block + OBJECT;
+        sandbox.object[0] = sandbox.object[1] = block + OBJECT;
+        sandbox.block[1] = block;
+        sandbox.initial.assign(ptr(block), ptr(block) + BLOCK);
     }
     return true;
 }
 
+void between(Sandbox& sandbox) {
+    sandbox.afterGame.assign(ptr(sandbox.block[0]), ptr(sandbox.block[0]) + BLOCK);
+    std::memcpy(ptr(sandbox.block[0]), sandbox.initial.data(), BLOCK);
+}
+
 std::string differences(const Sandbox& sandbox) {
-    // addresses inside the copy's own block are made relative so that the two copies compare equal
-    auto word = [&](int copy, uint32_t offset) {
-        uint32_t v = load32(sandbox.block[copy] + offset);
-        return (v >= sandbox.block[copy] && v < sandbox.block[copy] + BLOCK) ? v - sandbox.block[copy] : v;
-    };
+    if (sandbox.afterGame.empty()) return "";
+    const uint8_t* game = sandbox.afterGame.data();
+    const uint8_t* rewrite = ptr(sandbox.block[0]);
+    auto word = [](const uint8_t* at) { uint32_t v; std::memcpy(&v, at, 4); return __builtin_bswap32(v); };
     for (uint32_t o = 0; o < BLOCK; o += 4) {
-        if (load32(sandbox.block[0] + o) == load32(sandbox.block[1] + o)) continue;   // untouched, or the same value
-        uint32_t a = word(0, o), b = word(1, o);
+        uint32_t a = word(game + o), b = word(rewrite + o);
         if (a == b) continue;
         // two allocations the code made for itself can't have the same address: the same size will do
         uint32_t baseA, sizeA, baseB, sizeB;
@@ -194,6 +199,12 @@ bool mockCall(const char* function, PPCContext& ctx, uint8_t*) {
     // the canned answer depends on the seed, the position and the callee: the same for the game's code and the rewrite
     uint64_t h = (m.seed ^ (m.calls.size() * 0x9E3779B97F4A7C15ull) ^ address) * 0xBF58476D1CE4E5B9ull;
     h ^= h >> 31;
+    // A first argument that points into the stack is probably a result the callee fills in (a shared_ptr, a string):
+    // give it a value, the same one for both sides, instead of whatever the stack held.
+    if (ctx.r3.u32 >= m.stackLow && ctx.r3.u32 < m.stackHigh) {
+        store32(ctx.r3.u32, 0);
+        store32(ctx.r3.u32 + 4, (h >> 32) & 1 ? m.object : 0);
+    }
     switch (h & 3) {
         case 0: ctx.r3.u64 = 0; break;
         case 1: case 2: ctx.r3.u64 = 1; break;       // 0 and 1 only: the callee may return a bool, which the game never sees as anything else

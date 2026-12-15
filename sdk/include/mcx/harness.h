@@ -8,6 +8,7 @@
 #include <mcx/sdk.h>
 #include <cstring>
 #include <functional>
+#include <vector>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -20,12 +21,15 @@ struct Rng {
     float real(float lo, float hi) { return lo + (hi - lo) * (next() / 2147483648.0f); }
 };
 
-// Two identical copies of one object, each with its own world and synched values (fixtures).
+// One object with its own world and synched values (fixtures). The game's code runs on it first; then the
+// memory is put back as it was, and the rewrite runs on the same object at the same addresses.
 struct Sandbox {
-    uint32_t block[2];        // guest address of each copy's memory
-    uint32_t object[2];       // the object inside it
+    uint32_t block[2] = {0, 0};        // guest address of the memory (both entries are the same block)
+    uint32_t object[2] = {0, 0};       // the object inside it
+    std::vector<uint8_t> initial, afterGame;
     ~Sandbox();
 };
+void between(Sandbox& sandbox);        // keeps what the game's code left, and restores the memory it started from
 bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng);
 uint32_t argumentObject(const Sandbox& sandbox, int copy);   // an artificial object for a pointer argument (one per copy)
 // The first difference between the two copies' memory ("" when identical)
@@ -112,10 +116,12 @@ void addMethod(const char* name, uint32_t vtable, int slot, Function<Address, R(
         if constexpr (std::is_void_v<R>) {
             ok = guarded([&] { Switch s(gameCalls, mocked); std::apply([&](A... x) { game.original(original, x...); }, gameArgs); });
             if (!ok) { detail = "the game's code faulted at " + where(); return Verdict::Fault; }
+            between(sandbox);
             ok = guarded([&] { Switch s(rewriteCalls, mocked); abi::OverrideScope scope(slot >= 0 ? rewritten : nullptr, slot); std::apply([&](A... x) { (rewritten->*rewrite)(x...); }, rewriteArgs); });
         } else {
             ok = guarded([&] { Switch s(gameCalls, mocked); a = std::apply([&](A... x) { return game.original(original, x...); }, gameArgs); });
             if (!ok) { detail = "the game's code faulted at " + where(); return Verdict::Fault; }
+            between(sandbox);
             ok = guarded([&] { Switch s(rewriteCalls, mocked); abi::OverrideScope scope(slot >= 0 ? rewritten : nullptr, slot); b = std::apply([&](A... x) { return (rewritten->*rewrite)(x...); }, rewriteArgs); });
             if (ok && !same(a, b)) returned = "returned " + show(a) + " in the game, " + show(b) + " in the rewrite";
         }
