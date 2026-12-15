@@ -2350,3 +2350,260 @@ address	kind	name	signature	comment	flags
 82A2B588	func	CPlatformNetworkManagerXbox::SystemFlagReset		read from the code (medium confidence); class seen at run time
 82A2B860	func	CPlatformNetworkManagerXbox::SearchForGames		read from the code (medium confidence); class seen at run time
 82A2C8F0	func	CPlatformNetworkManagerXbox::TickSearch		read from the code (high confidence); class seen at run time
+827FBB20	func	AbstractTexturePack::loadDefaultColourTable		read from the code (high confidence); class seen at run time
+8280FFE8	func	AbstractTexturePack::loadDefaultHTMLColourTable		read from the code (medium confidence); class seen at run time
+82846C78	func	BedModel::render		read from the code (high confidence); class seen at run time
+82847C18	func	BoatModel::makePaddle		read from the code (high confidence); class seen at run time
+8284A1A0	func	ChestModel::render		read from the code (high confidence); class seen at run time
+82850288	func	CompassAtlasSprite::updateFromPosition		read from the code (medium confidence); class seen at run time
+828A7598	func	EndermanModel::createParts		read from the code (medium confidence); class seen at run time
+828B09D8	func	CreeperModel::createParts		read from the code (medium confidence); class seen at run time
+828B7AD8	func	DrownedModel::createParts		read from the code (medium confidence); class seen at run time
+828CA488	func	HumanoidModel::createModelPart		read from the code (medium confidence); class seen at run time
+828CA5C0	func	HumanoidModel::isPartHidden		read from the code (medium confidence); class seen at run time
+828CAA38	func	SkeletonModel::getArm		read from the code (high confidence); class seen at run time
+828DA620	func	HumanoidModel::render		read from the code (high confidence); class seen at run time
+828DB188	func	ItemEntityRenderer::renderItemBillboard		read from the code (medium confidence); class seen at run time
+828E4FF8	func	ItemFrameRenderer::drawItem		read from the code (high confidence); class seen at run time
+828EA2A0	func	HumanoidModel::_init		read from the code (medium confidence); class seen at run time
+828EB8B0	func	ItemFrameRenderer::registerTerrainTextures		read from the code (medium confidence); class seen at run time
+828F9B08	func	ItemRenderer::fillRect		read from the code (high confidence); class seen at run time
+828FBF98	func	LivingEntityRenderer::setupScale		read from the code (high confidence); class seen at run time
+82905908	func	LivingEntityRenderer::setupOverlayColor		read from the code (high confidence); class seen at run time
+82910E90	func	ItemRenderer::renderStatic		read from the code (medium confidence); class seen at run time
+829180C0	func	ItemRenderer::renderGuiItem		read from the code (high confidence); class seen at run time
+829181F8	func	ItemRenderer::renderAndDecorateItem		read from the code (medium confidence); class seen at run time
+8291A6F0	func	LivingEntityRenderer::addLayer		read from the code (high confidence); class seen at run time
+8292ED08	func	ItemRenderer::renderGuiItemDecorations		read from the code (high confidence); class seen at run time
+8292FA68	func	LlamaSpitModel::createParts		read from the code (medium confidence); class seen at run time
+8293B548	func	Model::setMapTex		read from the code (medium confidence); class seen at run time
+82953120	func	Particle::_init		read from the code (medium confidence); class seen at run time
+82953940	func	Particle::remove		read from the code (medium confidence); class seen at run time
+82954778	func	PlayerModel::copyOverlayPartPoses		read from the code (medium confidence); class seen at run time
+82954E20	func	PlayerRenderer::addLayers		read from the code (high confidence); class seen at run time
+82955968	func	RedDustParticle::_init		read from the code (medium confidence); class seen at run time
+8295B5D0	func	PaintingRenderer::setBrightness		read from the code (high confidence); class seen at run time
+8295CB18	func	PlayerRenderer::setModelProperties		read from the code (high confidence); class seen at run time
+82960690	func	PaintingRenderer::renderPainting		read from the code (high confidence); class seen at run time
+82961E00	func	PlayerRenderer::showAdditionalSkinParts		read from the code (medium confidence); class seen at run time
+82968F50	func	PlayerRenderer::renderRightHand		read from the code (high confidence); class seen at run time
+82971C28	func	PhantomModel::createParts		read from the code (medium confidence); class seen at run time
+82972ED0	func	PigZombieModel::createParts		read from the code (medium confidence); class seen at run time
+829A2540	func	SignModel::render		read from the code (high confidence); class seen at run time
+829A4D40	func	TerrainParticle::multiplyColor		read from the code (high confidence); class seen at run time
+829A6138	func	TerrainParticle::init		read from the code (high confidence); class seen at run time
+829A61E0	func	TerrainParticle::init		read from the code (high confidence); class seen at run time
+829A71B0	func	TextureAtlasSprite::uploadInterpolatedFrame		read from the code (high confidence); class seen at run time
+829A81F8	func	SheepRenderer::setWoolColor		read from the code (high confidence); class seen at run time
+829AE4B8	func	SkeletonHeadModel::createParts		read from the code (medium confidence); class seen at run time
+829AE6C8	func	SkeletonModel::createParts		read from the code (medium confidence); class seen at run time
+829AFF08	func	SpiderModel::createParts		read from the code (medium confidence); class seen at run time
+829B2700	func	TextureAtlasSprite::init		read from the code (medium confidence); class seen at run time
+829B4990	func	TextureAtlasSprite::loadAnimationFrames		read from the code (high confidence); class seen at run time
+829CAFD0	func	VillagerZombieModel::createParts		read from the code (medium confidence); class seen at run time
+829D8268	func	VexModel::createParts		read from the code (medium confidence); class seen at run time
+829D92C0	func	VillagerModel::createParts		read from the code (medium confidence); class seen at run time
+821E2ED0	func	AmphibiousNodeEvaluator::getFloorLevel		read from the code (medium confidence); class seen at run time
+821E8368	func	AmphibiousNodeEvaluator::getLandNode		read from the code (high confidence); class seen at run time
+82302A60	func	DoorInteractGoal::getDoorBlock		read from the code (medium confidence); class seen at run time
+823043B0	func	EatBlockGoal::getEatAnimationTick		read from the code (medium confidence); class seen at run time
+82326650	func	PathNavigation::getNodeEvaluator		read from the code (high confidence); class seen at run time
+82347F38	func	FindMountGoal::getMountReachDistanceSqr		read from the code (medium confidence); class seen at run time
+82383238	func	FlyingPathNavigation::setCanOpenDoors		read from the code (medium confidence); class seen at run time
+8238C9D0	func	GroundPathNavigation::canWalkAbove		read from the code (high confidence); class seen at run time
+8238CB70	func	GroundPathNavigation::setCanOpenDoors		read from the code (high confidence); class seen at run time
+8238CB88	func	GroundPathNavigation::canPassDoors		read from the code (medium confidence); class seen at run time
+8238CB90	func	GroundPathNavigation::setCanFloat		read from the code (high confidence); class seen at run time
+8238CBB0	func	GroundPathNavigation::setAvoidSun		read from the code (medium confidence); class seen at run time
+82390B98	func	GroundPathNavigation::getSurfaceY		read from the code (high confidence); class seen at run time
+82390CF8	func	GroundPathNavigation::canWalkOn		read from the code (high confidence); class seen at run time
+823B5EB0	func	HarvestFarmBlockGoal::canUse		read from the code (high confidence); class seen at run time
+823BA8A0	func	DolphinJumpGoal::isJumpPathClear		read from the code (medium confidence); class seen at run time
+823C4868	func	HarvestFarmBlockGoal::findSeedSlot		read from the code (high confidence); class seen at run time
+82457A20	func	MoveToBlockGoal::isReachedTarget		read from the code (high confidence); class seen at run time
+82457A28	func	MoveToBlockGoal::findNearestBlock		read from the code (high confidence); class seen at run time
+82461758	func	WalkNodeEvaluator::setCanPassDoors		read from the code (high confidence); class seen at run time
+82461760	func	WalkNodeEvaluator::setCanOpenDoors		read from the code (high confidence); class seen at run time
+82461768	func	WalkNodeEvaluator::setCanFloat		read from the code (high confidence); class seen at run time
+82461780	func	WalkNodeEvaluator::canPassDoors		read from the code (high confidence); class seen at run time
+82461788	func	WalkNodeEvaluator::canOpenDoors		read from the code (high confidence); class seen at run time
+82461790	func	WalkNodeEvaluator::canFloat		read from the code (high confidence); class seen at run time
+82488690	func	MoveThroughVillageGoal::updateVisited		read from the code (high confidence); class seen at run time
+824A0E40	func	PathNavigation::setSpeedModifier		read from the code (medium confidence); class seen at run time
+824A0E88	func	PathNavigation::recomputePath		read from the code (high confidence); class seen at run time
+824A1038	func	PathNavigation::getPath		read from the code (high confidence); class seen at run time
+824A1048	func	PathNavigation::isDone		read from the code (high confidence); class seen at run time
+824A1078	func	PathNavigation::stop		read from the code (medium confidence); class seen at run time
+824A10D8	func	PathNavigation::isInLiquid		read from the code (high confidence); class seen at run time
+824A11A0	func	PathNavigation::setLevel		read from the code (medium confidence); class seen at run time
+824A8330	func	PathNavigation::doStuckDetection		read from the code (high confidence); class seen at run time
+824FEE38	func	RandomSwimmingGoal::getSwimHeightRange		read from the code (medium confidence); class seen at run time
+824FF258	func	RangedBowAttackGoal::setMinAttackInterval		read from the code (medium confidence); class seen at run time
+825142D0	func	RiverFollowingGoal::updateHeading		read from the code (medium confidence); class seen at run time
+82558388	func	SitGoal::wantToSit		read from the code (high confidence); class seen at run time
+825ADB38	func	SwimNodeEvaluator::getBlockPathType		read from the code (medium confidence); class seen at run time
+825AE7A8	func	TemptGoal::shouldFollowItem		read from the code (high confidence); class seen at run time
+825B0200	func	SwimNodeEvaluator::isFree		read from the code (high confidence); class seen at run time
+825B16B8	func	SwimNodeEvaluator::getWaterNode		read from the code (high confidence); class seen at run time
+825C55D8	func	SwimWithMobGoal::findMobToSwimWith		read from the code (medium confidence); class seen at run time
+825D4B00	func	WalkNodeEvaluator::getBlockPathType		read from the code (high confidence); class seen at run time
+825D4B78	func	WalkNodeEvaluator::checkNeighbourBlocks		read from the code (high confidence); class seen at run time
+825DC818	func	WalkNodeEvaluator::getLandNode		read from the code (high confidence); class seen at run time
+825DCDC8	func	WalkNodeEvaluator::getBlockPathTypeRaw		read from the code (high confidence); class seen at run time
+821E44B0	func	BannerItem::makeBanner		read from the code (high confidence); class seen at run time
+821E5120	func	RailShape::getData		read from the code (medium confidence); class seen at run time
+8223FCD0	func	BlockPos::above		read from the code (high confidence); class seen at run time
+8223FD50	func	BlockPos::north		read from the code (high confidence); class seen at run time
+8223FD90	func	BlockPos::south		read from the code (high confidence); class seen at run time
+8223FDD0	func	BlockPos::west		read from the code (high confidence); class seen at run time
+8223FE10	func	BlockPos::east		read from the code (high confidence); class seen at run time
+82300998	func	Direction::get3DDataValue		read from the code (high confidence); class seen at run time
+823009A0	func	Direction::get2DDataValue		read from the code (medium confidence); class seen at run time
+823009B8	func	Direction::getClockWise		read from the code (high confidence); class seen at run time
+82300BE8	func	Direction::getCounterClockWise		read from the code (high confidence); class seen at run time
+82303ED0	func	DyeColor::getId		read from the code (high confidence); class seen at run time
+82303ED8	func	DyeColor::getDyeData		read from the code (medium confidence); class seen at run time
+82306A78	func	Direction::getOpposite		read from the code (high confidence); class seen at run time
+8231DE50	func	EnchantmentHelper::getItemEnchantmentLevel		read from the code (high confidence); class seen at run time
+82320C68	func	EnchantmentHelper::getEnchantmentLevel		read from the code (high confidence); class seen at run time
+8237B740	func	RidingSelector::~RidingSelector		read from the code (medium confidence); class seen at run time
+82403330	func	ButtonBlock::getDataFromDirection		read from the code (medium confidence); class seen at run time
+82410D98	func	LogBlock::getDirectionAxis		read from the code (medium confidence); class seen at run time
+825360B0	func	ShulkerBoxBlock::getBlockByColor		read from the code (high confidence); class seen at run time
+82541DB0	func	ShapedRecipe::matches		read from the code (high confidence); class seen at run time
+82705010	func	LevelGenerationOptions::getSrc		read from the code (medium confidence); class seen at run time
+82705040	func	LevelGenerationOptions::isTutorial		read from the code (medium confidence); class seen at run time
+8270B750	func	LevelGenerationOptions::isFeatureChunk		read from the code (high confidence); class seen at run time
+82711F50	func	LevelGenerationOptions::getString		read from the code (high confidence); class seen at run time
+827121A8	func	LevelGenerationOptions::getWorldName		read from the code (medium confidence); class seen at run time
+82712518	func	LevelGenerationOptions::setNameWithoutExtension		read from the code (medium confidence); class seen at run time
+82714478	func	AddItemRuleDefinition::addItemToContainer		read from the code (medium confidence); class seen at run time
+82723B60	func	LevelGenerationOptions::loadSchematicFile		read from the code (high confidence); class seen at run time
+828D2DA8	func	MultiPlayerGameMode::hasInfiniteItems		read from the code (medium confidence); class seen at run time
+828FA320	func	LevelRenderer::createStars		read from the code (high confidence); class seen at run time
+828FB758	func	LevelRenderer::calculateParticleLevel		read from the code (high confidence); class seen at run time
+828FBA28	func	LevelRenderer::setGlobalChunkFlags		read from the code (high confidence); class seen at run time
+828FBAD8	func	LevelRenderer::setGlobalChunkFlag		read from the code (high confidence); class seen at run time
+828FBB78	func	LevelRenderer::clearGlobalChunkFlag		read from the code (high confidence); class seen at run time
+828FBC18	func	LevelRenderer::getGlobalChunkFlag		read from the code (high confidence); class seen at run time
+828FBCC8	func	LevelRenderer::incGlobalChunkRefCount		read from the code (high confidence); class seen at run time
+828FBD68	func	LevelRenderer::decGlobalChunkRefCount		read from the code (high confidence); class seen at run time
+828FEE30	func	MultiPlayerGameMode::getPickRange		read from the code (high confidence); class seen at run time
+82903890	func	MultiPlayerGameMode::isTutorialEnabled		read from the code (medium confidence); class seen at run time
+82903F58	func	LevelRenderer::resortChunks		read from the code (high confidence); class seen at run time
+82904178	func	LevelRenderer::renderAdvancedClouds		read from the code (high confidence); class seen at run time
+82904EF0	func	LevelRenderer::setBlocksDirty		read from the code (high confidence); class seen at run time
+829050E8	func	LevelRenderer::cull		read from the code (high confidence); class seen at run time
+82907930	func	MultiPlayerGameMode::setLocalMode		read from the code (high confidence); class seen at run time
+82907950	func	MultiPlayerGameMode::isInputAllowed		read from the code (high confidence); class seen at run time
+82907BD0	func	MultiPlayerGameMode::getTutorial		read from the code (medium confidence); class seen at run time
+8290B728	func	LevelRenderer::renderHitOutline		read from the code (high confidence); class seen at run time
+8290D258	func	MultiPlayerGameMode::sameDestroyTarget		read from the code (high confidence); class seen at run time
+8290E700	func	LevelRenderer::renderClouds		read from the code (high confidence); class seen at run time
+82911B20	func	LevelRenderer::shouldRenderEntity		read from the code (medium confidence); class seen at run time
+82911C78	func	LevelRenderer::renderDestroyAnimation		read from the code (high confidence); class seen at run time
+829124C0	func	LevelRenderer::upgradeBlockEntityRemoveStages		read from the code (medium confidence); class seen at run time
+829170F8	func	MultiPlayerGameMode::destroyBlock		read from the code (high confidence); class seen at run time
+82918500	func	LevelRenderer::tick		read from the code (high confidence); class seen at run time
+829185C0	func	LevelRenderer::renderSky		read from the code (high confidence); class seen at run time
+82919010	func	LevelRenderer::updateDirtyChunks		read from the code (high confidence); class seen at run time
+82919650	func	LevelRenderer::addParticleInternal		read from the code (high confidence); class seen at run time
+8291DDA0	func	MultiPlayerGameMode::stopDestroyBlock		read from the code (high confidence); class seen at run time
+8291DE88	func	MultiPlayerGameMode::ensureHasSentCarriedItem		read from the code (high confidence); class seen at run time
+82922EB0	func	LevelRenderer::renderChunks		read from the code (high confidence); class seen at run time
+82929ED8	func	MultiPlayerGameMode::continueDestroyBlock		read from the code (high confidence); class seen at run time
+8292A3B8	func	MultiPlayerGameMode::useItemOn		read from the code (high confidence); class seen at run time
+8292C338	func	LevelRenderer::render		read from the code (high confidence); class seen at run time
+8292F988	func	LevelRenderer::setupBreakingTextureSprites		read from the code (high confidence); class seen at run time
+829329A0	func	LevelRenderer::allChanged		read from the code (high confidence); class seen at run time
+829378E8	func	LevelRenderer::createCloudMesh		read from the code (high confidence); class seen at run time
+82946240	func	LevelRenderer::setLevel		read from the code (high confidence); class seen at run time
+829464E8	func	LevelRenderer::renderEntities		read from the code (high confidence); class seen at run time
+82958A00	func	ServerPlayerGameMode::abortDestroyBlock		read from the code (high confidence); class seen at run time
+82964CB8	func	ServerPlayerGameMode::removeBlock		read from the code (medium confidence); class seen at run time
+8297AF68	func	ServerPlayerGameMode::destroyBlock		read from the code (high confidence); class seen at run time
+8297EC98	func	ServerPlayerGameMode::stopDestroyBlock		read from the code (medium confidence); class seen at run time
+821E65D0	func	free		only forwards to 82B8FCC0
+82224008	func	RtlEnterCriticalSection		only forwards to 82C0AA7C
+8222D668	func	AbstractHorse::~AbstractHorse_deleting		only forwards to 8222D670
+822C6C60	func	BlockEntity::setChanged		only forwards to 822490B0
+822C6C68	func	CauldronBlockEntity::destructor		only forwards to 822C7510
+822F9E18	func	ComparatorBlock::scalarDeletingDestructor		only forwards to 822F9E20
+822F9F88	func	DataInputStream::read		only forwards to 822D2100
+822F9F90	func	DataInputStream::readBuffer		only forwards to 822D2118
+822F9F98	func	DataInputStream::readRange		only forwards to 822D2150
+822F9FA0	func	DataInputStream::destructor		only forwards to 822F9F30
+822FBB40	func	Container::Container		only forwards to 822FBC90
+82326360	func	Zombie::isArmsRaised		only forwards to 825EA128
+82326368	func	Drowned::~Drowned_deleting		only forwards to 82326600
+82326370	func	DataOutputStream::write		only forwards to 822FDDA0
+82326378	func	DataOutputStream::writeBuffer		only forwards to 822FDE00
+82326380	func	DataOutputStream::writeRange		only forwards to 822FDE78
+82326388	func	DataOutputStream::destructor		only forwards to 82326390
+823273A8	func	Drowned::setArmsRaised		only forwards to 8230F540
+82329168	func	AbstractHorse::~AbstractHorse_deleting		only forwards to 8222D670
+82329C28	func	Container::Container		only forwards to 82329D28
+8232DE60	func	DirectoryLevelStorage::~DirectoryLevelStorage_deleting		only forwards to 8232DE68
+8237E780	func	LivingEntity::getMaxHealth		only forwards to 82404C58
+8237E788	func	EnderDragon::~EnderDragon_deleting		only forwards to 8237F1B8
+8237E790	func	LivingEntity::getHealth		only forwards to 824166E0
+82383248	func	WalkNodeEvaluator::setCanPassDoors		only forwards to 82461758
+82383258	func	WalkNodeEvaluator::setCanFloat		only forwards to 82461768
+8238CB80	func	WalkNodeEvaluator::setCanPassDoors		only forwards to 82461758
+823C5B18	func	HopperBlockEntity::inventoryEmpty		only forwards to 823C5A88
+823F7F18	func	IllusionIllager::~IllusionIllager_deleting		only forwards to 823F7F20
+823F9928	func	BlockEntity::getLevel		only forwards to 82231AF8
+823F99B0	func	HopperBlockEntity::inventoryEmpty		only forwards to 823C5A88
+823F99E0	func	Horse::~Horse_deleting		only forwards to 823FA4E8
+823F99E8	func	Horse::~Horse_deleting		only forwards to 823FA4E8
+8244C1F0	func	McRegionLevelStorage::~McRegionLevelStorage_deleting		only forwards to 8244C330
+8244EA78	func	LlamaSpit::~LlamaSpit_deleting		only forwards to 8244EB18
+8244F7D0	func	Llama::~Llama_deleting		only forwards to 8244F8B0
+8244F7D8	func	Llama::~Llama_deleting		only forwards to 8244F8B0
+8244F7E0	func	Llama::~Llama_deleting		only forwards to 8244F8B0
+82491A00	func	free		only forwards to 82B8FCC0
+824F1A60	func	Parrot::~Parrot_deleting		only forwards to 824F1D20
+824F1A68	func	Ocelot::~Ocelot_deleting		only forwards to 824F1BA8
+824FABB8	func	Container::Container		only forwards to 824FAC78
+8252C6D8	func	Container::Container		only forwards to 8252C810
+82557830	func	free		only forwards to 82B8FCC0
+8255B838	func	free		only forwards to 82B8FCC0
+82596838	func	AbstractSkeleton::~AbstractSkeleton_deleting		only forwards to 825968B8
+82596840	func	ThrowableProjectile::~ThrowableProjectile_deleting		only forwards to 82596960
+82597F88	func	AbstractRotatedItemProjectile::~AbstractRotatedItemProjectile_deleting		only forwards to 82598A48
+82598A38	func	SkeletonHorse::~SkeletonHorse_deleting		only forwards to 82599718
+82598A40	func	SkeletonHorse::~SkeletonHorse_deleting		only forwards to 82599718
+825C9A18	func	TamableAnimal::~TamableAnimal_deleting		only forwards to 825CA0C0
+825CA1C0	func	ThrownTrident::~ThrownTrident_deleting		only forwards to 825CA238
+825CA340	func	TippableArrow::~TippableArrow_deleting		only forwards to 825CABD8
+825CB9E0	func	ThrownEnderpearl::~ThrownEnderpearl_deleting		only forwards to 825CB9E8
+8261D680	func	WitherBoss::~WitherBoss_deleting		only forwards to 8261D808
+8261D7A0	func	Witch::~Witch_deleting		only forwards to 8261D7A8
+8261DE60	func	WitherSkeleton::scalarDeletingDestructor		only forwards to 8261E148
+8261E318	func	Villager::~Villager_deleting		only forwards to 8261EA88
+82625300	func	FJ_BitmapIcon::setTextureName		only forwards to 8268C358
+82645438	func	FJ_FuiNode::gotoAndStop		only forwards to 82623B88
+82645440	func	FJ_FuiNode::gotoAndStop		only forwards to 82623B88
+82645548	func	FJ_FuiNode::gotoAndStop		only forwards to 82623B88
+82645550	func	FJ_FuiNode::gotoAndStop		only forwards to 82623B88
+82645640	func	FJ_FuiNode::gotoAndStop		only forwards to 82623B88
+82645648	func	FJ_FuiNode::gotoAndStop		only forwards to 82623B88
+8265A290	func	FJ_BitmapIcon::setTextureName		only forwards to 8268C358
+8265BD50	func	FJ_FuiNode::getHeight		only forwards to 82622740
+82686A18	func	free		only forwards to 82B8FCC0
+8272F740	func	TextureThemeRuleDefinition::IndexedBlockDef::~IndexedBlockDef_deleting		only forwards to 8272F8C0
+82730350	func	ConsoleGenerateStructure::~ConsoleGenerateStructure_deleting		only forwards to 82730358
+827363A0	func	RtlEnterCriticalSection		only forwards to 82C0AA7C
+827363A8	func	RtlLeaveCriticalSection		only forwards to 82C0AA6C
+827D9040	func	UIScene_GameModeScoreboardMenu::~UIScene_GameModeScoreboardMenu_deleting		only forwards to 827DEAD0
+827E32B0	func	UIControl_List::getItemCount		only forwards to 8277D638
+827E34A8	func	UIControl_List::getItemCount		only forwards to 8277D638
+827E34D8	func	UIControl::setVisible		only forwards to 82735540
+82834580	func	SoundInstance::SoundInstance		only forwards to 828363D0
+82834F18	func	RtlLeaveCriticalSection		only forwards to 82C0AA6C
+828C3228	func	SoundInstance::SoundInstance		only forwards to 828C3288
+828F6EA8	func	SoundInstance::SoundInstance		only forwards to 828F6ED8
+828FEB50	func	free		only forwards to 82B8FCC0
+8294F0C0	func	SoundInstance::SoundInstance		only forwards to 8294F0D0
+829A07A0	func	ServerPlayer::~ServerPlayer_deleting		only forwards to 829A0A20
+829A0E18	func	ServerGamePacketListenerImpl::~ServerGamePacketListenerImpl_deleting		only forwards to 829A1598

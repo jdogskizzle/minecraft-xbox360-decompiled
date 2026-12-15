@@ -44,6 +44,11 @@ GROUPS = {
     'Network': ['CPlatformNetworkManager', 'INetworkPlayer', 'Connection', 'Packet', 'PacketListener',
                 'ClientGamePacketListener', 'ServerGamePacketListener', 'GameModePacket::Data',
                 'ScoreboardPacket::Data', 'Socket::SocketOutputStream'],
+    'Rendering': ['EntityRenderer', 'Model', 'Particle', 'TexturePack', 'TextureAtlasSprite'],
+    'Ai': ['Goal', 'PathNavigation', 'NodeEvaluator'],
+    'Rules': ['Recipe', 'Enchantment', 'GameRuleDefinition', 'GameMode', 'IScoreboardLayout', 'GameMedal',
+              'StringRepresentable', 'Boxed', 'Predicate<std::tr1::shared_ptr<Entity>>', 'LevelListener'],
+    'States': ['Property', 'AbstractBlockState', 'BlockState', 'StateHolder', 'BlockStateDefinition'],
 }
 
 
