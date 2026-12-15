@@ -86,13 +86,18 @@ inline PPCRegister& fpr(PPCContext& c, int i) {
     }
 }
 
-struct Slots { int integer = 0, floating = 0; };
+struct Slots { int integer = 0, floating = 0, integerSlots = 0; };   // integerSlots: bit i set when register slot i holds an integer or pointer
+// Which integer registers (a bit mask) and how many floating-point registers the last SDK call to the game passed (the test harness compares those).
+extern thread_local int lastCallIntegers, lastCallFloats;
 
 template <class T> void put(PPCContext& c, Slots& s, T v) {
     if constexpr (std::is_floating_point_v<T>) fpr(c, s.floating++).f64 = v;
-    else if constexpr (std::is_pointer_v<T>) gpr(c, s.integer).u64 = toAddress(v);
-    else if constexpr (std::is_signed_v<T>) gpr(c, s.integer).u64 = uint64_t(int64_t(v));
-    else gpr(c, s.integer).u64 = uint64_t(v);
+    else {
+        s.integerSlots |= 1 << s.integer;
+        if constexpr (std::is_pointer_v<T>) gpr(c, s.integer).u64 = toAddress(v);
+        else if constexpr (std::is_signed_v<T>) gpr(c, s.integer).u64 = uint64_t(int64_t(v));
+        else gpr(c, s.integer).u64 = uint64_t(v);
+    }
     s.integer++;
 }
 template <class T> T take(PPCContext& c, Slots& s) {
@@ -114,6 +119,7 @@ template <class R, class... A> R invoke(PPCFunc* function, A... args) {
     PPCContext c = require();              // a copy: the caller's registers stay as they are
     [[maybe_unused]] Slots s;
     (put(c, s, args), ...);
+    lastCallIntegers = s.integerSlots; lastCallFloats = s.floating;
     function(c, g_base);
     return result<R>(c);
 }

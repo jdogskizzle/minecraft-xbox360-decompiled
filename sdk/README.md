@@ -53,10 +53,22 @@ compares the return value and every byte either one wrote. It needs no world and
 Each method's runs happen in a forked copy of the process, because the game's code may write through
 garbage pointers; a crash or hang there costs one run.
 
-Each method ends up as one of: identical, different (with the first difference named: `object +0x74C`,
-`synched value +0x15C`, a return value), or needing a real world (the game's own code, such as a call
-to a parent class, faults on an artificial object). Heap pointers compare by block size, since two
-allocations cannot share an address. Methods that take text or pointers are not covered yet.
+Each method runs twice per round: once with the game's own callees running for real, and once with
+every call out of the method mocked. A mocked call is recorded (target address and arguments) and
+answered with a canned value that is the same for the game's code and the rewrite, so the two are
+compared on which functions they call, in which order and with which arguments, as well as on the
+memory they write and what they return. Mocking is what makes parent-class calls such as
+`Monster::tick()` testable on an artificial object. Rewritten methods run for real even then (they
+are tested on their own, and the game's code would otherwise record a call the rewrite does inline).
+Mocking needs the harness build: `MCX_HARNESS_BUILD=1 tools/recomp/build_runtime.sh` (about 6
+minutes; it recompiles the game with a hook at every function entry). Without it only the real
+pass runs.
+
+A method ends up identical, different (the first difference is named: `object +0x74C`,
+`synched value +0x15C`, `call 2 to 0x8234C038, float argument 2: 0.5 in the game, 0.6 in the
+rewrite`, a return value), or "could not run" (the game's code faults even on a mocked object).
+Heap pointers compare by block size, since two allocations cannot share an address. Methods that
+take text or pointers are not covered yet.
 
 An identical result over random inputs is stronger than a play test (it reaches values a game never
 produces), but it is not a proof, and it says nothing about methods that need a world.

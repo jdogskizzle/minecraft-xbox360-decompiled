@@ -74,6 +74,7 @@ void reportCheck(const Mod& mod, const char* what, bool same, const std::string&
 namespace {
 thread_local std::vector<std::pair<const void*, int>> running;
 }
+thread_local int abi::lastCallIntegers = -1, abi::lastCallFloats = -1;
 abi::OverrideScope::OverrideScope(const void* object, int slot) { running.push_back({object, slot}); }
 abi::OverrideScope::~OverrideScope() { running.pop_back(); }
 bool abi::inOverride(const void* object, int slot) {

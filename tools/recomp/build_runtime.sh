@@ -11,6 +11,9 @@ out="$work/recomp"
 # classes of their arguments (tools/trace/); it has its own objects
 o=obj; binary=mcx; trace=()
 [ -n "${MCX_TRACE_BUILD:-}" ] && { o=obj_trace; binary=mcx_trace; trace=(-O1 -include "$root/tools/trace/prologue.h"); }
+# MCX_HARNESS_BUILD=1: mcx_harness, whose recompiled functions can be mocked by the test harness (tools/harness/)
+harness=()
+[ -n "${MCX_HARNESS_BUILD:-}" ] && { o=obj_harness; binary=mcx_harness; trace=(-O1 -include "$root/tools/harness/prologue.h"); harness=(-DMCX_HARNESS_BUILD); }
 obj="$out/$o"; mkdir -p "$obj"
 simde="$root/third_party/XenonRecomp/thirdparty/simde"
 jobs="$(( ${MCX_CPU_QUOTA%\%} / 100 ))"
@@ -51,7 +54,7 @@ python3 "$root/tools/sdk/gen.py" "$root/symbols/tu75.tsv" "$out/gen"
 [ -d "$work/game" ] && python3 -I "$root/tools/bind/bind.py" "$work/game" "$out/gen/game/glue.cpp"
 # objects of removed sources must not stay in the link
 rm -f "$obj"/runtime/*.o "$obj"/mods/*.o "$obj"/game/*.o
-rt=(-I "$root/sdk/include" -I "$root/runtime" -I "$xr/XenonUtils" -I "$stb" -I "$out/gen" -g)
+rt=(-I "$root/sdk/include" -I "$root/runtime" -I "$xr/XenonUtils" -I "$stb" -I "$out/gen" -g ${harness[*]:-})
 run_guarded "docker kill mcx-link-$$" docker run --rm --name "mcx-link-$$" --cpus="$jobs" --memory="$MCX_MEMORY_MAX" -u "$(id -u):$(id -g)" \
     -v "$root:$root" -v "$work:$work" -w "$out" mcx-toolchain sh -c "
     set -e

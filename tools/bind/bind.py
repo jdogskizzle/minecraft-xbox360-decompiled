@@ -147,7 +147,7 @@ def main():
                 hooks += body
                 vt = binder.vtable.get(cls)
                 if vt and 'const char*' not in sig.replace(' *', '*'):
-                    hooks.append(f'static const int harness_{address} = (::mcx::harness::addMethod("{cls}::{name}", 0x{vt:08X}, {fn}, &{cls}::{name}), 0);')
+                    hooks.append(f'static const int harness_{address} = (::mcx::harness::addMethod("{cls}::{name}", 0x{vt:08X}, {slot if slot is not None else -1}, {fn}, &{cls}::{name}), 0);')
                 hooks.append('')
             else:
                 direct = f'constexpr Function<0x{address}, {ret}({cls}*{types})> f{{}}; return f(this{args});'

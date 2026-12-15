@@ -34,10 +34,26 @@ bool guarded(const std::function<void()>& f);
 std::string where();                       // the address of the last fault
 
 enum class Verdict { Same, Different, Fault };
+// mocked: calls out of the method are recorded and answered with canned values instead of running
+// (needs the harness build, MCX_HARNESS_BUILD=1); otherwise the game's code runs for real.
 struct Case {
     std::string name;
-    std::function<Verdict(Rng&, std::string&)> run;
+    std::function<Verdict(Rng&, std::string&, bool mocked)> run;
 };
+
+// The calls one run made while mocking was on: who was called and with what.
+class MockRun {
+public:
+    MockRun(uint32_t entry, bool entered, const Sandbox& sandbox, int copy, uint64_t seed);
+    ~MockRun();
+    void on();        // start answering calls on this thread
+    void off();
+    struct Impl;
+    Impl* impl;
+};
+bool mockingAvailable();
+void registerTransparent(uint32_t address);                  // a rewritten method: runs for real even when mocking
+std::string compareCalls(const MockRun& game, const MockRun& rewrite);
 void add(Case c);
 void requireInitialised(uint32_t address);   // a global the game fills in later (a pointer): the harness waits for it
 void declareData(uint32_t accessorGlobal, uint32_t itemVtable);   // a synched value and the game's item class for its type
@@ -70,33 +86,41 @@ template <class R> std::string show(const R& v) {
 
 // Registers a rewritten method. Methods with parameters that are not numbers are left out for now.
 template <uint32_t Address, class R, class C, class... A>
-void addMethod(const char* name, uint32_t vtable, Function<Address, R(C*, A...)> game, R (C::*rewrite)(A...)) {
+void addMethod(const char* name, uint32_t vtable, int slot, Function<Address, R(C*, A...)> game, R (C::*rewrite)(A...)) {
     if constexpr (!(std::is_arithmetic_v<A> && ...)) return;
-    else add({name, [=](Rng& rng, std::string& detail) -> Verdict {
+    else {
+    registerTransparent(Address);
+    add({name, [=](Rng& rng, std::string& detail, bool mocked) -> Verdict {
         Sandbox sandbox;
         if (!prepare(sandbox, vtable, rng)) return Verdict::Fault;
         std::tuple<A...> args{generate<A>(rng)...};
+        uint64_t mockSeed = rng.next() * 2654435761ull + 1;
+        MockRun gameCalls(Address, false, sandbox, 0, mockSeed), rewriteCalls(0, true, sandbox, 1, mockSeed);
+        struct Switch { MockRun& r; bool active; Switch(MockRun& r, bool a) : r(r), active(a) { if (active) r.on(); } ~Switch() { if (active) r.off(); } };
         C* original = fromAddress<C>(sandbox.object[0]);
         C* rewritten = fromAddress<C>(sandbox.object[1]);
         bool ok;
         std::string returned;
         std::conditional_t<std::is_void_v<R>, int, R> a{}, b{};
         if constexpr (std::is_void_v<R>) {
-            ok = guarded([&] { std::apply([&](A... x) { game.original(original, x...); }, args); });
+            ok = guarded([&] { Switch s(gameCalls, mocked); std::apply([&](A... x) { game.original(original, x...); }, args); });
             if (!ok) { detail = "the game's code faulted at " + where(); return Verdict::Fault; }
-            ok = guarded([&] { std::apply([&](A... x) { (rewritten->*rewrite)(x...); }, args); });
+            ok = guarded([&] { Switch s(rewriteCalls, mocked); abi::OverrideScope scope(slot >= 0 ? rewritten : nullptr, slot); std::apply([&](A... x) { (rewritten->*rewrite)(x...); }, args); });
         } else {
-            ok = guarded([&] { a = std::apply([&](A... x) { return game.original(original, x...); }, args); });
+            ok = guarded([&] { Switch s(gameCalls, mocked); a = std::apply([&](A... x) { return game.original(original, x...); }, args); });
             if (!ok) { detail = "the game's code faulted at " + where(); return Verdict::Fault; }
-            ok = guarded([&] { b = std::apply([&](A... x) { return (rewritten->*rewrite)(x...); }, args); });
+            ok = guarded([&] { Switch s(rewriteCalls, mocked); abi::OverrideScope scope(slot >= 0 ? rewritten : nullptr, slot); b = std::apply([&](A... x) { return (rewritten->*rewrite)(x...); }, args); });
             if (ok && !same(a, b)) returned = "returned " + show(a) + " in the game, " + show(b) + " in the rewrite";
         }
         if (!ok) { detail = "the rewrite faulted at " + where(); return Verdict::Fault; }
         std::string memory = differences(sandbox);
-        if (returned.empty() && memory.empty()) return Verdict::Same;
-        detail = returned.empty() ? memory : memory.empty() ? returned : returned + "; " + memory;
+        std::string calls = mocked ? compareCalls(gameCalls, rewriteCalls) : "";
+        if (returned.empty() && memory.empty() && calls.empty()) return Verdict::Same;
+        for (const std::string& part : {returned, memory, calls})
+            if (!part.empty()) detail += (detail.empty() ? "" : "; ") + part;
         return Verdict::Different;
     }});
+    }
 }
 
 } // namespace mcx::harness

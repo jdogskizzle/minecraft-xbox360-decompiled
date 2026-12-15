@@ -10,7 +10,9 @@
 #include <csignal>
 #include "thread.h"
 #include <chrono>
+#include <cstring>
 #include <map>
+#include <set>
 #include <poll.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -22,7 +24,7 @@ thread_local __jmp_buf_tag* guard = nullptr;
 thread_local uint32_t faultAddress = 0;      // set while guarded() runs; the fault handler jumps to it
 
 namespace {
-constexpr uint32_t BLOCK = 0x5000, OBJECT = 0x0, OBJECT_SIZE = 0x2000, LEVEL = 0x2000, LEVEL_SIZE = 0x800,
+constexpr uint32_t BLOCK = 0x5600, MOCK = 0x5000, MOCK_VTABLE = 0x5100, OBJECT = 0x0, OBJECT_SIZE = 0x2000, LEVEL = 0x2000, LEVEL_SIZE = 0x800,
                    SYNCHED = 0x2800, VTABLE = 0x2C00, ITEMS = 0x3000, ITEM_COUNT = 64;
 uint32_t noop = 0;
 std::vector<Case>& cases() { static std::vector<Case> v; return v; }
@@ -77,6 +79,9 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
             uint32_t accessor = load32(item.accessorGlobal), id = accessor ? load32(accessor) : ITEM_COUNT;
             if (id < ITEM_COUNT) { store32(block + ITEMS + 16 * id, item.vtable); store32(block + ITEMS + 16 * id + 4, accessor); }
         }
+        // an object that mocked calls can return: its vtable's every entry is a function that does nothing
+        store32(block + MOCK, block + MOCK_VTABLE);
+        for (uint32_t i = 0; i < 0x100; i++) store32(block + MOCK_VTABLE + 4 * i, noop);
         sandbox.object[copy] = block + OBJECT;
     }
     return true;
@@ -96,8 +101,8 @@ std::string differences(const Sandbox& sandbox) {
         uint32_t baseA, sizeA, baseB, sizeB;
         if (gameHeapContaining(a, baseA, sizeA) && gameHeapContaining(b, baseB, sizeB) && sizeA == sizeB && a - baseA == b - baseB) continue;
         char text[160];
-        const char* where = o < OBJECT_SIZE ? "object" : o < SYNCHED ? "level" : o < ITEMS ? "synched table" : "synched value";
-        uint32_t at = o < OBJECT_SIZE ? o : o < SYNCHED ? o - LEVEL : o < ITEMS ? o - SYNCHED : o - ITEMS;
+        const char* where = o < OBJECT_SIZE ? "object" : o < SYNCHED ? "level" : o < ITEMS ? "synched table" : o < MOCK ? "synched value" : "mock object";
+        uint32_t at = o < OBJECT_SIZE ? o : o < SYNCHED ? o - LEVEL : o < ITEMS ? o - SYNCHED : o < MOCK ? o - ITEMS : o - MOCK;
         std::snprintf(text, sizeof text, "%s +0x%X differs: 0x%08X in the game, 0x%08X in the rewrite", where, at, a, b);
         return text;
     }
@@ -113,12 +118,112 @@ bool guarded(const std::function<void()>& f) {
     return true;
 }
 
+// ---- mocking: calls out of the method under test are recorded and answered with canned values ----
+
+struct Call {
+    uint32_t function = 0;
+    uint32_t r[8] = {};
+    uint64_t f[4] = {};
+    int integers = -1, floats = -1;        // which integer registers (a bit mask) and how many float registers the caller passed (known for the rewrite only)
+};
+
+struct MockRun::Impl {
+    uint32_t entry; bool entered; uint64_t seed;
+    uint32_t block, object, stackLow, stackHigh;
+    std::vector<Call> calls;
+};
+
+std::set<uint32_t>& transparent() { static std::set<uint32_t> s; return s; }
+thread_local void* mock = nullptr;
+uint32_t currentStackLow = 0, currentStackHigh = 0;
+
+MockRun::MockRun(uint32_t entry, bool entered, const Sandbox& sandbox, int copy, uint64_t seed) : impl(new Impl) {
+    impl->entry = entry; impl->entered = entered; impl->seed = seed;
+    impl->block = sandbox.block[copy]; impl->object = sandbox.block[copy] + MOCK;
+    impl->stackLow = currentStackLow; impl->stackHigh = currentStackHigh;
+}
+MockRun::~MockRun() { delete impl; }
+void MockRun::on() { mock = impl; }
+void MockRun::off() { mock = nullptr; }
+bool mockingAvailable() {
+#ifdef MCX_HARNESS_BUILD
+    return true;
+#else
+    return false;
+#endif
+}
+void registerTransparent(uint32_t address) { transparent().insert(address); }
+
+bool mockCall(const char* function, PPCContext& ctx, uint8_t*) {
+    MockRun::Impl& m = *static_cast<MockRun::Impl*>(mock);
+    uint32_t address = uint32_t(strtoul(strrchr(function, '_') + 1, nullptr, 16));
+    if (transparent().count(address)) return false;
+    if (!m.entered && address == m.entry) { m.entered = true; abi::lastCallIntegers = abi::lastCallFloats = -1; return false; }
+    Call c;
+    c.function = address;
+    const PPCRegister* gpr[8] = {&ctx.r3, &ctx.r4, &ctx.r5, &ctx.r6, &ctx.r7, &ctx.r8, &ctx.r9, &ctx.r10};
+    for (int i = 0; i < 8; i++) c.r[i] = gpr[i]->u32;
+    const PPCRegister* fpr[4] = {&ctx.f1, &ctx.f2, &ctx.f3, &ctx.f4};
+    for (int i = 0; i < 4; i++) c.f[i] = fpr[i]->u64;
+    c.integers = abi::lastCallIntegers; c.floats = abi::lastCallFloats;
+    abi::lastCallIntegers = abi::lastCallFloats = -1;
+    // the canned answer depends on the seed, the position and the callee: the same for the game's code and the rewrite
+    uint64_t h = (m.seed ^ (m.calls.size() * 0x9E3779B97F4A7C15ull) ^ address) * 0xBF58476D1CE4E5B9ull;
+    h ^= h >> 31;
+    switch (h & 3) {
+        case 0: ctx.r3.u64 = 0; break;
+        case 1: ctx.r3.u64 = (h >> 8) % 4; break;
+        default: ctx.r3.u64 = m.object; break;
+    }
+    ctx.f1.f64 = double(float((h >> 16) % 2000) / 100.0f - 10.0f);
+    m.calls.push_back(c);
+    return true;
+}
+
+std::string compareCalls(const MockRun& game, const MockRun& rewrite) {
+    const auto& a = game.impl->calls;
+    const auto& b = rewrite.impl->calls;
+    auto name = [](uint32_t f) { char t[16]; std::snprintf(t, sizeof t, "0x%08X", f); return std::string(t); };
+    // a pointer into the object's own block compares by position; a pointer into the stack just as a stack object
+    auto same = [&](uint32_t x, uint32_t y) {
+        if (x == y) return true;
+        uint32_t bx = game.impl->block, by = rewrite.impl->block;
+        if (x >= bx && x < bx + BLOCK && y >= by && y < by + BLOCK) return x - bx == y - by;
+        auto stack = [&](uint32_t v) { return v >= game.impl->stackLow && v < game.impl->stackHigh; };
+        return stack(x) && stack(y);
+    };
+    size_t n = std::min(a.size(), b.size());
+    for (size_t i = 0; i < n; i++) {
+        if (a[i].function != b[i].function)
+            return "call " + std::to_string(i + 1) + ": the game's code called " + name(a[i].function) + ", the rewrite " + name(b[i].function);
+        int mask = b[i].integers < 0 ? 0xFF : b[i].integers, floats = b[i].floats < 0 ? 4 : std::min(b[i].floats, 4);
+        for (int k = 0; k < 8; k++) {
+            if (!(mask >> k & 1)) continue;
+            if (!same(a[i].r[k], b[i].r[k])) {
+                char t[160]; std::snprintf(t, sizeof t, "call %zu to %s, argument %d: 0x%08X in the game, 0x%08X in the rewrite", i + 1, name(a[i].function).c_str(), k + 1, a[i].r[k], b[i].r[k]);
+                return t;
+            }
+        }
+        for (int k = 0; k < floats; k++) {
+            if (a[i].f[k] != b[i].f[k]) {
+                double x, y; std::memcpy(&x, &a[i].f[k], 8); std::memcpy(&y, &b[i].f[k], 8);
+                char t[160]; std::snprintf(t, sizeof t, "call %zu to %s, float argument %d: %g in the game, %g in the rewrite", i + 1, name(a[i].function).c_str(), k + 1, x, y);
+                return t;
+            }
+        }
+    }
+    if (a.size() != b.size())
+        return "the game's code made " + std::to_string(a.size()) + " calls, the rewrite " + std::to_string(b.size()) + (a.size() > b.size() ? "; first missing: " + name(a[n].function) : "; first extra: " + name(b[n].function));
+    return "";
+}
+
 // Starts on its own thread, and waits until the game has created the globals the rewritten code uses.
 void start() {
     startHostThread([] {
         static GuestThread thread;
         setupThread(thread, 0x100000);
         setCurrentThread(&thread);
+        currentStackLow = thread.stack; currentStackHigh = thread.stack + thread.stackSize;
         abi::current() = &thread.ctx;      // the SDK calls the game through the running thread's context
         for (int waited = 0;; waited++) {
             bool ready = true;
@@ -140,11 +245,11 @@ int runAll() {
     bool verbose = getenv("MCX_HARNESS_VERBOSE") && *getenv("MCX_HARNESS_VERBOSE") == '1';
     log("harness: %zu rewritten methods, %d runs each, seed %llu", cases().size(), runs, (unsigned long long)seed);
     int tested = 0, clean = 0, different = 0, untestable = 0, totalRuns = 0;
-    for (Case& c : cases()) {
-        if (only && c.name.find(only) == std::string::npos) continue;
+    struct Stats { int same = 0, diff = 0, fault = 0; std::string first, faulted; };
+    auto runPass = [&](Case& c, bool mocked) {
         int same = 0, diff = 0, fault = 0;
         std::string first, faulted;
-        auto seedFor = [&](int run) { return Rng{seed * 1000003 + std::hash<std::string>{}(c.name) * 31 + uint64_t(run) * 7919 + 1}; };
+        auto seedFor = [&](int run) { return Rng{seed * 1000003 + std::hash<std::string>{}(c.name) * 31 + (mocked ? 17 : 0) + uint64_t(run) * 7919 + 1}; };
         // The game's code is given artificial objects and may write through garbage pointers, so the
         // runs happen in a copy of the process (fork); a crash or hang there costs one run, not the game.
         for (int start = 0; start < runs;) {
@@ -157,7 +262,7 @@ int runAll() {
                 for (int i = start; i < runs; i++) {
                     Rng rng = seedFor(i);
                     std::string detail;
-                    Verdict v = c.run(rng, detail);
+                    Verdict v = c.run(rng, detail, mocked);
                     std::string line = std::to_string(i) + (v == Verdict::Same ? " S " : v == Verdict::Fault ? " F " : " D ") + detail + "\n";
                     if (write(fds[1], line.data(), line.size()) < 0) _exit(1);
                 }
@@ -194,13 +299,32 @@ int runAll() {
             }
             start = last + 1;
         }
-        totalRuns += same + diff;
-        if (diff) { different++; log("harness: DIFFERENT %-44s %d of %d runs; first: %s", c.name.c_str(), diff, same + diff, first.c_str()); }
-        else if (same) { clean++; log("harness: same      %-44s %d runs%s", c.name.c_str(), same, fault ? (", " + std::to_string(fault) + " not runnable: " + faulted).c_str() : ""); }
-        else { untestable++; log("harness: needs a world %-39s (%s)", c.name.c_str(), faulted.c_str()); }
+        return Stats{same, diff, fault, first, faulted};
+    };
+    bool mocking = mockingAvailable() && (!getenv("MCX_HARNESS_MOCKS") || *getenv("MCX_HARNESS_MOCKS") != '0');
+    log("harness: callees %s", mocking ? "are also mocked in a second pass" : "run for real only (use the harness build, MCX_HARNESS_BUILD=1, to mock them)");
+    int mockedClean = 0;
+    for (Case& c : cases()) {
+        if (only && c.name.find(only) == std::string::npos) continue;
+        Stats real = runPass(c, false);
+        Stats fake = mocking ? runPass(c, true) : Stats{};
+        totalRuns += real.same + real.diff + fake.same + fake.diff;
+        std::string note = std::to_string(real.same + real.diff) + " runs";
+        if (mocking) note += ", " + std::to_string(fake.same + fake.diff) + " with mocked calls";
+        if (real.diff || fake.diff) {
+            different++;
+            log("harness: DIFFERENT %-44s %s; %s: %s", c.name.c_str(), note.c_str(), real.diff ? "real callees" : "mocked callees", (real.diff ? real.first : fake.first).c_str());
+        } else if (real.same + fake.same) {
+            clean++;
+            if (fake.same) mockedClean++;
+            log("harness: same      %-44s %s", c.name.c_str(), note.c_str());
+        } else {
+            untestable++;
+            log("harness: needs a world %-39s (%s)", c.name.c_str(), (mocking ? fake.faulted : real.faulted).c_str());
+        }
         tested++;
     }
-    log("harness: %d methods: %d identical, %d different, %d need a real world; %d runs compared", tested, clean, different, untestable, totalRuns);
+    log("harness: %d methods: %d identical (%d of them also with mocked calls), %d different, %d could not run; %d runs compared", tested, clean, mockedClean, different, untestable, totalRuns);
     return different ? 1 : 0;
 }
 
