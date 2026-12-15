@@ -4428,3 +4428,9 @@ address	kind	name	signature	comment	flags
 82C7D4B8	label	Attributes::max_health		The attribute object for maximum health: cows set it to 10.0.
 82C7D4C4	label	Attributes::movement_speed		The attribute object for walking speed: cows set it to 0.2.
 82C65690	label	LootTables::cow		The cow loot table: a resource location stored here in the game data (returned by Cow::getDefaultLootTable).
+82224408	func	SynchedEntityData::setByte		Sets a synched byte value: (this, accessor, value, notify). Template instance of set<T> for bytes and booleans.
+82224498	func	SynchedEntityData::setInt		Sets a synched int value: (this, accessor, value, notify). Template instance of set<T> for ints.
+822ED050	func	Creeper::explodeCreeper		Not client side: makes the explosion (power 3, doubled when powered), sets the dead flag, discards the creeper and spawns the lingering cloud. Java Creeper.explodeCreeper.
+82C67708	label	EntityData::creeper_swell_dir		Creeper's synched swell direction (int: 1 fuse burning, -1 cooling).
+82C6770C	label	EntityData::creeper_is_powered		Creeper's synched "powered by lightning" flag (byte).
+82C67710	label	EntityData::creeper_is_ignited		Creeper's synched "ignited by flint and steel" flag (byte).

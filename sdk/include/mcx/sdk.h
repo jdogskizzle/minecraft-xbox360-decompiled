@@ -216,6 +216,15 @@ template <class T> T check(const Mod& mod, const char* what, T original, T rewri
     reportCheck(mod, what, original == rewritten, original == rewritten ? "" : "game " + show(original) + ", rewrite " + show(rewritten));
     return mod.live() ? rewritten : original;
 }
+// While a rewritten virtual method runs on an object, a call to the same method on that object
+// is a call to the parent's version (a `Base::method()` super call): it must not dispatch back
+// to the override that is running.
+struct OverrideScope {
+    OverrideScope(const void* object, int slot);
+    ~OverrideScope();
+};
+bool inOverride(const void* object, int slot);
+
 template <class F> struct Override;
 template <uint32_t Address, class R, class... A> struct Override<Function<Address, R(A...)>> {
     using Implementation = R (*)(A...);

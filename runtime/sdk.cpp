@@ -71,6 +71,16 @@ void reportCheck(const Mod& mod, const char* what, bool same, const std::string&
     if (same && calls == 1000) mod.log("%s: 1000 calls, %llu mismatches", what, (unsigned long long)bad);
 }
 
+namespace {
+thread_local std::vector<std::pair<const void*, int>> running;
+}
+abi::OverrideScope::OverrideScope(const void* object, int slot) { running.push_back({object, slot}); }
+abi::OverrideScope::~OverrideScope() { running.pop_back(); }
+bool abi::inOverride(const void* object, int slot) {
+    for (auto& r : running) if (r.first == object && r.second == slot) return true;
+    return false;
+}
+
 Mod::Mod(const char* name, const char* description) : name(name), description(description) { mods().push_back(this); }
 bool Mod::enabled() const {
     return std::strcmp(name, "core") == 0 || requested().count("all") || requested().count(name) ||
