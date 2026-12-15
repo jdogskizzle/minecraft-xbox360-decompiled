@@ -816,7 +816,7 @@ address	kind	name	signature	comment	flags
 82C7D82C	label	SoundEvents::random_door_close		Sound event "random.door_close", created by the sound registry (8258E210) from its name and stored here.
 82C7D830	label	SoundEvents::block_chest_open		Sound event "block.chest.open", created by the sound registry (8258E210) from its name and stored here.
 82C7D834	label	SoundEvents::mob_chicken_idle		Sound event "mob.chicken.idle", created by the sound registry (8258E210) from its name and stored here.
-82C7D838	label	SoundEvents::mob_chicken_hurt		Sound event "mob.chicken.hurt", created by the sound registry (8258E210) from its name and stored here.
+82C7D838	label	SoundEvents::mob_chicken_death		Sound event "mob.chicken.hurt", created by the sound registry (8258E210) from its name and stored here.
 82C7D83C	label	SoundEvents::mob_chicken_plop		Sound event "mob.chicken.plop", created by the sound registry (8258E210) from its name and stored here.
 82C7D840	label	SoundEvents::mob_chicken_hurt		Sound event "mob.chicken.hurt", created by the sound registry (8258E210) from its name and stored here.
 82C7D844	label	SoundEvents::mob_chicken_step		Sound event "mob.chicken.step", created by the sound registry (8258E210) from its name and stored here.
@@ -1246,7 +1246,7 @@ address	kind	name	signature	comment	flags
 82C7E138	label	SoundEvents::block_beacon_deactivate		Sound event "block.beacon.deactivate", created by the sound registry (8258E210) from its name and stored here.
 82C7E13C	label	SoundEvents::block_pumpkin_carve		Sound event "block.pumpkin.carve", created by the sound registry (8258E210) from its name and stored here.
 82C7E140	label	SoundEvents::entity_fish_flop		Sound event "entity.fish.flop", created by the sound registry (8258E210) from its name and stored here.
-82C7E144	label	SoundEvents::entity_fish_hurt		Sound event "entity.fish.hurt", created by the sound registry (8258E210) from its name and stored here.
+82C7E144	label	SoundEvents::entity_fish_death		Sound event "entity.fish.hurt", created by the sound registry (8258E210) from its name and stored here.
 82C7E148	label	SoundEvents::entity_fish_swim		Sound event "entity.fish.swim", created by the sound registry (8258E210) from its name and stored here.
 82C7E14C	label	SoundEvents::entity_pufferfish_blow_out		Sound event "entity.pufferfish.blow_out", created by the sound registry (8258E210) from its name and stored here.
 82C7E150	label	SoundEvents::entity_pufferfish_blow_up		Sound event "entity.pufferfish.blow_up", created by the sound registry (8258E210) from its name and stored here.
