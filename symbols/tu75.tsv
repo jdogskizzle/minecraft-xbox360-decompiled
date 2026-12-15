@@ -4434,3 +4434,5 @@ address	kind	name	signature	comment	flags
 82C67708	label	EntityData::creeper_swell_dir		Creeper's synched swell direction (int: 1 fuse burning, -1 cooling).
 82C6770C	label	EntityData::creeper_is_powered		Creeper's synched "powered by lightning" flag (byte).
 82C67710	label	EntityData::creeper_is_ignited		Creeper's synched "ignited by flint and steel" flag (byte).
+82C7C8E0	label	EntityData::pig_has_saddle		Pig's synched "has a saddle" flag (byte).
+82C7D48C	label	EntityData::sheep_wool_state		Sheep's synched wool state (byte): low 4 bits the dye colour, bit 4 set when sheared.
