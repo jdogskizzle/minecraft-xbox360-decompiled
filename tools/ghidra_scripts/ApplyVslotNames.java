@@ -46,6 +46,20 @@ public class ApplyVslotNames extends GhidraScript {
         }
     }
 
+    // "A::B<C::D>" -> [A, B<C::D>]: only the :: outside template brackets separate namespaces
+    private static List<String> scopes(String name) {
+        List<String> out = new ArrayList<>();
+        int depth = 0, from = 0;
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c == '<') depth++;
+            else if (c == '>') depth--;
+            else if (depth == 0 && name.startsWith("::", i)) { out.add(name.substring(from, i)); from = i + 2; i++; }
+        }
+        out.add(name.substring(from));
+        return out;
+    }
+
     @Override
     public void run() throws Exception {
         mem = currentProgram.getMemory();
@@ -62,7 +76,7 @@ public class ApplyVslotNames extends GhidraScript {
             String[] c = line.split("\t", -1);
             rules++;
             Namespace ns = currentProgram.getGlobalNamespace();
-            for (String part : c[0].split("::")) ns = ns == null ? null : st.getNamespace(part, ns);
+            for (String part : scopes(c[0])) ns = ns == null ? null : st.getNamespace(part, ns);
             if (!(ns instanceof GhidraClass base)) {
                 printerr("vslots: no class " + c[0]);
                 errors++;

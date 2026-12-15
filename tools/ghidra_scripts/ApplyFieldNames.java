@@ -11,6 +11,20 @@ import java.nio.file.*;
 import java.util.*;
 
 public class ApplyFieldNames extends GhidraScript {
+    // "A::B<C::D>" -> [A, B<C::D>]: only the :: outside template brackets separate namespaces
+    private static List<String> scopes(String name) {
+        List<String> out = new ArrayList<>();
+        int depth = 0, from = 0;
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c == '<') depth++;
+            else if (c == '>') depth--;
+            else if (depth == 0 && name.startsWith("::", i)) { out.add(name.substring(from, i)); from = i + 2; i++; }
+        }
+        out.add(name.substring(from));
+        return out;
+    }
+
     @Override
     public void run() throws Exception {
         // class -> classes whose first base it is
@@ -35,7 +49,7 @@ public class ApplyFieldNames extends GhidraScript {
                 if (!seen.add(name)) continue;
                 todo.addAll(derived.getOrDefault(name, List.of()));
                 Namespace ns = currentProgram.getGlobalNamespace();
-                for (String part : name.split("::")) ns = ns == null ? null : st.getNamespace(part, ns);
+                for (String part : scopes(name)) ns = ns == null ? null : st.getNamespace(part, ns);
                 if (!(ns instanceof GhidraClass cls)) continue;
                 Structure s = VariableUtilities.findExistingClassStruct(cls, dtm);
                 if (s == null || offset >= s.getLength()) continue;
