@@ -93,7 +93,13 @@ extern thread_local uint8_t lastCallWidth[8];     // bytes the call passed in ea
 
 template <class T> void put(PPCContext& c, Slots& s, T v) {
     if constexpr (std::is_floating_point_v<T>) fpr(c, s.floating++).f64 = v;
-    else {
+    else if constexpr (std::is_class_v<T>) {      // a structure of 8 bytes in game layout (big-endian words), passed by value in one register
+        static_assert(sizeof(T) == 8, "only 8-byte structures can be passed by value");
+        s.integerSlots |= 1 << s.integer;
+        s.width[s.integer] = 8;
+        uint64_t raw; std::memcpy(&raw, &v, 8);
+        gpr(c, s.integer).u64 = __builtin_bswap64(raw);
+    } else {
         s.integerSlots |= 1 << s.integer;
         s.width[s.integer] = std::is_pointer_v<T> ? 4 : sizeof(T) > 4 ? 4 : sizeof(T);
         if constexpr (std::is_pointer_v<T>) gpr(c, s.integer).u64 = toAddress(v);

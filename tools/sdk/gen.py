@@ -11,8 +11,8 @@ import sys
 from pathlib import Path
 
 # label prefix -> type of the object each global points to
-OBJECTS = {'LootTables'}     # the labelled address holds the object itself, not a pointer to it
-REGISTRIES = {'EntityData': 'EntityDataAccessor', 'LootTables': 'ResourceLocation', 'Attributes': 'Attribute', 'Blocks': 'Block', 'Items': 'Item', 'SoundEvents': 'SoundEvent',
+OBJECTS = {'LootTables', 'Statics', 'ItemLists', 'EntityClasses'}     # the labelled address holds the object itself, not a pointer to it
+REGISTRIES = {'Statics': 'GuardedItem', 'ItemLists': 'ItemList', 'EntityClasses': 'EntityClass', 'EntityData': 'EntityDataAccessor', 'LootTables': 'ResourceLocation', 'Attributes': 'Attribute', 'Blocks': 'Block', 'Items': 'Item', 'SoundEvents': 'SoundEvent',
               'Enchantments': 'Enchantment', 'MobEffects': 'MobEffect', 'Potions': 'Potion'}
 KEYWORDS = {'and', 'auto', 'bool', 'break', 'case', 'char', 'class', 'const', 'continue', 'default', 'delete',
             'do', 'double', 'else', 'enum', 'export', 'extern', 'false', 'float', 'for', 'friend', 'goto', 'if',

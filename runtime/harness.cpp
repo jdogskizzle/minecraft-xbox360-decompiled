@@ -135,10 +135,10 @@ bool guarded(const std::function<void()>& f) {
 
 struct Call {
     uint32_t function = 0;
-    uint32_t r[8] = {};
+    uint64_t r[8] = {};
     uint64_t f[4] = {};
     std::string text;                      // for a string constructor: the characters it was given
-    uint8_t width[8] = {4, 4, 4, 4, 4, 4, 4, 4};
+    uint8_t width[8] = {4, 4, 4, 4, 4, 4, 4, 4};     // 1, 2, 4 or 8 bytes
     int integers = -1, floats = -1;        // which integer registers (a bit mask) and how many float registers the caller passed (known for the rewrite only)
 };
 
@@ -184,7 +184,7 @@ bool mockCall(const char* function, PPCContext& ctx, uint8_t*) {
     // it counts as one event: a string made from this text
     if (address == STRING_ASSIGN || address == STRING_ASSIGN_CSTR) c.function = STRING_CONSTRUCTOR;
     const PPCRegister* gpr[8] = {&ctx.r3, &ctx.r4, &ctx.r5, &ctx.r6, &ctx.r7, &ctx.r8, &ctx.r9, &ctx.r10};
-    for (int i = 0; i < 8; i++) c.r[i] = gpr[i]->u32;
+    for (int i = 0; i < 8; i++) c.r[i] = gpr[i]->u64;
     const PPCRegister* fpr[4] = {&ctx.f1, &ctx.f2, &ctx.f3, &ctx.f4};
     for (int i = 0; i < 4; i++) c.f[i] = fpr[i]->u64;
     if (c.function == STRING_CONSTRUCTOR) {    // (string, characters, ...): keep what it was given
@@ -226,7 +226,9 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite) {
     const std::vector<Call> a = relevant(game.impl->calls), b = relevant(rewrite.impl->calls);
     auto name = [](uint32_t f) { char t[16]; std::snprintf(t, sizeof t, "0x%08X", f); return std::string(t); };
     // a pointer into the object's own block compares by position; a pointer into the stack just as a stack object
-    auto same = [&](uint32_t x, uint32_t y) {
+    auto same = [&](uint64_t x64, uint64_t y64, int width) {
+        if (width == 8) return x64 == y64;                 // a structure of two words (a list and its length): compared as is
+        uint32_t x = uint32_t(x64), y = uint32_t(y64);
         if (x == y) return true;
         uint32_t bx = game.impl->block, by = rewrite.impl->block;
         if (x >= bx && x < bx + BLOCK && y >= by && y < by + BLOCK) return x - bx == y - by;
@@ -244,9 +246,9 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite) {
         int mask = b[i].integers < 0 ? 0xFF : b[i].integers, floats = b[i].floats < 0 ? 4 : std::min(b[i].floats, 4);
         for (int k = 0; k < 8; k++) {
             if (!(mask >> k & 1)) continue;
-            uint32_t keep = b[i].width[k] == 1 ? 0xFFu : b[i].width[k] == 2 ? 0xFFFFu : 0xFFFFFFFFu;      // the width the rewrite passed
-            if (!same(a[i].r[k] & keep, b[i].r[k] & keep)) {
-                char t[160]; std::snprintf(t, sizeof t, "call %zu to %s, argument %d: 0x%08X in the game, 0x%08X in the rewrite", i + 1, name(a[i].function).c_str(), k + 1, a[i].r[k], b[i].r[k]);
+            uint64_t keep = b[i].width[k] == 1 ? 0xFFull : b[i].width[k] == 2 ? 0xFFFFull : b[i].width[k] == 8 ? ~0ull : 0xFFFFFFFFull;      // the width the rewrite passed
+            if (!same(a[i].r[k] & keep, b[i].r[k] & keep, b[i].width[k])) {
+                char t[200]; std::snprintf(t, sizeof t, "call %zu to %s, argument %d: 0x%llX in the game, 0x%llX in the rewrite", i + 1, name(a[i].function).c_str(), k + 1, (unsigned long long)a[i].r[k], (unsigned long long)b[i].r[k]);
                 return t;
             }
         }

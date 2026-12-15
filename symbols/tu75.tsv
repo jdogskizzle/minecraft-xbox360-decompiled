@@ -4436,3 +4436,9 @@ address	kind	name	signature	comment	flags
 82C67710	label	EntityData::creeper_is_ignited		Creeper's synched "ignited by flint and steel" flag (byte flag).
 82C7C8E0	label	EntityData::pig_has_saddle		Pig's synched "has a saddle" flag (byte flag).
 82C7D48C	label	EntityData::sheep_wool_state		Sheep's synched wool state (byte): low 4 bits the dye colour, bit 4 set when sheared.
+82C15BDC	label	EntityClasses::player	The Player class object: what a "look at player" goal is told to look for. Java Player.class.
+82C69988	label	Statics::cow_tempt_item	Cow's tempt item (wheat): a function-local static of Cow::registerGoals, followed by its initialised bit.
+82C7CE60	label	Statics::pig_carrot_on_a_stick	Pig's first tempt item (carrot on a stick): a function-local static of Pig::registerGoals, followed by its initialised bit.
+82C7D524	label	Statics::sheep_tempt_item	Sheep's tempt item (wheat): a function-local static of Sheep::registerGoals, followed by its initialised bit.
+82C7CB94	label	ItemLists::pig_food	The items a pig is tempted by and breeds with (carrot, potato, beetroot): a list and its length.
+82C66DA8	label	ItemLists::chicken_food	The items a chicken is tempted by and breeds with (seeds): a list and its length.

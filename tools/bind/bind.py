@@ -140,10 +140,11 @@ def main():
                 note = r.group(4) or ''
                 slot = re.search(r'\bslot (\d+)', note)
                 hint = re.search(r'\baddress ([0-9A-Fa-f]{8})\b', note)       # a function without a name in the symbol database
+                ctor = re.search(r'\bconstructor\b.*?\bsize (\d+)', note)         # a factory: allocate that many bytes, then run the game's constructor
                 result_first = 'result first' in note                          # the first parameter is the address the game writes a returned structure to
                 if re.match(r'new\b', note.strip()): continue        # new code, not the game's: no binding
                 if r.group(1).strip().endswith(':') or r.group(2).startswith('GAME_'): continue   # an access label or a layout macro
-                methods.append((r.group(1).strip(), r.group(2), parse_params(r.group(3)), slot.group(1) if slot else None, hint.group(1).upper() if hint else None, result_first))
+                methods.append((r.group(1).strip(), r.group(2), parse_params(r.group(3)), slot.group(1) if slot else None, hint.group(1).upper() if hint else None, result_first, int(ctor.group(1)) if ctor else None))
             classes[m.group(1)] = (m.group(2), methods, os.path.relpath(header, game))
 
     binder = Binder({c: v[0] for c, v in classes.items()})
@@ -151,7 +152,7 @@ def main():
     # methods that are virtual in the game and have a body here: that body is compiled as name_ (see stage)
     virtual = set()
     for cls, (base, methods, _) in classes.items():
-        for ret, name, params, comment, hint, rfirst in methods:
+        for ret, name, params, comment, hint, rfirst, csize in methods:
             if (cls, name) in defined and not ret.startswith('static ') and not hint and resolve(cls, name, comment)[0] is not None:
                 virtual.add((cls, name))
     if staged: stage(game, staged, virtual)
@@ -160,9 +161,20 @@ def main():
     out += ['', 'using namespace mcx;', '']
     stubs, hooks, switches = [], [], set()
     for cls, (base, methods, _) in classes.items():
-        for ret, name, params, comment, hint, rfirst in methods:
+        for ret, name, params, comment, hint, rfirst, csize in methods:
             static = ret.startswith('static ')
             ret = ret[7:].strip() if static else ret
+            if csize:                                              # Goal::create(...): new + the game's constructor
+                found = binder.by_name.get(f'{cls}::{cls}', [])
+                if len(found) != 1 and not hint: raise SystemExit(f'{cls}: {len(found)} constructors in the game; add // constructor size N, address XXXXXXXX')
+                ctor_address = hint or found[0]
+                new_address = binder.by_name['operator_new'][0]
+                ret_t = ret
+                sig = ', '.join(f'{t} {n}' for t, n in params)
+                types = ''.join(f', {t}' for t, _ in params); args = ''.join(f', {n}' for _, n in params)
+                stubs.append(f'{ret_t} {cls}::{name}({sig}) {{ uint32_t memory = Function<0x{new_address}, uint32_t(uint32_t)>{{}}({csize}); if (!memory) return nullptr; '
+                             f'constexpr Function<0x{ctor_address}, {ret_t}({cls}*{types})> constructor{{}}; return constructor(fromAddress<{cls}>(memory){args}); }}')
+                continue
             slot, introducer, address = (None, None, hint) if hint else resolve(cls, name, comment)
             sig = ', '.join(f'{t} {n}' for t, n in params)
             text = [(t, n) for t, n in params if t.replace(' ', '') != 'constchar*']
