@@ -4443,3 +4443,7 @@ address	kind	name	signature	comment	flags
 82C7CB94	label	ItemLists::pig_food	The items a pig is tempted by and breeds with (carrot, potato, beetroot): a list and its length.
 82C66DA8	label	ItemLists::chicken_food	The items a chicken is tempted by and breeds with (seeds): a list and its length.
 82C63D80	label	EntityData::bat_flags		Bat's synched flags (byte): bit 0 set while it hangs from the ceiling (resting).
+82C15BF4	label	EntityClasses::abstract_horse	The AbstractHorse class object: breeding goals for horses pair with any of these.
+82C63AB4	label	EntityData::horse_flags	A horse's synched flags (byte): 2 tamed, 4 saddled, 8 bred, 16 eating, 32 standing, 64 mouth open.
+82C63DAC	label	Attributes::horse_jump_strength	The horse jump strength attribute.
+823961D8	func	GoalSelector::removeGoal		Takes a goal out of the selector (the goal is kept only for that: a subclass removes the goals it does not want).
