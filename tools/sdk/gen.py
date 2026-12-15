@@ -11,7 +11,8 @@ import sys
 from pathlib import Path
 
 # label prefix -> type of the object each global points to
-REGISTRIES = {'Blocks': 'Block', 'Items': 'Item', 'SoundEvents': 'SoundEvent',
+OBJECTS = {'LootTables'}     # the labelled address holds the object itself, not a pointer to it
+REGISTRIES = {'LootTables': 'ResourceLocation', 'Attributes': 'Attribute', 'Blocks': 'Block', 'Items': 'Item', 'SoundEvents': 'SoundEvent',
               'Enchantments': 'Enchantment', 'MobEffects': 'MobEffect', 'Potions': 'Potion'}
 KEYWORDS = {'and', 'auto', 'bool', 'break', 'case', 'char', 'class', 'const', 'continue', 'default', 'delete',
             'do', 'double', 'else', 'enum', 'export', 'extern', 'false', 'float', 'for', 'friend', 'goto', 'if',
@@ -69,10 +70,13 @@ def main():
         t, members = REGISTRIES[owner], set()
         named = [(unique(identifier(member), members), member, address) for member, address in entries]
         lines += ['', f'struct {owner} {{']
-        lines += [f'    static inline constexpr Global<{t}, 0x{address}> {member}{{}};' for member, _, address in named]
-        lines += [f'    static inline constexpr Named<{t}> all[] = {{']
-        lines += [f'        {{"{name}", 0x{address}}},' for _, name, address in named]
-        lines += ['    };', '};']
+        kind = 'Object' if owner in OBJECTS else 'Global'
+        lines += [f'    static inline constexpr {kind}<{t}, 0x{address}> {member}{{}};' for member, _, address in named]
+        if owner not in OBJECTS:
+            lines += [f'    static inline constexpr Named<{t}> all[] = {{']
+            lines += [f'        {{"{name}", 0x{address}}},' for _, name, address in named]
+            lines += ['    };']
+        lines += ['};']
     lines += ['', '} // namespace mcx::game']
     write(out / 'registries.h', lines)
     print(f'sdk: {len(functions)} functions, ' + ', '.join(f'{len(v)} {k}' for k, v in registries.items() if v))

@@ -830,7 +830,7 @@ address	kind	name	signature	comment	flags
 82C7D864	label	SoundEvents::step_cloth		Sound event "step.cloth", created by the sound registry (8258E210) from its name and stored here.
 82C7D868	label	SoundEvents::random_click		Sound event "random.click", created by the sound registry (8258E210) from its name and stored here.
 82C7D86C	label	SoundEvents::mob_cow_idle		Sound event "mob.cow.idle", created by the sound registry (8258E210) from its name and stored here.
-82C7D870	label	SoundEvents::mob_cow_hurt		Sound event "mob.cow.hurt", created by the sound registry (8258E210) from its name and stored here.
+82C7D870	label	SoundEvents::mob_cow_death		Sound event "mob.cow.hurt", created by the sound registry (8258E210) from its name and stored here.
 82C7D874	label	SoundEvents::mob_cow_hurt		Sound event "mob.cow.hurt", created by the sound registry (8258E210) from its name and stored here.
 82C7D878	label	SoundEvents::entity_cow_milk		Sound event "entity.cow.milk", created by the sound registry (8258E210) from its name and stored here.
 82C7D87C	label	SoundEvents::mob_cow_step		Sound event "mob.cow.step", created by the sound registry (8258E210) from its name and stored here.
@@ -4425,3 +4425,6 @@ address	kind	name	signature	comment	flags
 8291EFC8	func	ServerboundContainerButtonClickPacket::create		compiler-generated pattern (tools/naming/generated.py)
 8291F5F8	func	DebugOptionsPacket::create		compiler-generated pattern (tools/naming/generated.py)
 824B3F70	func	globalInitializer_824B3F70		compiler-generated pattern (tools/naming/generated.py)
+82C7D4B8	label	Attributes::max_health		The attribute object for maximum health: cows set it to 10.0.
+82C7D4C4	label	Attributes::movement_speed		The attribute object for walking speed: cows set it to 0.2.
+82C65690	label	LootTables::cow		The cow loot table: a resource location stored here in the game data (returned by Cow::getDefaultLootTable).

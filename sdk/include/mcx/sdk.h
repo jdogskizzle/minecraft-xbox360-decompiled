@@ -149,6 +149,14 @@ template <class T, uint32_t Address> struct Global {
     T* operator->() const { return get(); }
 };
 
+// An object that lives at a fixed address in the game (not a pointer to one).
+template <class T, uint32_t Address> struct Object {
+    static constexpr uint32_t address = Address;
+    T* get() const { return fromAddress<T>(Address); }
+    operator T*() const { return get(); }
+    T* operator->() const { return get(); }
+};
+
 // ---- temporaries the game can see ----
 // Zeroed space on the game's stack, released when it goes out of scope (last made, first
 // released, as ordinary local variables are).

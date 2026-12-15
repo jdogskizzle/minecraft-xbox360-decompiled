@@ -459,7 +459,6 @@ Entity	195	getDirection	read from the code (high confidence)
 Entity	196	getMotionDirection	read from the code (high confidence)
 Entity	198	broadcastToPlayer	read from the code (high confidence)
 Entity	199	setBoundingBox	read from the code (medium confidence)
-Entity	200	registerAttributes	read from the code (medium confidence)
 Entity	201	setSlot	read from the code (high confidence); the Java matcher agrees
 Entity	202	interactAt	read from the code (medium confidence)
 Entity	203	ignoreExplosion	read from the code (medium confidence)
@@ -2737,3 +2736,5 @@ TotemParticle::Provider	0	createParticle	read from the code (high confidence)
 WakeParticle::Provider	0	createParticle	read from the code (high confidence)
 WaterCurrentDownParticle::Provider	0	createParticle	read from the code (high confidence)
 WaterDropParticle::Provider	0	createParticle	read from the code (high confidence)
+
+AttributeInstance	3	setBaseValue	called with 10.0 and 0.2 for a cow's health and speed (medium confidence)
