@@ -88,6 +88,38 @@ def literal(m):
     return '"' + text.replace('\\', '\\\\').replace('"', '\\"') + '"'
 
 
+FIELD_NAMES = {}      # class -> {offset: name}, filled by main()
+HIERARCHY = None
+
+
+def field_name(cls, offset):
+    for c in (HIERARCHY.chain(cls) if HIERARCHY and cls in HIERARCHY.base else [cls]):
+        n = FIELD_NAMES.get(c, {}).get(offset)
+        if n:
+            return n
+    return f'field_0x{offset:x}'
+
+
+def this_fields(text):
+    """In a method: the receiver gets its name and typed field reads become this->field."""
+    m = re.search(r'__thiscall\s+(?:\w[\w<>*:, ]*?\s+)?((?:\w|<[^>]*>|::)+?)::\w+\(', text.split('{', 1)[0]) or \
+        re.search(r'__thiscall\s+((?:\w|<[^>]*>|::)+)::\w+\(', text.split('{', 1)[0])
+    if not m:
+        return text
+    cls = m.group(1)
+    cls = cls.rsplit('::', 1)[0] if text.split('{', 1)[0].count('::') and cls.endswith(text.split('(')[0].split('::')[-1]) and False else cls
+    head, _, body = text.partition('{')
+    head = head.replace('void *this', f'{cls} *this')
+    for alias in set(re.findall(r'^\s*(\w+) = this;', body, flags=re.M)):
+        body = re.sub(rf'^[ \t]*{alias} = this;\n', '', body, flags=re.M)
+        body = re.sub(rf'^[ \t]*(?:int|uint|undefined4|undefined8|longlong|\w+ \*) {alias};\n', '', body, flags=re.M)
+        body = re.sub(rf'\b{alias}\b', 'this', body)
+    def access(m):
+        return f'this->{field_name(cls, int(m.group(1), 16))}'
+    body = re.sub(r'\*\(\w+(?: \w+)? \*+\)\(this \+ (0x[0-9a-f]+)\)', access, body)
+    return head + '{' + body
+
+
 def clean(text):
     for rx in NOISE:
         text = rx.sub('', text)
@@ -109,6 +141,7 @@ def clean(text):
     text = re.sub(r'\b(\w+)::(\w+)\(\((?:\w+) \*\)(-?\d[\d.e+-]*),([^;()]*?),(this|\w+Var\d+|param_\d+)\);', r'\5->\1::\2(\3,\4);', text)
     text = re.sub(r'\b(\w+)::(\w+)\(\((?:\w+) \*\)(-?\d[\d.e+-]*),(this|\w+Var\d+|param_\d+)\);', r'\4->\1::\2(\3);', text)
     # the decompiler's alias prefix: _param_2 is param_2, _pCVar2 is pCVar2
+    text = this_fields(text)
     text = re.sub(r'\b_((?:p|u|i|l|d|c|b|f|s)?(?:p)?[A-Za-z]Var\d+|param_\d+|local_[0-9a-f]+)\b', r'\1', text)
     text = re.sub(r'\n{3,}', '\n\n', text)
     return text.strip('\n')
@@ -173,10 +206,14 @@ def main():
         leftover.append(a)
 
     # ---- symbols for the file headers ----
+    global HIERARCHY
+    HIERARCHY = h
     fields = collections.defaultdict(list)
     for line in open(os.path.join(ROOT, 'symbols', 'tu75_fields.tsv')):
         p = line.rstrip('\n').split('\t')
         if len(p) == 3 and not line.startswith('#'): fields[p[0]].append((int(p[1], 16), p[2]))
+    for cls_, rows_ in fields.items():
+        FIELD_NAMES[cls_] = {o: n for o, n in rows_}
     slots = collections.defaultdict(dict)
     for line in open(os.path.join(ROOT, 'symbols', 'tu75_vslots.tsv')):
         p = line.rstrip('\n').split('\t')
