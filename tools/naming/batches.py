@@ -7,7 +7,7 @@ their addresses and unverified names removed, and the Java methods it might be. 
 not given.
 
     batches.py FAMILY [batch size in characters]"""
-import json, os, random, re, sys
+import collections, json, os, random, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'java'))
@@ -87,7 +87,68 @@ def loose(root, limit):
     print(f'{count} loose functions in {number} batches -> {out}')
 
 
+def hinted(name, count, limit):
+    """Small loose functions with context: the run-time class if tracing saw one, and the named
+    functions that call them (work/callgraph.json). Writes work/naming/<name>/loose_NN.txt."""
+    auto = re.compile(r'(^|::)(vfunc_(off[0-9a-f]+_)?\d+|Function_[0-9A-Fa-f]+(_\d+)?|FUN_[0-9a-f]+|thunk_\w+)$')
+    callers = json.load(open(os.path.join(WORK, 'callgraph.json')))
+    owners = {}
+    if os.path.exists(os.path.join(WORK, 'trace', 'owners.tsv')):
+        for line in open(os.path.join(WORK, 'trace', 'owners.tsv')):
+            p = line.rstrip('\n').split('\t')
+            owners[p[0].lower()] = p[2]
+    names, bodies = {}, {}
+    candidates = []
+    for fname, address, text in functions():
+        names[address.lower()] = fname
+        if auto.search(fname) and '::' not in fname and not library(address) and len(text) < 1500 and 'thunk_' not in fname:
+            bodies[address.lower()] = text
+    for address, text in bodies.items():
+        known = collections.Counter(names[c].rsplit('::', 1)[0] if '::' in names[c] else names[c]
+                                    for c in callers.get(address, []) if c in names and not auto.search(names[c]) and not library(c))
+        if not known and address not in owners:
+            continue
+        top = known.most_common(1)[0][0] if known else owners[address]
+        candidates.append((top, address, text, known))
+    candidates.sort(key=lambda c: (c[0], c[1]))
+    # cheapest first within the limit: tiny bodies, then the rest, by length
+    # a mix: the larger of the tiny ones (bare getters say little) and the shortest mid-sized
+    tiny = sorted((c for c in candidates if len(c[2]) < 300), key=lambda c: -len(c[2]))[:count * 4 // 9]
+    mid = sorted((c for c in candidates if len(c[2]) >= 300), key=lambda c: len(c[2]))[:count - len(tiny)]
+    chosen = tiny + mid
+    chosen.sort(key=lambda c: (c[0], c[1]))
+    out = os.path.join(WORK, 'naming', name)
+    os.makedirs(os.path.join(out, 'out'), exist_ok=True)
+    for old in os.listdir(out):
+        if old.startswith('loose_'):
+            os.remove(os.path.join(out, old))
+    batch, size, number = [], 0, 0
+
+    def flush():
+        nonlocal batch, size, number
+        if batch:
+            number += 1
+            open(os.path.join(out, f'loose_{number:02}.txt'), 'w').write('\n'.join(batch))
+        batch, size = [], 0
+
+    for top, address, text, known in chosen:
+        owner = owners.get(address)
+        head = f'=== {address}: loose function' + (f', seen at run time working on {owner} objects' if owner else '')
+        called_by = '; '.join(f'{k} x{n}' for k, n in known.most_common(5)) or 'no named caller'
+        entry = f'{head}\ncalled by: {called_by}\n{tidy(text, set())[:2500]}\n'
+        if size + len(entry) > limit:
+            flush()
+        batch.append(entry)
+        size += len(entry)
+    flush()
+    json.dump({}, open(os.path.join(out, 'key.json'), 'w'))
+    print(f'{len(chosen)} loose functions of {len(candidates)} with context ({sum(1 for c in chosen if c[1] in owners)} with a traced class) '
+          f'in {number} batches -> {out}; {sum(len(c[2]) for c in chosen)} characters')
+
+
 def main():
+    if '--hinted' in sys.argv:
+        return hinted(sys.argv[1], int(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3].isdigit() else 1700, 60000)
     if '--loose' in sys.argv:
         return loose(sys.argv[1], 60000)
     root = sys.argv[1]

@@ -48,6 +48,9 @@ GROUPS = {
     'Ai': ['Goal', 'PathNavigation', 'NodeEvaluator'],
     'Rules': ['Recipe', 'Enchantment', 'GameRuleDefinition', 'GameMode', 'IScoreboardLayout', 'GameMedal',
               'StringRepresentable', 'Boxed', 'Predicate<std::tr1::shared_ptr<Entity>>', 'LevelListener'],
+    'More': ['Nameable', 'GenericStats', 'C_4JProfile', 'ParticleProvider', 'C4JRender', 'GameCondition', 'NumericTag',
+             'CTelemetryManager', 'C_4JInput', 'CommonMasterGameMode', 'std::tr1::enable_shared_from_this<Entity>',
+             'std::tr1::enable_shared_from_this<BlockEntity>'],
     'States': ['Property', 'AbstractBlockState', 'BlockState', 'StateHolder', 'BlockStateDefinition'],
 }
 
@@ -144,6 +147,8 @@ class Hierarchy:
 
     def members(self, spec):
         """the classes of a group, or of the tree under one root"""
+        if spec == '*':          # every class
+            return set(self.base)
         roots = GROUPS.get(spec, [spec])
         return {c for root in roots for c in family(root) | {root} if root in self.chain(c)}
 

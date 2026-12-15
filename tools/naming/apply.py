@@ -58,7 +58,7 @@ def main():
     for address, name, confidence in answers(os.path.join(base, 'out', 'loose_*.tsv')):
         address = address.upper()
         parts = name.split('::')
-        if confidence not in ('high', 'medium') or len(parts) != 2 or not all(IDENTIFIER.match(p) for p in parts):
+        if confidence not in ('high', 'medium') or not 1 <= len(parts) <= 3 or not all(IDENTIFIER.match(p) for p in parts):
             continue
         functions.append((address, name, f'read from the code ({confidence} confidence); class seen at run time'))
 

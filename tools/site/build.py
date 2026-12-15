@@ -16,6 +16,16 @@ AUTO = re.compile(r'(^|::)(vfunc_(off[0-9a-f]+_)?\d+|Function_[0-9A-Fa-f]+(_\d+)
 SYSTEMS = [('Entity', 'Entities and mobs'), ('Block', 'Blocks'), ('Item', 'Items'), ('BlockEntity', 'Block entities')]
 
 
+def generated():
+    """addresses named by tools/naming/generated.py: startup, shutdown and factory code"""
+    out = set()
+    for line in open(os.path.join(ROOT, 'symbols', 'tu75.tsv')):
+        p = line.rstrip('\n').split('\t')
+        if len(p) >= 5 and 'generated.py' in p[4]:
+            out.add(p[0].lower())
+    return out
+
+
 def coverage():
     """[(label, named, total)] for the game's own functions, and the library function count."""
     h = Hierarchy()
@@ -79,8 +89,10 @@ def bar(label, named, total, widest):
 
 
 def main():
+    glue = generated()
     systems, libraries = coverage()
     named = sum(n for _, n, _ in systems)
+    in_page = sum(1 for _, address, _ in functions() if address.lower() in glue and not library(address))
     total = sum(t for _, _, t in systems)
     past = history()
     widest = max(t for _, _, t in systems)
@@ -88,7 +100,7 @@ def main():
     page = TEMPLATE
     values = {
         'PERCENT': f'{named / total:.0%}', 'PERCENTNUMBER': f'{named / total * 100:.0f}', 'PERCENTRAW': f'{named / total * 100:.2f}',
-        'NAMED': f'{named:,}', 'TOTAL': f'{total:,}', 'LEFT': f'{total - named:,}', 'LIBRARY': f'{libraries:,}',
+        'GLUE': f'{in_page:,}', 'LOGIC': f'{(named - in_page) / total:.1%}', 'NAMED': f'{named:,}', 'TOTAL': f'{total:,}', 'LEFT': f'{total - named:,}', 'LIBRARY': f'{libraries:,}',
         'BARS': '\n'.join(bar(label, n, t, widest) for label, n, t in systems),
         'HISTORY': json.dumps([[w, n, s] for w, n, s in past]).replace('<', '\\u003c'),
         'ROWS': '\n'.join(f'<tr><td>{w[:10]}</td><td class="num">{n:,}</td><td>{html.escape(s)}</td></tr>'
@@ -164,6 +176,7 @@ summary:focus-visible, svg:focus-visible { outline: 2px solid var(--named); }
   <div class="hero">{{PERCENTNUMBER}}<span class="unit">%</span></div>
   <p><b class="num">{{NAMED}}</b> of <span class="num">{{TOTAL}}</span> game functions have a name. <span class="num">{{LEFT}}</span> to go.</p>
   <div class="meter" role="img" aria-label="{{PERCENT}} of game functions named"><div style="width:{{PERCENTRAW}}%"></div></div>
+  <p class="note"><b class="num">{{GLUE}}</b> of the named functions are compiler-generated startup, shutdown and factory code, identified by exact pattern. Without them, <b class="num">{{LOGIC}}</b> of game functions are named.</p>
   <p class="note">A further {{LIBRARY}} functions belong to third-party and platform libraries and are not being named. A name can come from hand analysis, from matching Java Edition, or from a language model reading the code, and not every one is verified. Constructors and destructors named automatically are included.</p>
 </header>
 

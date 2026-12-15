@@ -49,6 +49,8 @@ def main():
         if line.startswith('#') or len(fields) < 3 or fields[0] == 'address':
             continue
         address, kind, name = fields[:3]
+        if kind == 'func' and re.match(r'global(Initializer|Destructor)_', name):
+            continue          # generated startup code: nothing to call
         if kind == 'func':
             functions.append(f'#define MCX_ADDR_{unique(identifier(name), taken)} {address}')
         elif kind == 'label':
