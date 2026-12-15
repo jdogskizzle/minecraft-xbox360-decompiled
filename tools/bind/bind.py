@@ -48,7 +48,8 @@ class Binder:
         self.slot_rows = {}                            # (class, name) -> slot
         for line in open(os.path.join(ROOT, 'symbols', 'tu75_vslots.tsv')):
             p = line.rstrip('\n').split('\t')
-            if not line.startswith('#') and len(p) >= 3 and p[1].isdigit(): self.slot_rows[p[0], p[2]] = int(p[1])
+            if not line.startswith('#') and len(p) >= 3 and p[1].isdigit():
+                self.slot_rows.setdefault((p[0], p[2]), set()).add(int(p[1]))
         self.by_name = {}
         for name, address, _ in functions():
             self.by_name.setdefault(name, []).append(address.upper())
@@ -70,7 +71,7 @@ class Binder:
 
     def slot_of(self, cls, method):
         """(introducing class, slot) when the name is a virtual method of cls, else None; ValueError if unclear"""
-        found = {(c, self.slot_rows[c, method]) for c in self.chain(cls) if (c, method) in self.slot_rows}
+        found = {(c, s) for c in self.chain(cls) for s in self.slot_rows.get((c, method), ())}
         if len(found) > 1: raise ValueError(f'{cls}::{method} could be several slots {sorted(found)}')
         return found.pop() if found else None
 

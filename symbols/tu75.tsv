@@ -4442,3 +4442,4 @@ address	kind	name	signature	comment	flags
 82C7D524	label	Statics::sheep_tempt_item	Sheep's tempt item (wheat): a function-local static of Sheep::registerGoals, followed by its initialised bit.
 82C7CB94	label	ItemLists::pig_food	The items a pig is tempted by and breeds with (carrot, potato, beetroot): a list and its length.
 82C66DA8	label	ItemLists::chicken_food	The items a chicken is tempted by and breeds with (seeds): a list and its length.
+82C63D80	label	EntityData::bat_flags		Bat's synched flags (byte): bit 0 set while it hangs from the ceiling (resting).

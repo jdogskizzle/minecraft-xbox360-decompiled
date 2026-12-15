@@ -60,6 +60,7 @@ def draft(cls, entry, names, ctor):
         elif op == 'fmr':
             freg[a[0]] = freg.get(a[1], ('?',)); fset_since_call.add(a[0])
         elif op == 'li':
+            if r(a[0])[0] == 'ctor' and int(a[1]) == 0: continue       # the null path of the allocation check
             reg[a[0]] = const(int(a[1])); set_since_call.add(a[0])
         elif op == 'lis':
             reg[a[0]] = const(int(a[1]) << 16); set_since_call.add(a[0])

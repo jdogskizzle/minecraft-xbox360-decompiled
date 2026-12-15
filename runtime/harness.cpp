@@ -25,7 +25,7 @@ thread_local __jmp_buf_tag* guard = nullptr;
 thread_local uint32_t faultAddress = 0;      // set while guarded() runs; the fault handler jumps to it
 
 namespace {
-constexpr uint32_t BLOCK = 0x5800, ARGUMENT = 0x5600, MOCK = 0x5000, MOCK_VTABLE = 0x5100, OBJECT = 0x0, OBJECT_SIZE = 0x2000, LEVEL = 0x2000, LEVEL_SIZE = 0x800,
+constexpr uint32_t BLOCK = 0x5800, RANDOM = 0x5700, ARGUMENT = 0x5600, MOCK = 0x5000, MOCK_VTABLE = 0x5100, OBJECT = 0x0, OBJECT_SIZE = 0x2000, LEVEL = 0x2000, LEVEL_SIZE = 0x800,
                    SYNCHED = 0x2800, VTABLE = 0x2C00, ITEMS = 0x3000, ITEM_COUNT = 64;
 uint32_t noop = 0;
 #define MCX_HEX_(x) 0x##x
@@ -71,6 +71,7 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
         store32(block + OBJECT, vtable);
         // the world: only whether this is a client matters so far
         store32(block + OBJECT + 0xF8, block + LEVEL);
+        store32(block + OBJECT + 0x1E4, block + RANDOM);      // the entity's random number generator: an object in the sandbox, so that both runs see the same numbers
         store8(block + LEVEL + 0x15C, r.next() & 1);
         // the synched values: the owner, then one item per value; each item is an object of the game's own
         // item class for that value's type, so that setting one runs the game's code
