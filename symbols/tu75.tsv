@@ -4432,7 +4432,7 @@ address	kind	name	signature	comment	flags
 82224498	func	SynchedEntityData::setInt		Sets a synched int value: (this, accessor, value, notify). Template instance of set<T> for ints.
 822ED050	func	Creeper::explodeCreeper		Not client side: makes the explosion (power 3, doubled when powered), sets the dead flag, discards the creeper and spawns the lingering cloud. Java Creeper.explodeCreeper.
 82C67708	label	EntityData::creeper_swell_dir		Creeper's synched swell direction (int: 1 fuse burning, -1 cooling).
-82C6770C	label	EntityData::creeper_is_powered		Creeper's synched "powered by lightning" flag (byte).
-82C67710	label	EntityData::creeper_is_ignited		Creeper's synched "ignited by flint and steel" flag (byte).
-82C7C8E0	label	EntityData::pig_has_saddle		Pig's synched "has a saddle" flag (byte).
+82C6770C	label	EntityData::creeper_is_powered		Creeper's synched "powered by lightning" flag (byte flag).
+82C67710	label	EntityData::creeper_is_ignited		Creeper's synched "ignited by flint and steel" flag (byte flag).
+82C7C8E0	label	EntityData::pig_has_saddle		Pig's synched "has a saddle" flag (byte flag).
 82C7D48C	label	EntityData::sheep_wool_state		Sheep's synched wool state (byte): low 4 bits the dye colour, bit 4 set when sheared.

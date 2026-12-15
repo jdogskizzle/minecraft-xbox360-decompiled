@@ -9,6 +9,7 @@
 #include <csetjmp>
 #include <csignal>
 #include "thread.h"
+#include <mcx/gen/symbols.h>
 #include <chrono>
 #include <cstring>
 #include <map>
@@ -24,9 +25,12 @@ thread_local __jmp_buf_tag* guard = nullptr;
 thread_local uint32_t faultAddress = 0;      // set while guarded() runs; the fault handler jumps to it
 
 namespace {
-constexpr uint32_t BLOCK = 0x5600, MOCK = 0x5000, MOCK_VTABLE = 0x5100, OBJECT = 0x0, OBJECT_SIZE = 0x2000, LEVEL = 0x2000, LEVEL_SIZE = 0x800,
+constexpr uint32_t BLOCK = 0x5800, ARGUMENT = 0x5600, MOCK = 0x5000, MOCK_VTABLE = 0x5100, OBJECT = 0x0, OBJECT_SIZE = 0x2000, LEVEL = 0x2000, LEVEL_SIZE = 0x800,
                    SYNCHED = 0x2800, VTABLE = 0x2C00, ITEMS = 0x3000, ITEM_COUNT = 64;
 uint32_t noop = 0;
+#define MCX_HEX_(x) 0x##x
+#define MCX_HEX(x) MCX_HEX_(x)
+constexpr uint32_t STRING_CONSTRUCTOR = MCX_HEX(MCX_ADDR_std_wstring_wstring), STRING_TIDY = MCX_HEX(MCX_ADDR_std_wstring__Tidy), OPERATOR_DELETE = 0x82B8E638, WCSLEN = 0x82B8EEA0, STRING_ASSIGN = 0x82228648, STRING_ASSIGN_CSTR = 0x8222B130;
 std::vector<Case>& cases() { static std::vector<Case> v; return v; }
 
 // Memory that does not matter to the code but must not make a difference: random words, mostly
@@ -46,12 +50,13 @@ void scramble(uint32_t at, uint32_t size, Rng& rng) {
 } // namespace
 
 std::vector<uint32_t>& needed() { static std::vector<uint32_t> v; return v; }
-struct Item { uint32_t accessorGlobal, vtable; };      // a synched value the entities use, and its item class
+struct Item { uint32_t accessorGlobal, vtable; bool flag; };      // a synched value the entities use, and its item class
 std::vector<Item>& items() { static std::vector<Item> v; return v; }
 uint32_t defaultItemVtable = 0;
+uint32_t argumentObject(const Sandbox& sandbox, int copy) { return sandbox.block[copy] + ARGUMENT; }
 void noopFunction(uint32_t address) { noop = address; }
 void requireInitialised(uint32_t address) { needed().push_back(address); }
-void declareData(uint32_t accessorGlobal, uint32_t itemVtable) { items().push_back({accessorGlobal, itemVtable}); if (!defaultItemVtable) defaultItemVtable = itemVtable; }
+void declareData(uint32_t accessorGlobal, uint32_t itemVtable, bool flag) { items().push_back({accessorGlobal, itemVtable, flag}); if (!defaultItemVtable) defaultItemVtable = itemVtable; }
 void add(Case c) { cases().push_back(std::move(c)); }
 
 Sandbox::~Sandbox() { for (uint32_t b : block) if (b) mcx::free(b); }
@@ -61,7 +66,7 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
     uint64_t seed = rng.next();
     for (int copy = 0; copy < 2; copy++) {
         Rng r{seed * 2 + 1};
-        uint32_t block = sandbox.block[copy] = alloc(BLOCK, 0x100);
+        uint32_t block = sandbox.block[copy] = alloc(BLOCK, 0x10000);   // same low 16 bits in both copies: callees may truncate a returned pointer
         scramble(block, BLOCK, r);
         store32(block + OBJECT, vtable);
         // the world: only whether this is a client matters so far
@@ -77,7 +82,10 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
         }
         for (const Item& item : items()) {
             uint32_t accessor = load32(item.accessorGlobal), id = accessor ? load32(accessor) : ITEM_COUNT;
-            if (id < ITEM_COUNT) { store32(block + ITEMS + 16 * id, item.vtable); store32(block + ITEMS + 16 * id + 4, accessor); }
+            if (id < ITEM_COUNT) {
+                store32(block + ITEMS + 16 * id, item.vtable); store32(block + ITEMS + 16 * id + 4, accessor);
+                if (item.flag) store32(block + ITEMS + 16 * id + 12, (r.next() & 1) << 24);       // the byte is the first of the word
+            }
         }
         // an object that mocked calls can return: its vtable's every entry is a function that does nothing
         store32(block + MOCK, block + MOCK_VTABLE);
@@ -101,8 +109,8 @@ std::string differences(const Sandbox& sandbox) {
         uint32_t baseA, sizeA, baseB, sizeB;
         if (gameHeapContaining(a, baseA, sizeA) && gameHeapContaining(b, baseB, sizeB) && sizeA == sizeB && a - baseA == b - baseB) continue;
         char text[160];
-        const char* where = o < OBJECT_SIZE ? "object" : o < SYNCHED ? "level" : o < ITEMS ? "synched table" : o < MOCK ? "synched value" : "mock object";
-        uint32_t at = o < OBJECT_SIZE ? o : o < SYNCHED ? o - LEVEL : o < ITEMS ? o - SYNCHED : o < MOCK ? o - ITEMS : o - MOCK;
+        const char* where = o < OBJECT_SIZE ? "object" : o < SYNCHED ? "level" : o < ITEMS ? "synched table" : o < MOCK ? "synched value" : o < ARGUMENT ? "mock object" : "argument object";
+        uint32_t at = o < OBJECT_SIZE ? o : o < SYNCHED ? o - LEVEL : o < ITEMS ? o - SYNCHED : o < MOCK ? o - ITEMS : o < ARGUMENT ? o - MOCK : o - ARGUMENT;
         std::snprintf(text, sizeof text, "%s +0x%X differs: 0x%08X in the game, 0x%08X in the rewrite", where, at, a, b);
         return text;
     }
@@ -124,6 +132,8 @@ struct Call {
     uint32_t function = 0;
     uint32_t r[8] = {};
     uint64_t f[4] = {};
+    std::string text;                      // for a string constructor: the characters it was given
+    uint8_t width[8] = {4, 4, 4, 4, 4, 4, 4, 4};
     int integers = -1, floats = -1;        // which integer registers (a bit mask) and how many float registers the caller passed (known for the rewrite only)
 };
 
@@ -155,24 +165,38 @@ bool mockingAvailable() {
 void registerTransparent(uint32_t address) { transparent().insert(address); }
 
 bool mockCall(const char* function, PPCContext& ctx, uint8_t*) {
+    if (std::strncmp(function, "__imp__sub_", 11)) return false;       // the recompiler's own helpers (register save and restore) are not game functions
     MockRun::Impl& m = *static_cast<MockRun::Impl*>(mock);
     uint32_t address = uint32_t(strtoul(strrchr(function, '_') + 1, nullptr, 16));
     if (transparent().count(address)) return false;
+    // Parts of building and freeing a string: answered without counting, since the game inlines them in different
+    // ways (and frees only long strings, which it reads from memory a mocked constructor never filled).
+    if (address == WCSLEN || address == STRING_TIDY || address == OPERATOR_DELETE) { ctx.r3.u64 = 0; return true; }
     if (!m.entered && address == m.entry) { m.entered = true; abi::lastCallIntegers = abi::lastCallFloats = -1; return false; }
     Call c;
     c.function = address;
+    // however the compiler built a string from characters (the constructor, or wcslen and assign inline),
+    // it counts as one event: a string made from this text
+    if (address == STRING_ASSIGN || address == STRING_ASSIGN_CSTR) c.function = STRING_CONSTRUCTOR;
     const PPCRegister* gpr[8] = {&ctx.r3, &ctx.r4, &ctx.r5, &ctx.r6, &ctx.r7, &ctx.r8, &ctx.r9, &ctx.r10};
     for (int i = 0; i < 8; i++) c.r[i] = gpr[i]->u32;
     const PPCRegister* fpr[4] = {&ctx.f1, &ctx.f2, &ctx.f3, &ctx.f4};
     for (int i = 0; i < 4; i++) c.f[i] = fpr[i]->u64;
-    c.integers = abi::lastCallIntegers; c.floats = abi::lastCallFloats;
+    if (c.function == STRING_CONSTRUCTOR) {    // (string, characters, ...): keep what it was given
+        for (uint32_t at = c.r[1]; c.text.size() < 256; at += 2) {
+            uint16_t ch = load16(at);
+            if (!ch) break;
+            c.text += ch < 128 ? char(ch) : '?';
+        }
+    }
+    c.integers = abi::lastCallIntegers; c.floats = abi::lastCallFloats; std::memcpy(c.width, abi::lastCallWidth, 8);
     abi::lastCallIntegers = abi::lastCallFloats = -1;
     // the canned answer depends on the seed, the position and the callee: the same for the game's code and the rewrite
     uint64_t h = (m.seed ^ (m.calls.size() * 0x9E3779B97F4A7C15ull) ^ address) * 0xBF58476D1CE4E5B9ull;
     h ^= h >> 31;
     switch (h & 3) {
         case 0: ctx.r3.u64 = 0; break;
-        case 1: ctx.r3.u64 = (h >> 8) % 4; break;
+        case 1: case 2: ctx.r3.u64 = 1; break;       // 0 and 1 only: the callee may return a bool, which the game never sees as anything else
         default: ctx.r3.u64 = m.object; break;
     }
     ctx.f1.f64 = double(float((h >> 16) % 2000) / 100.0f - 10.0f);
@@ -181,8 +205,14 @@ bool mockCall(const char* function, PPCContext& ctx, uint8_t*) {
 }
 
 std::string compareCalls(const MockRun& game, const MockRun& rewrite) {
-    const auto& a = game.impl->calls;
-    const auto& b = rewrite.impl->calls;
+    // Freeing a string is left out: the game's inlined destructor only calls these for a long string, and
+    // reads that from memory a mocked constructor never filled.
+    auto relevant = [](const std::vector<Call>& all) {
+        std::vector<Call> out;
+        for (const Call& c : all) if (c.function != STRING_TIDY && c.function != OPERATOR_DELETE) out.push_back(c);
+        return out;
+    };
+    const std::vector<Call> a = relevant(game.impl->calls), b = relevant(rewrite.impl->calls);
     auto name = [](uint32_t f) { char t[16]; std::snprintf(t, sizeof t, "0x%08X", f); return std::string(t); };
     // a pointer into the object's own block compares by position; a pointer into the stack just as a stack object
     auto same = [&](uint32_t x, uint32_t y) {
@@ -196,10 +226,15 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite) {
     for (size_t i = 0; i < n; i++) {
         if (a[i].function != b[i].function)
             return "call " + std::to_string(i + 1) + ": the game's code called " + name(a[i].function) + ", the rewrite " + name(b[i].function);
+        if (a[i].function == STRING_CONSTRUCTOR) {
+            if (a[i].text != b[i].text) return "call " + std::to_string(i + 1) + ": the string is \"" + a[i].text + "\" in the game, \"" + b[i].text + "\" in the rewrite";
+            continue;
+        }
         int mask = b[i].integers < 0 ? 0xFF : b[i].integers, floats = b[i].floats < 0 ? 4 : std::min(b[i].floats, 4);
         for (int k = 0; k < 8; k++) {
             if (!(mask >> k & 1)) continue;
-            if (!same(a[i].r[k], b[i].r[k])) {
+            uint32_t keep = b[i].width[k] == 1 ? 0xFFu : b[i].width[k] == 2 ? 0xFFFFu : 0xFFFFFFFFu;      // the width the rewrite passed
+            if (!same(a[i].r[k] & keep, b[i].r[k] & keep)) {
                 char t[160]; std::snprintf(t, sizeof t, "call %zu to %s, argument %d: 0x%08X in the game, 0x%08X in the rewrite", i + 1, name(a[i].function).c_str(), k + 1, a[i].r[k], b[i].r[k]);
                 return t;
             }
@@ -252,6 +287,7 @@ int runAll() {
         auto seedFor = [&](int run) { return Rng{seed * 1000003 + std::hash<std::string>{}(c.name) * 31 + (mocked ? 17 : 0) + uint64_t(run) * 7919 + 1}; };
         // The game's code is given artificial objects and may write through garbage pointers, so the
         // runs happen in a copy of the process (fork); a crash or hang there costs one run, not the game.
+        int stopped = 0;
         for (int start = 0; start < runs;) {
             int fds[2];
             if (pipe(fds)) fatal("harness: pipe failed");
@@ -273,7 +309,7 @@ int runAll() {
             int last = start - 1;
             for (;;) {
                 struct pollfd p{fds[0], POLLIN, 0};
-                if (poll(&p, 1, 20000) <= 0) { kill(child, SIGKILL); break; }       // a hang
+                if (poll(&p, 1, 5000) <= 0) { kill(child, SIGKILL); break; }        // a hang
                 char buf[4096];
                 ssize_t n = read(fds[0], buf, sizeof buf);
                 if (n <= 0) break;
@@ -294,8 +330,9 @@ int runAll() {
             close(fds[0]);
             int status; waitpid(child, &status, 0);
             if (last < runs - 1 && !(WIFEXITED(status) && WEXITSTATUS(status) == 0)) {   // the run after the last report ended the process
-                if (!fault++) faulted = "the game's code stopped the process";
+                if (!fault++) faulted = "the game's code hung or stopped the process";
                 last++;
+                if (same + diff == 0 && ++stopped >= 3) break;      // it never gets anywhere: give up on this pass
             }
             start = last + 1;
         }

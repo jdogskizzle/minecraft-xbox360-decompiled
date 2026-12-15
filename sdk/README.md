@@ -67,8 +67,15 @@ pass runs.
 A method ends up identical, different (the first difference is named: `object +0x74C`,
 `synched value +0x15C`, `call 2 to 0x8234C038, float argument 2: 0.5 in the game, 0.6 in the
 rewrite`, a return value), or "could not run" (the game's code faults even on a mocked object).
-Heap pointers compare by block size, since two allocations cannot share an address. Methods that
-take text or pointers are not covered yet.
+Heap pointers compare by block size, since two allocations cannot share an address.
+
+Pointer arguments (a save tag, say) are artificial objects, and such methods run in the mocked pass
+only. Text is compared by content: however the compiler built a string from characters (the
+constructor, or `wcslen` and `assign` inline) it counts as one event, "a string made from this text",
+so a misspelt key in a save method is caught. Freeing a string is ignored. Arguments are compared at the
+width the rewrite passes (a byte is a byte), and callees answer 0, 1 or an object pointer, because the
+harness cannot know a callee's return type and the game never sees a `bool` as anything else.
+Synched values marked `(byte flag)` in the symbol file only ever hold 0 or 1 in the fixtures.
 
 An identical result over random inputs is stronger than a play test (it reaches values a game never
 produces), but it is not a proof, and it says nothing about methods that need a world.

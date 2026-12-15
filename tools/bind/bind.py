@@ -165,7 +165,8 @@ def main():
             hooks.append(f'static const int harness_ready_{p[0]} = (::mcx::harness::requireInitialised(0x{p[0]}), 0);')
             kind = 'DataItem_Impl<unsigned_char>' if '(byte' in line else 'DataItem_Impl<int>' if '(int' in line else None
             if kind and binder.vtable.get(kind):
-                hooks.append(f'static const int harness_data_{p[0]} = (::mcx::harness::declareData(0x{p[0]}, 0x{binder.vtable[kind]:08X}), 0);')
+                flag = 'true' if '(byte flag' in line else 'false'      # a flag only ever holds 0 or 1
+                hooks.append(f'static const int harness_data_{p[0]} = (::mcx::harness::declareData(0x{p[0]}, 0x{binder.vtable[kind]:08X}, {flag}), 0);')
     noop = binder.by_name.get('Chicken::causeFallDamage', [None])[0]      # a game function that returns at once
     if noop: hooks.append(f'static const int harness_noop = (::mcx::harness::noopFunction(0x{noop}), 0);')
     out += hooks

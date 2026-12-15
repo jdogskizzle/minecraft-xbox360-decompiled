@@ -27,6 +27,7 @@ struct Sandbox {
     ~Sandbox();
 };
 bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng);
+uint32_t argumentObject(const Sandbox& sandbox, int copy);   // an artificial object for a pointer argument (one per copy)
 // The first difference between the two copies' memory ("" when identical)
 std::string differences(const Sandbox& sandbox);
 // Runs f; false if it faulted (the game's code was given an object too artificial for it)
@@ -56,11 +57,12 @@ void registerTransparent(uint32_t address);                  // a rewritten meth
 std::string compareCalls(const MockRun& game, const MockRun& rewrite);
 void add(Case c);
 void requireInitialised(uint32_t address);   // a global the game fills in later (a pointer): the harness waits for it
-void declareData(uint32_t accessorGlobal, uint32_t itemVtable);   // a synched value and the game's item class for its type
+void declareData(uint32_t accessorGlobal, uint32_t itemVtable, bool flag);   // a synched value and the game's item class for its type
 void noopFunction(uint32_t address);       // a game function that does nothing (the fixtures' notification slot)
 
-template <class T> T generate(Rng& rng) {
-    if constexpr (std::is_same_v<T, bool>) return rng.next() & 1;
+template <class T> T generate(Rng& rng, const Sandbox& sandbox, int copy) {
+    if constexpr (std::is_pointer_v<T>) return fromAddress<std::remove_pointer_t<T>>(argumentObject(sandbox, copy));
+    else if constexpr (std::is_same_v<T, bool>) return rng.next() & 1;
     else if constexpr (std::is_floating_point_v<T>) {
         static const float common[] = {0, 1, -1, 0.5f, 2, 3, 10, 100};
         switch (rng.next() % 3) {
@@ -84,16 +86,21 @@ template <class R> std::string show(const R& v) {
     else return "a value";
 }
 
-// Registers a rewritten method. Methods with parameters that are not numbers are left out for now.
+// Registers a rewritten method. Parameters can be numbers or pointers (an artificial object).
 template <uint32_t Address, class R, class C, class... A>
 void addMethod(const char* name, uint32_t vtable, int slot, Function<Address, R(C*, A...)> game, R (C::*rewrite)(A...)) {
-    if constexpr (!(std::is_arithmetic_v<A> && ...)) return;
+    if constexpr (!((std::is_arithmetic_v<A> || std::is_pointer_v<A>) && ...)) return;
     else {
     registerTransparent(Address);
     add({name, [=](Rng& rng, std::string& detail, bool mocked) -> Verdict {
+        // With a pointer argument the game's own callees would run on an artificial object and read uninitialised
+        // memory, so two runs of the same code need not agree: only the mocked pass is meaningful.
+        if (!mocked && (std::is_pointer_v<A> || ...)) { detail = "not run for real: it takes a pointer argument"; return Verdict::Fault; }
         Sandbox sandbox;
         if (!prepare(sandbox, vtable, rng)) return Verdict::Fault;
-        std::tuple<A...> args{generate<A>(rng)...};
+        Rng forGame = rng, forRewrite = rng;
+        std::tuple<A...> gameArgs{generate<A>(forGame, sandbox, 0)...}, rewriteArgs{generate<A>(forRewrite, sandbox, 1)...};
+        rng = forGame;
         uint64_t mockSeed = rng.next() * 2654435761ull + 1;
         MockRun gameCalls(Address, false, sandbox, 0, mockSeed), rewriteCalls(0, true, sandbox, 1, mockSeed);
         struct Switch { MockRun& r; bool active; Switch(MockRun& r, bool a) : r(r), active(a) { if (active) r.on(); } ~Switch() { if (active) r.off(); } };
@@ -103,13 +110,13 @@ void addMethod(const char* name, uint32_t vtable, int slot, Function<Address, R(
         std::string returned;
         std::conditional_t<std::is_void_v<R>, int, R> a{}, b{};
         if constexpr (std::is_void_v<R>) {
-            ok = guarded([&] { Switch s(gameCalls, mocked); std::apply([&](A... x) { game.original(original, x...); }, args); });
+            ok = guarded([&] { Switch s(gameCalls, mocked); std::apply([&](A... x) { game.original(original, x...); }, gameArgs); });
             if (!ok) { detail = "the game's code faulted at " + where(); return Verdict::Fault; }
-            ok = guarded([&] { Switch s(rewriteCalls, mocked); abi::OverrideScope scope(slot >= 0 ? rewritten : nullptr, slot); std::apply([&](A... x) { (rewritten->*rewrite)(x...); }, args); });
+            ok = guarded([&] { Switch s(rewriteCalls, mocked); abi::OverrideScope scope(slot >= 0 ? rewritten : nullptr, slot); std::apply([&](A... x) { (rewritten->*rewrite)(x...); }, rewriteArgs); });
         } else {
-            ok = guarded([&] { Switch s(gameCalls, mocked); a = std::apply([&](A... x) { return game.original(original, x...); }, args); });
+            ok = guarded([&] { Switch s(gameCalls, mocked); a = std::apply([&](A... x) { return game.original(original, x...); }, gameArgs); });
             if (!ok) { detail = "the game's code faulted at " + where(); return Verdict::Fault; }
-            ok = guarded([&] { Switch s(rewriteCalls, mocked); abi::OverrideScope scope(slot >= 0 ? rewritten : nullptr, slot); b = std::apply([&](A... x) { return (rewritten->*rewrite)(x...); }, args); });
+            ok = guarded([&] { Switch s(rewriteCalls, mocked); abi::OverrideScope scope(slot >= 0 ? rewritten : nullptr, slot); b = std::apply([&](A... x) { return (rewritten->*rewrite)(x...); }, rewriteArgs); });
             if (ok && !same(a, b)) returned = "returned " + show(a) + " in the game, " + show(b) + " in the rewrite";
         }
         if (!ok) { detail = "the rewrite faulted at " + where(); return Verdict::Fault; }
