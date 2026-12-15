@@ -11,6 +11,7 @@
 #include <ppc_recomp_shared.h>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <type_traits>
@@ -177,6 +178,9 @@ class Mod {
 public:
     Mod(const char* name, const char* description);
     bool enabled() const;
+    // A rewritten game method is first only compared with the game's own code (which still
+    // decides); with MCX_MOD_<NAME>_LIVE=1 the rewrite decides.
+    bool live() const;
     // A setting from MCX_MOD_<NAME>_<KEY> (upper case), or the given default.
     double option(const char* key, double fallback) const;
     void log(const char* format, ...) const __attribute__((format(printf, 2, 3)));
@@ -190,7 +194,19 @@ struct OnBlocksReady {
     OnBlocksReady(const Mod& mod, void (*listener)());
 };
 
+// the outcome of comparing a rewritten method's result with the game's, counted per method
+void reportCheck(const Mod& mod, const char* what, bool same, const std::string& detail);
+
 namespace abi {
+template <class T> std::string show(const T& v) {
+    if constexpr (std::is_pointer_v<T>) return "address 0x" + [&] { char b[16]; std::snprintf(b, sizeof b, "%08X", toAddress(v)); return std::string(b); }();
+    else if constexpr (std::is_arithmetic_v<T>) return std::to_string(v);
+    else return "?";
+}
+template <class T> T check(const Mod& mod, const char* what, T original, T rewritten) {
+    reportCheck(mod, what, original == rewritten, original == rewritten ? "" : "game " + show(original) + ", rewrite " + show(rewritten));
+    return mod.live() ? rewritten : original;
+}
 template <class F> struct Override;
 template <uint32_t Address, class R, class... A> struct Override<Function<Address, R(A...)>> {
     using Implementation = R (*)(A...);
@@ -228,6 +244,12 @@ struct Original { Original(PPCFunc*& slot, PPCFunc* function) { slot = function;
         ::mcx::abi::Override<std::remove_const_t<decltype(function)>>::enter(ctx, mcx_override_##at); \
     }                                                                                                  \
     static decltype(function)::Return mcx_override_##at parameters
+
+// MCX_CHECK(mod, game's result, rewritten result): see Mod::live. Both are evaluated.
+#define MCX_CHECK(mod, original, rewritten) ::mcx::abi::check(mod, #rewritten, original, rewritten)
+
+// Logs the first time a rewritten method that changes state runs live.
+#define MCX_RAN(mod, what) do { static bool once_; if (!once_) { once_ = true; (mod).log("running the rewrite of %s", what); } } while (0)
 
 // An address from the symbol database as a number: MCX_ADDRESS(MCX_ADDR_Block_getId).
 #define MCX_ADDRESS(token) MCX_ADDRESS_(token)

@@ -237,7 +237,7 @@ def main():
 
     def body(a):
         t = texts[a]
-        return clean(t)
+        return f'// @ {a.upper()}\n' + clean(t)
 
     for (system, top), rows in sorted(owner_files.items()):
         rows.sort(key=order)

@@ -5,6 +5,8 @@
 #include "guest.h"
 #include <cstdarg>
 #include <cstdlib>
+#include <map>
+#include <mutex>
 #include <set>
 #include <vector>
 
@@ -47,6 +49,26 @@ PPCFunc* gameFunction(uint32_t address) {
     PPCFunc* function = PPC_LOOKUP_FUNC(g_base, address);
     if (!function) fatal("SDK: no game function at 0x%08X", address);
     return function;
+}
+
+bool Mod::live() const {
+    static std::map<std::string, bool> cache;
+    static std::mutex lock;
+    std::lock_guard g(lock);
+    auto it = cache.find(name);
+    if (it == cache.end()) it = cache.emplace(name, option("live", 0) != 0).first;
+    return it->second;
+}
+void reportCheck(const Mod& mod, const char* what, bool same, const std::string& detail) {
+    static std::map<std::string, std::pair<uint64_t, uint64_t>> counts;     // calls, mismatches
+    static std::mutex lock;
+    std::lock_guard g(lock);
+    auto& [calls, bad] = counts[std::string(mod.name) + ":" + what];
+    calls++;
+    if (!same) bad++;
+    if (calls == 1) mod.log("%s: first call%s", what, same ? " (matches the game)" : "");
+    if (!same && bad <= 3) mod.log("MISMATCH in %s: %s", what, detail.c_str());
+    if (same && calls == 1000) mod.log("%s: 1000 calls, %llu mismatches", what, (unsigned long long)bad);
 }
 
 Mod::Mod(const char* name, const char* description) : name(name), description(description) { mods().push_back(this); }
