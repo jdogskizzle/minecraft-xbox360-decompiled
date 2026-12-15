@@ -15,7 +15,7 @@ obj="$out/$o"; mkdir -p "$obj"
 simde="$root/third_party/XenonRecomp/thirdparty/simde"
 jobs="$(( ${MCX_CPU_QUOTA%\%} / 100 ))"
 cxx=(clang++ -std=c++20 -O2 -march=x86-64-v3 -fno-strict-aliasing -I "$out/ppc" -I "$simde")
-docker run --rm --cpus="$jobs" --memory="$MCX_MEMORY_MAX" -u "$(id -u):$(id -g)" \
+run_guarded "docker kill mcx-compile-$$" docker run --rm --name "mcx-compile-$$" --cpus="$jobs" --memory="$MCX_MEMORY_MAX" -u "$(id -u):$(id -g)" \
     -v "$root:$root" -v "$work:$work" -w "$out" mcx-toolchain sh -c '
     set -e
     ls ppc/*.cpp | xargs -P '"$jobs"' -I{} sh -c '\''o='"$o"'/$(basename {} .cpp).o; [ "$o" -nt {} ] || '"${cxx[*]} ${trace[*]}"' -c {} -o "$o"'\''
@@ -50,7 +50,7 @@ python3 "$root/tools/sdk/gen.py" "$root/symbols/tu75.tsv" "$out/gen"
 # objects of removed sources must not stay in the link
 rm -f "$obj"/runtime/*.o "$obj"/mods/*.o
 rt=(-I "$root/sdk/include" -I "$root/runtime" -I "$xr/XenonUtils" -I "$stb" -I "$out/gen" -g)
-docker run --rm --cpus="$jobs" --memory="$MCX_MEMORY_MAX" -u "$(id -u):$(id -g)" \
+run_guarded "docker kill mcx-link-$$" docker run --rm --name "mcx-link-$$" --cpus="$jobs" --memory="$MCX_MEMORY_MAX" -u "$(id -u):$(id -g)" \
     -v "$root:$root" -v "$work:$work" -w "$out" mcx-toolchain sh -c "
     set -e
     ${cxx[*]} -c stubs.cpp -o $o/stubs.o

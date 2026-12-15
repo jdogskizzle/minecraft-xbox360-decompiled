@@ -22,8 +22,39 @@ export GHIDRA_HEADLESS_JAVA_OPTIONS="-Dcpu.core.override=$MCX_GHIDRA_THREADS ${G
 # and CPU load led to these; keep them conservative.
 : "${MCX_CPU_QUOTA:?set MCX_CPU_QUOTA in config.env (see config.example.env)}"
 : "${MCX_MEMORY_MAX:?set MCX_MEMORY_MAX in config.env (see config.example.env)}"
+
+# The caps did not stop a third crash, which also came while a GPU job ran alongside. So:
+#   MCX_AVOID_CONTAINERS (optional)  Docker containers that must not run at the same time as a
+#                                    heavy job here (comma-separated)
+busy_container() {
+    local c
+    for c in ${MCX_AVOID_CONTAINERS//,/ }; do
+        [ "$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null)" = true ] && { echo "$c"; return 0; }
+    done
+    return 1
+}
+# run_guarded STOP-COMMAND COMMAND...: refuses to start while such a container runs, and runs
+# STOP-COMMAND if one starts while COMMAND is running
+MCX_AVOID_CONTAINERS="${MCX_AVOID_CONTAINERS:-}"
+run_guarded() {
+    local stop=$1 c job watch status=0
+    shift
+    if c=$(busy_container); then echo "not starting: container $c is running (MCX_AVOID_CONTAINERS)" >&2; return 75; fi
+    "$@" &
+    job=$!
+    ( while kill -0 "$job" 2>/dev/null; do
+          if c=$(busy_container); then echo "stopping: container $c started" >&2; $stop >/dev/null 2>&1; break; fi
+          sleep 5
+      done ) &
+    watch=$!
+    wait "$job" || status=$?
+    kill "$watch" 2>/dev/null || true
+    wait "$watch" 2>/dev/null || true
+    return "$status"
+}
 run_limited() {
-    systemd-run --user --scope --quiet \
+    local unit="mcx-$$-$RANDOM"
+    run_guarded "systemctl --user stop $unit.scope" systemd-run --user --scope --quiet --unit="$unit" \
         -p CPUQuota="$MCX_CPU_QUOTA" -p MemoryMax="$MCX_MEMORY_MAX" -p MemorySwapMax=0 \
         nice -n 19 ionice -c 3 "$@"
 }
