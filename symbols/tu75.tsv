@@ -4562,3 +4562,7 @@ address	kind	name	signature	comment	flags
 82330D00	func	Entity::distanceToPoint	Straight-line distance from an entity to a point: (entity, x, y, z).
 8232F558	func	Endermite::setPlayerSpawned	Marks an endermite as one that came from a player's ender pearl.
 824FDD00	func	Random::nextGaussian	A normally distributed random number. Java Random.nextGaussian.
+823D2CE8	func	ItemInstance::ItemInstance	New item stack of one of an item: (memory, item).
+823D2D90	func	ItemInstance::ItemInstance	New item stack: (memory, item, count, damage).
+823E8DF8	func	Inventory::add	Puts an item stack into a player's inventory: (inventory, stack shared_ptr, released by the call). False if there was no room.
+824D9540	func	Player::drop	A player drops an item stack into the world: (out item entity shared_ptr, player, stack shared_ptr released by the call, randomly).
