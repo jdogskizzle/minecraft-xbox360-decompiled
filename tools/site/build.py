@@ -11,6 +11,8 @@ sys.path.insert(0, os.path.join(HERE, '..', 'analysis'))
 sys.path.insert(0, os.path.join(HERE, '..', 'java'))
 from decomp import ROOT, WORK, functions, family, library
 from match import Hierarchy
+sys.path.insert(0, HERE)
+import rewrite_stats
 
 AUTO = re.compile(r'(^|::)(vfunc_(off[0-9a-f]+_)?\d+|Function_[0-9A-Fa-f]+(_\d+)?|FUN_[0-9a-f]+|thunk_\w+)$')
 SYSTEMS = [('Entity', 'Entities and mobs'), ('Block', 'Blocks'), ('Item', 'Items'), ('BlockEntity', 'Block entities')]
@@ -88,6 +90,30 @@ def bar(label, named, total, widest):
             f'<div class="fill" style="width:{share * 100:.1f}%"></div></div></li>')
 
 
+def rewrite_history(complete, partial, functions_done, total):
+    """[(when, functions rewritten, note)] kept in work/site/rewrite_history.tsv: one row each time the count changes"""
+    path = os.path.join(WORK, 'site', 'rewrite_history.tsv')
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    rows = [l.rstrip('\n').split('\t') for l in open(path)] if os.path.exists(path) else []
+    note = subprocess.run(['git', '-C', os.path.join(WORK, 'game'), 'log', '-1', '--format=%s'], capture_output=True, text=True).stdout.strip()
+    now = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
+    if not rows or int(rows[-1][2]) != functions_done or int(rows[-1][1]) != complete:
+        rows.append([now, str(complete), str(functions_done), note or 'rewritten source updated'])
+        open(path, 'w').write(''.join('\t'.join(r) + '\n' for r in rows))
+    return [(r[0], int(r[2]), r[3]) for r in rows]
+
+
+def rewrite_bar(label, s, widest):
+    share = s['done'] / s['total'] if s['total'] else 0
+    partly = f' · {s["partial"]:,} partly done' if s['partial'] else ''
+    return (f'<li><div class="row"><span>{html.escape(label)}</span>'
+            f'<span class="num"><b>{s["complete"]:,}</b> of {s["classes"]:,} classes complete{partly}</span></div>'
+            f'<div class="track" style="width:{max(s["total"] / widest * 100, 4):.1f}%" role="img" '
+            f'aria-label="{html.escape(label)}: {s["done"]:,} of {s["total"]:,} functions rewritten">'
+            f'<div class="fill" style="width:{share * 100:.1f}%"></div></div>'
+            f'<div class="sub num">{s["done"]:,} of {s["total"]:,} functions rewritten ({share:.0%})</div></li>')
+
+
 def main():
     glue = generated()
     systems, libraries = coverage()
@@ -97,6 +123,12 @@ def main():
     past = history()
     widest = max(t for _, _, t in systems)
     built = datetime.date.today().isoformat()
+    r = rewrite_stats.stats()
+    rs = r['systems']
+    classes = sum(x['classes'] for x in rs.values()); complete = sum(x['complete'] for x in rs.values())
+    partial = sum(x['partial'] for x in rs.values()); fdone = sum(x['done'] for x in rs.values()); ftotal = sum(x['total'] for x in rs.values())
+    rwidest = max(x['total'] for x in rs.values())
+    rhist = rewrite_history(complete, partial, fdone, ftotal)
     page = TEMPLATE
     values = {
         'PERCENT': f'{named / total:.0%}', 'PERCENTNUMBER': f'{named / total * 100:.0f}', 'PERCENTRAW': f'{named / total * 100:.2f}',
@@ -107,13 +139,19 @@ def main():
                           for w, n, s in past[-12:]),
         'RECENT': '\n'.join(f'<li><time>{d}</time><span>{html.escape(s)}</span></li>' for d, s in recent()),
         'BUILT': built,
+        'COMPLETE': f'{complete:,}', 'CLASSES': f'{classes:,}', 'PARTIAL': f'{partial:,}', 'FDONE': f'{fdone:,}', 'FTOTAL': f'{ftotal:,}',
+        'FSHARE': f'{fdone / ftotal:.1%}', 'FSHARERAW': f'{fdone / ftotal * 100:.2f}', 'SKIPPED': f'{r["skipped"]:,}',
+        'RBARS': '\n'.join(rewrite_bar(label, x, rwidest) for label, x in rs.items() if x['classes']),
+        'NEAR': '\n'.join(f'<li><span><b>{html.escape(c)}</b></span><span class="num">{f} of {t} functions; left: {html.escape(", ".join(left[:4]))}{" …" if len(left) > 4 else ""}</span></li>' for c, f, t, left in r['near']),
+        'RHISTORY': json.dumps([[w, n, note] for w, n, note in rhist]).replace('<', '\\u003c'),
+        'RROWS': '\n'.join(f'<tr><td>{w[:10]}</td><td class="num">{n:,}</td><td>{html.escape(note)}</td></tr>' for w, n, note in rhist[-12:]),
     }
     for key, value in values.items():
         page = page.replace('{{' + key + '}}', value)
     out = os.path.join(WORK, 'site')
     os.makedirs(out, exist_ok=True)
     open(os.path.join(out, 'index.html'), 'w').write(page)
-    print(f'{named:,} of {total:,} game functions named ({named / total:.1%}); {len(past)} history points '
+    print(f'{complete:,} of {classes:,} classes complete, {fdone:,} of {ftotal:,} functions rewritten; {named:,} of {total:,} named ({named / total:.1%}); {len(past)} history points '
           f'-> {os.path.join(out, "index.html")}')
 
 
@@ -122,12 +160,12 @@ TEMPLATE = '''<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Xbox 360 Edition decomp progress</title>
-<meta name="claude:search" content="Progress page for an unofficial decompilation of Minecraft: Xbox 360 Edition. Shows the share of game functions that have names, a breakdown by system, how the name database has grown, and recent changes.">
+<title>Xbox 360 Edition decomp: C++ progress</title>
+<meta name="claude:search" content="Progress page for an unofficial decompilation of Minecraft: Xbox 360 Edition into readable C++. Shows how many classes are complete, a breakdown by system, the classes closest to done, and how many functions have been rewritten and verified.">
 <link rel="preconnect" href="https://fonts.gstatic.com">
 <link href="https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
 <style>
-/* one column: headline share, systems, growth, what works, recent changes */
+/* one column: classes complete, systems, closest to done, growth, naming, what works, recent changes */
 :root {
   --bg: #f3f5f2; --panel: #ffffff; --ink: #1c2420; --muted: #5b665f; --line: #d8ded7;
   --named: #2f7d4a; --rest: #dde3dc;
@@ -154,6 +192,7 @@ ul { list-style: none; margin: 0; padding: 0; }
 .systems { display: flex; flex-direction: column; gap: 14px; }
 .row { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 4px; }
 .track { height: 12px; background: var(--rest); }
+.sub { font-size: .8rem; color: var(--muted); margin-top: 3px; }
 .fill { height: 100%; background: var(--named); border-radius: 0 3px 3px 0; }
 .panel { background: var(--panel); border: 1px solid var(--line); padding: 16px; }
 #chart { position: relative; }
@@ -172,29 +211,49 @@ summary:focus-visible, svg:focus-visible { outline: 2px solid var(--named); }
 <main>
 <header>
   <h1>Xbox 360 Edition decomp</h1>
-  <p class="muted">Working out what every function in Minecraft: Xbox 360 Edition (title update 75) does, so it can be read, changed and brought forward to newer Java Edition features.</p>
-  <div class="hero">{{PERCENTNUMBER}}<span class="unit">%</span></div>
-  <p><b class="num">{{NAMED}}</b> of <span class="num">{{TOTAL}}</span> game functions have a name. <span class="num">{{LEFT}}</span> to go.</p>
-  <div class="meter" role="img" aria-label="{{PERCENT}} of game functions named"><div style="width:{{PERCENTRAW}}%"></div></div>
-  <p class="note"><b class="num">{{GLUE}}</b> of the named functions are compiler-generated startup, shutdown and factory code, identified by exact pattern. Without them, <b class="num">{{LOGIC}}</b> of game functions are named.</p>
-  <p class="note">A further {{LIBRARY}} functions belong to third-party and platform libraries and are not being named. A name can come from hand analysis, from matching Java Edition, or from a language model reading the code, and not every one is verified. Constructors and destructors named automatically are included.</p>
+  <p class="muted">Turning Minecraft: Xbox 360 Edition (title update 75) back into readable C++ that can be changed and brought forward to newer Java Edition features. Each class counts only when all of it is rewritten.</p>
+  <div class="hero">{{COMPLETE}}</div>
+  <p><b class="num">{{COMPLETE}}</b> of <span class="num">{{CLASSES}}</span> classes are complete C++. <span class="num">{{PARTIAL}}</span> more are partly rewritten.</p>
+  <div class="meter" role="img" aria-label="{{FSHARE}} of functions rewritten"><div style="width:{{FSHARERAW}}%"></div></div>
+  <p class="note"><b class="num">{{FDONE}}</b> of <span class="num">{{FTOTAL}}</span> functions across all counted classes are rewritten ({{FSHARE}}). Every rewritten function is checked against the game's original code by a test harness: the same inputs run through both, and every result and every byte written must match.</p>
+  <p class="note">A class is complete when every function the game has for it is rewritten, whether or not it has a name yet. Constructors, destructors and the factory functions ({{SKIPPED}} of them) are not rewritten yet and are not counted, or no class could finish.</p>
 </header>
 
 <section>
   <h2>By system</h2>
   <ul class="systems">
-{{BARS}}
+{{RBARS}}
   </ul>
-  <p class="note">Bar length is the number of functions; the filled part is named.</p>
+  <p class="note">Bar length is the number of functions; the filled part is rewritten and checked.</p>
 </section>
 
 <section>
-  <h2>Names in the database</h2>
-  <div class="panel"><div id="chart"><svg id="plot" tabindex="0" aria-label="Names in the database over time; the table below lists the values"></svg><div id="tip"></div></div></div>
-  <p class="note">One entry can name a method in many classes at once, so this is smaller than the function count. A drop means names that turned out to be unreliable were removed.</p>
-  <details><summary>Show as a table</summary><div class="scroll"><table><thead><tr><th>Date</th><th>Names</th><th>Change</th></tr></thead><tbody>
-{{ROWS}}
+  <h2>Closest to complete</h2>
+  <ul class="log">
+{{NEAR}}
+  </ul>
+  <p class="note">Partly rewritten classes with the fewest functions left. The remaining ones are often awkward: unnamed, very long, or needing a part of the game that is not described yet.</p>
+</section>
+
+<section>
+  <h2>Functions rewritten</h2>
+  <div class="panel"><div id="chart"><svg id="plot" tabindex="0" aria-label="Functions rewritten over time; the table below lists the values"></svg><div id="tip"></div></div></div>
+  <details><summary>Show as a table</summary><div class="scroll"><table><thead><tr><th>Date</th><th>Functions</th><th>Change</th></tr></thead><tbody>
+{{RROWS}}
   </tbody></table></div></details>
+</section>
+
+<section>
+  <details><summary>Naming progress (the groundwork)</summary>
+  <p><b class="num">{{NAMED}}</b> of <span class="num">{{TOTAL}}</span> game functions have a name ({{PERCENT}}); <span class="num">{{LEFT}}</span> to go. <b class="num">{{GLUE}}</b> of the named functions are compiler-generated startup, shutdown and factory code; without them, <b class="num">{{LOGIC}}</b> are named. A further {{LIBRARY}} functions belong to third-party and platform libraries and are not being named.</p>
+  <ul class="systems">
+{{BARS}}
+  </ul>
+  <p class="note">Bar length is the number of functions; the filled part is named. A name can come from hand analysis, from matching Java Edition, or from a language model reading the code, and not every one is verified.</p>
+  <div class="scroll"><table><thead><tr><th>Date</th><th>Names</th><th>Change</th></tr></thead><tbody>
+{{ROWS}}
+  </tbody></table></div>
+  </details>
 </section>
 
 <section>
@@ -213,7 +272,7 @@ summary:focus-visible, svg:focus-visible { outline: 2px solid var(--named); }
 </main>
 <script>
 (function () {
-  var data = {{HISTORY}}, svg = document.getElementById('plot'), tip = document.getElementById('tip');
+  var data = {{RHISTORY}}, svg = document.getElementById('plot'), tip = document.getElementById('tip');
   if (!data.length) return;
   var NS = 'http://www.w3.org/2000/svg', points = [], marker;
   function el(name, attrs, text) {
@@ -250,7 +309,7 @@ summary:focus-visible, svg:focus-visible { outline: 2px solid var(--named); }
     index = Math.max(0, Math.min(data.length - 1, i));
     var p = points[index];
     marker.setAttribute('cx', p[0]); marker.setAttribute('cy', p[1]); marker.setAttribute('visibility', 'visible');
-    tip.textContent = data[index][0].slice(0, 10) + ': ' + data[index][1].toLocaleString('en-US') + ' names. ' + data[index][2];
+    tip.textContent = data[index][0].slice(0, 10) + ': ' + data[index][1].toLocaleString('en-US') + ' functions rewritten. ' + data[index][2];
     tip.style.display = 'block';
     tip.style.left = Math.max(0, Math.min(p[0] - 120, svg.clientWidth - 240)) + 'px';
     tip.style.top = (p[1] > 100 ? p[1] - 74 : p[1] + 14) + 'px';
