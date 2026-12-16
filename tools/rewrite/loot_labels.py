@@ -23,7 +23,8 @@ def main():
         if len(p) >= 3 and p[1] == 'label': have.add(int(p[0], 16))
     rows, taken = [], set()
     for name, address, _ in sorted(functions(), key=lambda f: f[0]):
-        if not name.endswith('::getDefaultLootTable') or name.count('::') != 1: continue
+        kind = 'LootTables' if name.endswith('::getDefaultLootTable') else 'DefaultItems' if name.endswith('::getDefaultMainHandItem') else None
+        if not kind or name.count('::') != 1: continue
         cls = name.split('::')[0]
         try: body = asm.source(int(address, 16))
         except SystemExit: continue
@@ -34,7 +35,7 @@ def main():
         target = ((int(a.group(2)) << 16) + int(b.group(2))) & 0xFFFFFFFF
         if target in have or target in taken: continue
         taken.add(target)
-        rows.append(f'{target:08X}\tlabel\tLootTables::{snake(cls)}\t\tThe loot table of {cls} (first class found that returns it from getDefaultLootTable).\n')
+        rows.append(f'{target:08X}\tlabel\t{kind}::{snake(cls)}\t\t{"The loot table" if kind == "LootTables" else "The item held in the main hand by default"} of {cls} (first class found that returns it).\n')
     open(tsv, 'a').write(''.join(rows))
     print(f'{len(rows)} loot tables labelled')
 

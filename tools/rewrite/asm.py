@@ -47,7 +47,11 @@ def find(target):
     if re.fullmatch(r'[0-9A-Fa-f]{8}', target): return int(target, 16)
     for a, n in names.items():
         if n == target: return a
-    sys.exit(f'{target}: not in the symbol database')
+    sys.path.insert(0, os.path.join(ROOT, 'tools', 'analysis'))
+    from decomp import functions
+    for n, ad, _ in functions():
+        if n == target: return int(ad, 16)
+    sys.exit(f'{target}: not in the symbol database or the decompiled output')
 
 
 def source(address):

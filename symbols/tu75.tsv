@@ -4507,3 +4507,12 @@ address	kind	name	signature	comment	flags
 82C7D4D4	label	Attributes::armor		How much armour an entity has. Order and use match Java SharedMonsterAttributes.
 82C7D4D8	label	Attributes::armor_toughness		How well armour holds up against strong hits. Order and use match Java SharedMonsterAttributes.
 82C7EF80	label	Attributes::zombie_spawn_reinforcements		Chance that a hurt zombie calls others (Zombie.SPAWN_REINFORCEMENTS_CHANCE). Order and use match Java SharedMonsterAttributes.
+82223148	func	SynchedEntityData::defineByte		Registers a byte-valued synched item with its starting value: (this, accessor, value). Java SynchedEntityData.define for a byte.
+82C63ABC	label	EntityData::illager_flags		An illager's synched flags (byte); see AbstractIllager::setIllagerFlag.
+82C24DF4	label	EntityClasses::wolf		The Wolf class object: what skeletons run away from.
+82C66890	label	DefaultItems::pig_zombie		The item held in the main hand by default of PigZombie (first class found that returns it).
+82C66260	label	DefaultItems::skeleton		The item held in the main hand by default of Skeleton (first class found that returns it).
+82C664E8	label	DefaultItems::vex		The item held in the main hand by default of Vex (first class found that returns it).
+82C665C0	label	DefaultItems::vindication_illager		The item held in the main hand by default of VindicationIllager (first class found that returns it).
+82C666E0	label	DefaultItems::wither_skeleton		The item held in the main hand by default of WitherSkeleton (first class found that returns it).
+82C667B8	label	DefaultItems::zombie		The item held in the main hand by default of Zombie (first class found that returns it).
