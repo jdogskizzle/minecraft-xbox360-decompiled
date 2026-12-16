@@ -62,7 +62,8 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite);
 void add(Case c);
 void requireInitialised(uint32_t address);   // a global the game fills in later (a pointer): the harness waits for it
 void declareData(uint32_t accessorGlobal, uint32_t itemVtable, bool flag);   // a synched value and the game's item class for its type
-void noopFunction(uint32_t address);       // a game function that does nothing (the fixtures' notification slot)
+void noopFunction(uint32_t address);
+void declareSecondBase(uint32_t primary, uint32_t offset, uint32_t vtable);   // fixtures give the object this vtable at this offset too       // a game function that does nothing (the fixtures' notification slot)
 
 template <class T> T generate(Rng& rng, const Sandbox& sandbox, int copy, int index) {
     if constexpr (std::is_pointer_v<T>) return fromAddress<std::remove_pointer_t<T>>(argumentObject(sandbox, copy, index));
@@ -141,10 +142,11 @@ void addCase(const char* name, uint32_t vtable, int slot, int first, bool hasPoi
 
 // Registers a rewritten method. Parameters can be numbers or pointers (an artificial object).
 template <uint32_t Address, class R, class C, class... A>
-void addMethod(const char* name, uint32_t vtable, int slot, Function<Address, R(C*, A...)> game, R (C::*rewrite)(A...)) {
+void addMethod(const char* name, uint32_t vtable, int slot, Function<Address, R(C*, A...)> game, R (C::*rewrite)(A...), int base = 0) {
     if constexpr (!((std::is_arithmetic_v<A> || std::is_pointer_v<A>) && ...)) return;
     else addCase<Address, R, C, A...>(name, vtable, slot, 0, (std::is_pointer_v<A> || ...),
-        [=](Sandbox&, C* object, A... x) { return game.original(object, x...); },
+        // a method of a second base class gets a pointer to that base, `base` bytes into the object
+        [=](Sandbox&, C* object, A... x) { return game.original(reinterpret_cast<C*>(reinterpret_cast<uint8_t*>(object) + base), x...); },
         [=](Sandbox&, C* object, A... x) { return (object->*rewrite)(x...); });
 }
 

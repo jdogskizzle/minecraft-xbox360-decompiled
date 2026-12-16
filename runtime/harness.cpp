@@ -60,8 +60,11 @@ std::vector<uint32_t>& needed() { static std::vector<uint32_t> v; return v; }
 struct Item { uint32_t accessorGlobal, vtable; bool flag; };      // a synched value the entities use, and its item class
 std::vector<Item>& items() { static std::vector<Item> v; return v; }
 uint32_t defaultItemVtable = 0;
+struct SecondBase { uint32_t primary, offset, vtable; };      // a class's vtable for a second base, and where its pointer goes
+std::vector<SecondBase>& secondBases() { static std::vector<SecondBase> v; return v; }
 uint32_t argumentObject(const Sandbox& sandbox, int copy, int index) { return sandbox.block[copy] + ARGUMENT + 0x40 * uint32_t(index & 3); }
 void noopFunction(uint32_t address) { noop = address; }
+void declareSecondBase(uint32_t primary, uint32_t offset, uint32_t vtable) { secondBases().push_back({primary, offset, vtable}); }
 void requireInitialised(uint32_t address) { needed().push_back(address); }
 void declareData(uint32_t accessorGlobal, uint32_t itemVtable, bool flag) { items().push_back({accessorGlobal, itemVtable, flag}); if (!defaultItemVtable) defaultItemVtable = itemVtable; }
 void add(Case c) { cases().push_back(std::move(c)); }
@@ -77,6 +80,7 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
         uint32_t block = sandbox.block[0] = alloc(BLOCK, 0x10000);
         scramble(block, BLOCK, r);
         store32(block + OBJECT, vtable);
+        for (const auto& second : secondBases()) if (second.primary == vtable) store32(block + OBJECT + second.offset, second.vtable);
         // the world: only whether this is a client matters so far
         store32(block + OBJECT + 0xF8, block + LEVEL);
         store32(block + OBJECT + 0x1E4, block + RANDOM);      // the entity's random number generator: an object in the sandbox, so that both runs see the same numbers
@@ -195,6 +199,7 @@ bool answer(PPCContext& ctx, uint32_t address) {
     // Parts of building and freeing a string: answered without counting, since the game inlines them in different
     // ways (and frees only long strings, which it reads from memory a mocked constructor never filled).
     if (address == WCSLEN || address == STRING_TIDY || address == OPERATOR_DELETE) { ctx.r3.u64 = 0; return true; }
+    if (m.calls.size() > 4000) fatal("harness: a loop that the canned answers never end");
     Call c;
     c.function = address;
     // however the compiler built a string from characters (the constructor, or wcslen and assign inline),
@@ -242,6 +247,13 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite) {
     };
     const std::vector<Call> a = relevant(game.impl->calls), b = relevant(rewrite.impl->calls);
     auto name = [](uint32_t f) { char t[16]; std::snprintf(t, sizeof t, "0x%08X", f); return std::string(t); };
+    if (getenv("MCX_HARNESS_DEBUG") && a.size() != b.size()) {      // both sequences, for working out where they part
+        std::string g, r;
+        for (const Call& c : a) g += " " + name(c.function);
+        for (const Call& c : b) r += " " + name(c.function);
+        log("harness calls, game:   %s", g.c_str());
+        log("harness calls, rewrite:%s", r.c_str());
+    }
     // a pointer into the object's own block compares by position; a pointer into the stack just as a stack object
     auto same = [&](uint64_t x64, uint64_t y64, int width) {
         if (width == 8) return x64 == y64;                 // a structure of two words (a list and its length): compared as is
@@ -265,6 +277,9 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite) {
             if (!(mask >> k & 1)) continue;
             uint64_t keep = b[i].width[k] == 1 ? 0xFFull : b[i].width[k] == 2 ? 0xFFFFull : b[i].width[k] == 8 ? ~0ull : 0xFFFFFFFFull;      // the width the rewrite passed
             if (!same(a[i].r[k] & keep, b[i].r[k] & keep, b[i].width[k])) {
+                if (getenv("MCX_HARNESS_DEBUG"))
+                    for (size_t j = 0; j <= i; j++)
+                        log("harness call %zu: game %s(%llX, %llX, %llX)  rewrite %s(%llX, %llX, %llX)", j + 1, name(a[j].function).c_str(), (unsigned long long)a[j].r[0], (unsigned long long)a[j].r[1], (unsigned long long)a[j].r[2], name(b[j].function).c_str(), (unsigned long long)b[j].r[0], (unsigned long long)b[j].r[1], (unsigned long long)b[j].r[2]);
                 char t[200]; std::snprintf(t, sizeof t, "call %zu to %s, argument %d: 0x%llX in the game, 0x%llX in the rewrite", i + 1, name(a[i].function).c_str(), k + 1, (unsigned long long)a[i].r[k], (unsigned long long)b[i].r[k]);
                 return t;
             }

@@ -54,7 +54,7 @@ python3 "$root/tools/sdk/gen.py" "$root/symbols/tu75.tsv" "$out/gen"
 [ -d "$work/game" ] && python3 -I "$root/tools/bind/bind.py" "$work/game" "$out/gen/game/glue.cpp" "$out/gen/game_src"
 # objects of removed sources must not stay in the link
 rm -f "$obj"/runtime/*.o "$obj"/mods/*.o "$obj"/game/*.o
-rt=(-I "$root/sdk/include" -I "$root/runtime" -I "$xr/XenonUtils" -I "$stb" -I "$out/gen" -g ${harness[*]:-})
+rt=(-I "$root/sdk/include" -I "$root/runtime" -I "$xr/XenonUtils" -I "$stb" -I "$out/gen" -g -fno-delete-null-pointer-checks ${harness[*]:-})   # the game calls methods on null objects; a null `this` must stay null
 run_guarded "docker kill mcx-link-$$" docker run --rm --name "mcx-link-$$" --cpus="$jobs" --memory="$MCX_MEMORY_MAX" -u "$(id -u):$(id -g)" \
     -v "$root:$root" -v "$work:$work" -w "$out" mcx-toolchain sh -c "
     set -e

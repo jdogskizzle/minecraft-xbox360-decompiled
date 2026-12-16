@@ -4527,3 +4527,13 @@ address	kind	name	signature	comment	flags
 8222A1D0	func	SharedPtr::copy		shared_ptr copy constructor: (out, source). Adds a reference (atomic increment) and releases what out held.
 823BA200	func	ItemInstance::getItem		The Item an item stack holds.
 823C40D8	func	ItemInstance::isEmpty		True when an item stack has nothing in it (called after shrink).
+822E4E68	func	DamageSource::thrown		New damage source for something thrown: (projectile shared_ptr, owner shared_ptr), both released by the call. Java DamageSource.thrown.
+82511750	func	Projectile::onHitCommon		What every thrown projectile does first when it hits something: called from each subclass's onHit with the Projectile base and the hit.
+825A46D0	func	ThrowableProjectile::rememberImpact		Keeps the position (x, y, z) a thrown projectile hit at, the first time it is called. What a client does in place of removing the projectile.
+824BA5E8	func	PotionUtils::getColor		The colour of a potion's liquid: (potion).
+8223FC90	func	BlockPos::containing		The block position an entity is in: (out, entity shared_ptr); returns out.
+824F19C8	func	SharedPtr::enableSharedFromThis		Points a new object's weak reference to itself at its reference count: (object + 4, object, count).
+82C7CAFC	label	ParticleTypes::snowball_poof		The particle a snowball bursts into.
+825A46A8	func	ThrowableProjectile::impactPosition		Where a thrown projectile hit: the position rememberImpact kept, or its current position.
+82C7CB10	label	ParticleTypes::item_crack	The particle of an item breaking apart (what a thrown egg bursts into).
+82419D90	func	Level::hasRoomFor		Whether the level may hold this many more entities of a type: (level, entity type, count).
