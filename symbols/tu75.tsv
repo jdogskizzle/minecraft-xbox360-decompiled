@@ -4566,3 +4566,23 @@ address	kind	name	signature	comment	flags
 823D2D90	func	ItemInstance::ItemInstance	New item stack: (memory, item, count, damage).
 823E8DF8	func	Inventory::add	Puts an item stack into a player's inventory: (inventory, stack shared_ptr, released by the call). False if there was no room.
 824D9540	func	Player::drop	A player drops an item stack into the world: (out item entity shared_ptr, player, stack shared_ptr released by the call, randomly).
+822230A0	func	SynchedEntityData::defineBool	Registers a boolean synched item with its starting value: (this, accessor, value).
+822231F0	func	SynchedEntityData::defineInt	Registers an int synched item with its starting value: (this, accessor, value).
+82C7C8E4	label	EntityData::pig_boost_time	A pig's synched boost length in ticks (int): set when its rider uses a carrot on a stick.
+825A0ED8	func	Pig::boostStarted	Called when a pig's speed boost begins.
+82227D18	func	Player::fromListEntry	A player shared_ptr from an entry of a player list: (out, entry, flags).
+82223D88	func	Player::nextListEntry	Steps an iterator over a player list: (pointer to the iterator).
+8237E0F0	func	Player::clearList	Removes a range of entries from a player list: (out, list, first, end).
+82389498	func	Stats::pigFallParameter	The parameter for the statistic of riding a falling pig: (out); returns out.
+82386FD0	func	Stats::pigFall	The statistic for riding a pig off a drop (the achievement When Pigs Fly).
+823CEB50	func	ItemInstance::interactWith	Uses an item stack on a living entity: (stack, player shared_ptr, target shared_ptr, hand).
+8233C218	func	Entity::getCustomNameExtra	A second value kept with an entity's custom name, passed along when the name is copied to another entity.
+8235B018	func	Entity::getCustomNameSource	A string kept with an entity's custom name, passed along when the name is copied: (out, entity); returns out.
+8223FD10	func	BlockPos::below	The block position under another: (out, position); returns out.
+823D8570	func	ItemInstance::hurtAndBreak	Wears an item stack out by an amount, breaking it when used up: (stack, amount, user shared_ptr).
+82C7CA7C	label	ParticleTypes::large_explosion	The puff shown when a mooshroom is sheared.
+82303F50	func	DyeColor::byId	The dye colour with a wool colour number 0-15 (anything else gives colour 0).
+82303F28	func	DyeColor::byDyeDamage	The dye colour of a dye item with this damage value 0-15.
+82534F98	func	Sheep::getEyeHeight	Eyes at 95% of the sheep's height.
+8254B678	func	Sheep::getOffspringColor	The colour of a lamb: (sheep, one parent shared_ptr, the other parent shared_ptr).
+824D0E50	func	Player::mayInteractWith	Whether a player is allowed to use things on this entity: (player, entity shared_ptr, which the call releases).

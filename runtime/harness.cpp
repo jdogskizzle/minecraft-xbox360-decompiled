@@ -32,7 +32,7 @@ constexpr uint32_t BLOCK = 0x5800, RANDOM = 0x5700, ARGUMENT = 0x5600, MOCK = 0x
 uint32_t noop = 0;
 #define MCX_HEX_(x) 0x##x
 #define MCX_HEX(x) MCX_HEX_(x)
-constexpr uint32_t STRING_CONSTRUCTOR = MCX_HEX(MCX_ADDR_std_wstring_wstring), STRING_TIDY = MCX_HEX(MCX_ADDR_std_wstring__Tidy), OPERATOR_DELETE = 0x82B8E638, WCSLEN = 0x82B8EEA0, STRING_ASSIGN = 0x82228648, STRING_ASSIGN_CSTR = 0x8222B130;
+constexpr uint32_t STRING_CONSTRUCTOR = MCX_HEX(MCX_ADDR_std_wstring_wstring), STRING_TIDY = MCX_HEX(MCX_ADDR_std_wstring__Tidy), OPERATOR_DELETE = 0x82B8E638, THROWS_OUT_OF_RANGE = 0x82AE5FA0, WCSLEN = 0x82B8EEA0, STRING_ASSIGN = 0x82228648, STRING_ASSIGN_CSTR = 0x8222B130;
 std::vector<Case>& cases() { static std::vector<Case> v; return v; }
 
 // Memory that does not matter to the code but must not make a difference: random words, mostly
@@ -189,7 +189,8 @@ bool mockCall(const char* function, PPCContext& ctx, uint8_t*) {
     if (std::strncmp(function, "__imp__sub_", 11)) return false;       // the recompiler's own helpers (register save and restore) are not game functions
     MockRun::Impl& m = *static_cast<MockRun::Impl*>(mock);
     uint32_t address = uint32_t(strtoul(strrchr(function, '_') + 1, nullptr, 16));
-    if (transparent().count(address)) return false;
+    // a rewritten method: it runs for real, and what it calls is called by the game's code, with no known arguments
+    if (transparent().count(address)) { abi::lastCallIntegers = abi::lastCallFloats = -1; return false; }
     if (!m.entered && address == m.entry) { m.entered = true; abi::lastCallIntegers = abi::lastCallFloats = -1; return false; }
     return answer(ctx, address);
 }
@@ -199,6 +200,7 @@ bool answer(PPCContext& ctx, uint32_t address) {
     // Parts of building and freeing a string: answered without counting, since the game inlines them in different
     // ways (and frees only long strings, which it reads from memory a mocked constructor never filled).
     if (address == WCSLEN || address == STRING_TIDY || address == OPERATOR_DELETE) { ctx.r3.u64 = 0; return true; }
+    if (address == THROWS_OUT_OF_RANGE) fatal("harness: the code throws here");     // nothing after a throw is meaningful
     if (m.calls.size() > 4000) fatal("harness: a loop that the canned answers never end");
     Call c;
     c.function = address;
@@ -272,7 +274,8 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite) {
             if (a[i].text != b[i].text) return "call " + std::to_string(i + 1) + ": the string is \"" + a[i].text + "\" in the game, \"" + b[i].text + "\" in the rewrite";
             continue;
         }
-        int mask = b[i].integers < 0 ? 0xFF : b[i].integers, floats = b[i].floats < 0 ? 4 : std::min(b[i].floats, 4);
+        // a call the rewrite made itself says which registers it passed; for one made by game code inside the rewrite only the first is compared
+        int mask = b[i].integers < 0 ? 1 : b[i].integers, floats = b[i].floats < 0 ? 0 : std::min(b[i].floats, 4);
         for (int k = 0; k < 8; k++) {
             if (!(mask >> k & 1)) continue;
             uint64_t keep = b[i].width[k] == 1 ? 0xFFull : b[i].width[k] == 2 ? 0xFFFFull : b[i].width[k] == 8 ? ~0ull : 0xFFFFFFFFull;      // the width the rewrite passed

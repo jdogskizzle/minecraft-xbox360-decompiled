@@ -201,7 +201,26 @@ def main():
             if static:                                                # a function that belongs to the class but has no object
                 types_s = ', '.join(t for t, _ in params).replace('const char*', 'mcx::game::WString*')
                 args_s = ', '.join(f'tmp_{n}.get()' if t.replace(' ', '') == 'constchar*' else n for t, n in params)
-                stubs.append(f'{ret} {cls}::{name}({sig}) {{ {temps}constexpr Function<0x{address}, {ret}({types_s})> f{{}}; return f({args_s}); }}')
+                if (cls, name) not in defined:
+                    stubs.append(f'{ret} {cls}::{name}({sig}) {{ {temps}constexpr Function<0x{address}, {ret}({types_s})> f{{}}; return f({args_s}); }}')
+                    continue
+                # a rewritten static function replaces the game's. The harness only calls methods, so it sees it as a
+                # method whose object is the first argument (which has to be a pointer)
+                switches.add(cls)
+                call = f'{cls}::{name}({", ".join(n for _, n in params)})'
+                orig = f'{fn}.original({", ".join(n for _, n in params)})'
+                hooks.append(f'constexpr Function<0x{address}, {ret}({types_s})> {fn}{{}};')
+                hooks.append(f'MCX_OVERRIDE(mod_{cls}, {address}, {fn}, ({sig})) {{')
+                if ret == 'void': hooks += [f'    if (!mod_{cls}.live()) return {orig};', f'    MCX_RAN(mod_{cls}, "{cls}::{name}");', f'    {call};', '}']
+                else: hooks += [f'    return MCX_CHECK(mod_{cls}, {orig}, {call});', '}']
+                vt = binder.vtable.get(cls)
+                if vt and params and params[0][0].endswith('*'):
+                    first, rest = params[0][0], params[1:]
+                    member = f'{ret} call({", ".join(f"{t} {n}" for t, n in rest)}) {{ return {cls}::{name}({", ".join([f"fromAddress<{first[:-1]}>(toAddress(this))"] + [n for _, n in rest])}); }}'
+                    hooks.append(f'struct {fn}_as_method : {cls} {{ {member} }};')
+                    hooks.append(f'constexpr Function<0x{address}, {ret}({cls}*{"".join(f", {t}" for t, _ in rest)})> {fn}_method{{}};')
+                    hooks.append(f'static const int harness_{address} = (::mcx::harness::addMethod("{cls}::{name}", 0x{vt:08X}, -1, {fn}_method, static_cast<{ret} ({cls}::*)({", ".join(t for t, _ in rest)})>(&{fn}_as_method::call)), 0);')
+                hooks.append('')
                 continue
             direct = f'constexpr Function<0x{address}, {ret}({cls}*{types})> f{{}}; return f(this{args});'
             call_vt = f'vcall<{ret}>(this, {slot}{args})'

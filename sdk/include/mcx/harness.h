@@ -134,6 +134,24 @@ void addCase(const char* name, uint32_t vtable, int slot, int first, bool hasPoi
         std::string memory = differences(sandbox);
         std::string calls = mocked ? compareCalls(gameCalls, rewriteCalls) : "";
         if (returned.empty() && memory.empty() && calls.empty()) return Verdict::Same;
+        if (!mocked) {
+            // Callees that run for real can depend on state outside the sandbox (a pool of temporary boxes, say).
+            // A difference only counts if the game's own code does the same thing twice from the same start.
+            std::vector<uint8_t> first = sandbox.afterGame;
+            std::memcpy(g_base + sandbox.block[0], sandbox.initial.data(), sandbox.initial.size());
+            std::conditional_t<std::is_void_v<R>, int, R> again{};
+            bool repeated = guarded([&] {
+                if constexpr (std::is_void_v<R>) std::apply([&](A... x) { gameCall(sandbox, original, x...); }, gameArgs);
+                else again = std::apply([&](A... x) { return gameCall(sandbox, original, x...); }, gameArgs);
+            });
+            bool sameReturn = true;
+            if constexpr (!std::is_void_v<R>) sameReturn = same(a, again);
+            sandbox.afterGame = first;
+            if (!repeated || !sameReturn || !differences(sandbox).empty()) {
+                detail = "not comparable for real: the game's own code gives different results from the same start";
+                return Verdict::Fault;
+            }
+        }
         for (const std::string& part : {returned, memory, calls})
             if (!part.empty()) detail += (detail.empty() ? "" : "; ") + part;
         return Verdict::Different;
