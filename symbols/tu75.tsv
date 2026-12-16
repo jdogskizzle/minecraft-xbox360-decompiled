@@ -4516,3 +4516,10 @@ address	kind	name	signature	comment	flags
 82C665C0	label	DefaultItems::vindication_illager		The item held in the main hand by default of VindicationIllager (first class found that returns it).
 82C666E0	label	DefaultItems::wither_skeleton		The item held in the main hand by default of WitherSkeleton (first class found that returns it).
 82C667B8	label	DefaultItems::zombie		The item held in the main hand by default of Zombie (first class found that returns it).
+82C6C57C	label	MinecartTypes::chest		The type object of MinecartChest (what getMinecartType returns).
+82C6C590	label	MinecartTypes::command_block		The type object of MinecartCommandBlock (what getMinecartType returns).
+82C6C580	label	MinecartTypes::furnace		The type object of MinecartFurnace (what getMinecartType returns).
+82C6C58C	label	MinecartTypes::hopper		The type object of MinecartHopper (what getMinecartType returns).
+82C6C578	label	MinecartTypes::rideable		The type object of MinecartRideable (what getMinecartType returns).
+82C6C588	label	MinecartTypes::spawner		The type object of MinecartSpawner (what getMinecartType returns).
+82C6C584	label	MinecartTypes::tnt		The type object of MinecartTNT (what getMinecartType returns).

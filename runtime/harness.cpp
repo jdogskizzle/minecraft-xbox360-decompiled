@@ -15,6 +15,7 @@
 #include <map>
 #include <set>
 #include <poll.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <thread>
@@ -22,7 +23,8 @@
 namespace mcx::harness {
 
 thread_local __jmp_buf_tag* guard = nullptr;
-thread_local uint32_t faultAddress = 0;      // set while guarded() runs; the fault handler jumps to it
+thread_local uint32_t faultAddress = 0;
+thread_local int demandPages = 0;      // set while guarded() runs; the fault handler jumps to it
 
 namespace {
 constexpr uint32_t BLOCK = 0x5800, RANDOM = 0x5700, ARGUMENT = 0x5600, MOCK = 0x5000, MOCK_VTABLE = 0x5100, OBJECT = 0x0, OBJECT_SIZE = 0x2000, LEVEL = 0x2000, LEVEL_SIZE = 0x800,
@@ -68,6 +70,7 @@ Sandbox::~Sandbox() { if (block[0]) mcx::free(block[0]); }
 
 bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
     if (!noop) return false;
+    demandPages = 0;
     uint64_t seed = rng.next();
     for (int copy = 0; copy < 1; copy++) {
         Rng r{seed * 2 + 1};
@@ -176,15 +179,22 @@ bool mockingAvailable() {
 }
 void registerTransparent(uint32_t address) { transparent().insert(address); }
 
+bool answer(PPCContext& ctx, uint32_t address);
+
 bool mockCall(const char* function, PPCContext& ctx, uint8_t*) {
     if (std::strncmp(function, "__imp__sub_", 11)) return false;       // the recompiler's own helpers (register save and restore) are not game functions
     MockRun::Impl& m = *static_cast<MockRun::Impl*>(mock);
     uint32_t address = uint32_t(strtoul(strrchr(function, '_') + 1, nullptr, 16));
     if (transparent().count(address)) return false;
+    if (!m.entered && address == m.entry) { m.entered = true; abi::lastCallIntegers = abi::lastCallFloats = -1; return false; }
+    return answer(ctx, address);
+}
+
+bool answer(PPCContext& ctx, uint32_t address) {
+    MockRun::Impl& m = *static_cast<MockRun::Impl*>(mock);
     // Parts of building and freeing a string: answered without counting, since the game inlines them in different
     // ways (and frees only long strings, which it reads from memory a mocked constructor never filled).
     if (address == WCSLEN || address == STRING_TIDY || address == OPERATOR_DELETE) { ctx.r3.u64 = 0; return true; }
-    if (!m.entered && address == m.entry) { m.entered = true; abi::lastCallIntegers = abi::lastCallFloats = -1; return false; }
     Call c;
     c.function = address;
     // however the compiler built a string from characters (the constructor, or wcslen and assign inline),
@@ -389,4 +399,28 @@ int runAll() {
 
 namespace mcx::harness {
 std::string where() { char t[32]; std::snprintf(t, sizeof t, "guest address 0x%08X", faultAddress); return t; }
+}
+
+namespace mcx::harness {
+// A call to something that is not a function (a garbage vtable entry in an artificial object): recorded and answered
+// like a mocked call, the same way for the game's code and the rewrite.
+void unknownCall(PPCContext& ctx, uint32_t target) {
+    if (!mock) fatal("call to 0x%08X, which is not a function", target);
+    answer(ctx, target);
+}
+void callIndirect(PPCContext& ctx, uint8_t* base, uint32_t target) {
+    PPCFunc* f = nullptr;
+    if (target >= PPC_CODE_BASE && target < PPC_IMAGE_BASE + PPC_IMAGE_SIZE) f = PPC_LOOKUP_FUNC(base, target);
+    if (f) f(ctx, base); else unknownCall(ctx, target);
+}
+}
+
+namespace mcx::harness {
+// An artificial object's garbage pointers lead to memory nobody mapped: give each page touched zeros (this only ever
+// runs in the forked copy), up to a limit, and let the faulting instruction run again.
+bool demandPage(uint32_t guestAddress) {
+    if (++demandPages > 4000) return false;
+    void* page = mmap(g_base + (guestAddress & ~0xFFFu), 0x1000, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    return page != MAP_FAILED;
+}
 }

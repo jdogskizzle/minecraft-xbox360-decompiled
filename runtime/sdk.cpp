@@ -45,8 +45,17 @@ PPCContext& abi::require() {
     return *current();
 }
 
+namespace {
+thread_local uint32_t pendingTarget;
+void unknownFunction(PPCContext& ctx, uint8_t*) { harness::unknownCall(ctx, pendingTarget); }
+}
+
 PPCFunc* gameFunction(uint32_t address) {
-    PPCFunc* function = PPC_LOOKUP_FUNC(g_base, address);
+    PPCFunc* function = nullptr;
+    if (address >= PPC_CODE_BASE && address < PPC_IMAGE_BASE + PPC_IMAGE_SIZE) function = PPC_LOOKUP_FUNC(g_base, address);
+#ifdef MCX_HARNESS_BUILD
+    if (!function) { pendingTarget = address; return unknownFunction; }     // an artificial object's garbage vtable: the test harness mocks it
+#endif
     if (!function) fatal("SDK: no game function at 0x%08X", address);
     return function;
 }

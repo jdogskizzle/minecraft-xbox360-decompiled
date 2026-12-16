@@ -57,6 +57,8 @@ namespace harness {
 extern thread_local struct __jmp_buf_tag* guard;
 extern thread_local uint32_t faultAddress;   // where the last guarded fault happened (guest address, or 0)
 int runAll();
+void unknownCall(PPCContext& ctx, uint32_t target);   // a call to something that is not a function (the test harness answers it)
+bool demandPage(uint32_t guestAddress);                // gives the harness's fault handler a zero page to read and write
 void start();      // MCX_HARNESS: run on a thread of its own once the game has set up its entity data
 }
 

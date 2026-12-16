@@ -44,6 +44,7 @@ void log(const char* fmt, ...) {
 void fatal(const char* fmt, ...) {
     if (harness::guard) {            // the test harness gave the game's code an object it could not work with
         harness::faultAddress = 0;
+        if (getenv("MCX_HARNESS_DEBUG")) std::fprintf(stderr, "[mcx] harness fatal in guarded code\n");
         siglongjmp(harness::guard, 1);
     }
     va_list ap; va_start(ap, fmt);
@@ -140,6 +141,8 @@ void onFault(int sig, siginfo_t* info, void*) {
     if (harness::guard) {
         uintptr_t at = reinterpret_cast<uintptr_t>(info->si_addr), base = reinterpret_cast<uintptr_t>(g_base);
         harness::faultAddress = at >= base && at < base + 0x100000000ull ? uint32_t(at - base) : 0;
+        if (getenv("MCX_HARNESS_DEBUG")) std::fprintf(stderr, "[mcx] harness fault: signal %d, host %p, guest 0x%08X\n", sig, info->si_addr, harness::faultAddress);
+        if (harness::faultAddress && harness::demandPage(harness::faultAddress)) return;     // memory the artificial object pointed at: zeros
         siglongjmp(harness::guard, 1);
     }
     uintptr_t a = reinterpret_cast<uintptr_t>(info->si_addr), b = reinterpret_cast<uintptr_t>(g_base);
