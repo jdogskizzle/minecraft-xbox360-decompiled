@@ -4537,3 +4537,28 @@ address	kind	name	signature	comment	flags
 825A46A8	func	ThrowableProjectile::impactPosition		Where a thrown projectile hit: the position rememberImpact kept, or its current position.
 82C7CB10	label	ParticleTypes::item_crack	The particle of an item breaking apart (what a thrown egg bursts into).
 82419D90	func	Level::hasRoomFor		Whether the level may hold this many more entities of a type: (level, entity type, count).
+822E4D40	func	DamageSource::fireball	New damage source for a fireball: (fireball shared_ptr, owner shared_ptr), both released by the call. Java DamageSource.fireball.
+82386870	func	GameRules::allows	Whether a numbered game option is on for the given rule set: (rules, option). Option 1 is asked before a mob changes blocks (mob griefing).
+82400410	func	Level::getRules	The level's rule set, as GameRules::allows takes it.
+823303F8	func	Entity::isFireImmune	True if the entity cannot burn.
+8234CAD8	func	Entity::doEnchantDamageEffects	After a hit lands: applies enchantment effects between the attacker and the target: (this, attacker shared_ptr, target shared_ptr).
+823B6D88	func	HitResult::getBlockPos	The block position of a hit (the first field, so this returns its argument).
+822320F0	func	BlockPos::fromDoubles	The block position containing a point: (out, x, y, z); returns out.
+8241CFC8	func	Level::getEntitiesOfClass	A new list of the entities of a class inside a box: (level, class, box).
+8244FAA8	func	SharedPtr::releaseRange	Releases every shared_ptr in a range: (first, end, allocator).
+82C15CEC	label	EntityClasses::living_entity	The LivingEntity class object.
+82C7CB28	label	ParticleTypes::dragon_breath	The purple dragon's breath particle.
+8220FA00	func	AreaEffectCloud::setOwner	Who made the cloud: (this, owner shared_ptr).
+821F1B98	func	AreaEffectCloud::setRadius	Sets the cloud's radius.
+821F2010	func	AreaEffectCloud::setWaitTime	Sets how many ticks pass before the cloud starts to apply its effects (a synched value).
+821E3490	func	AreaEffectCloud::setDuration	Sets how many ticks the cloud lasts.
+821E3488	func	AreaEffectCloud::getDuration	How many ticks the cloud lasts.
+821E34B0	func	AreaEffectCloud::setRadiusPerTick	Sets how much the radius changes each tick.
+821FE8B8	func	AreaEffectCloud::addEffect	Adds a mob effect (MobEffectInstance*) to what the cloud applies.
+82C7CAE4	label	ParticleTypes::portal	The purple portal particle (nether portals, endermen, ender pearls).
+825C2140	func	EndGateway::teleport	Sends an entity through an end gateway: (gateway block entity, entity shared_ptr).
+82232120	func	BlockPos::ofEntity	The block position of an entity's feet: (out, entity); returns out.
+825B6AB8	func	ThrownEnderpearl::playTeleportSound	The sound of the thrower arriving.
+82330D00	func	Entity::distanceToPoint	Straight-line distance from an entity to a point: (entity, x, y, z).
+8232F558	func	Endermite::setPlayerSpawned	Marks an endermite as one that came from a player's ender pearl.
+824FDD00	func	Random::nextGaussian	A normally distributed random number. Java Random.nextGaussian.

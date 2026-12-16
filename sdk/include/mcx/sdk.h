@@ -123,7 +123,7 @@ template <class R> R result(PPCContext& c) {
 }
 
 template <class R, class... A> R invoke(PPCFunc* function, A... args) {
-    static_assert(sizeof...(A) <= 8, "stack arguments are not supported");
+    static_assert(sizeof...(A) <= 8 + (std::is_floating_point_v<A> + ... + 0), "arguments that need the stack are not supported (floating-point ones have registers of their own)");
     PPCContext c = require();              // a copy: the caller's registers stay as they are
     [[maybe_unused]] Slots s;
     (put(c, s, args), ...);
