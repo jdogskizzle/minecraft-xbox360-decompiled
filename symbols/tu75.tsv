@@ -4523,3 +4523,7 @@ address	kind	name	signature	comment	flags
 82C6C578	label	MinecartTypes::rideable		The type object of MinecartRideable (what getMinecartType returns).
 82C6C588	label	MinecartTypes::spawner		The type object of MinecartSpawner (what getMinecartType returns).
 82C6C584	label	MinecartTypes::tnt		The type object of MinecartTNT (what getMinecartType returns).
+824F2308	func	SharedPtr::lock		Makes a shared_ptr from a stored weak reference: (out, object, refcount, throwIfExpired). Adds a reference if the object is still alive. Used wherever a class stores an entity as a pair of words.
+8222A1D0	func	SharedPtr::copy		shared_ptr copy constructor: (out, source). Adds a reference (atomic increment) and releases what out held.
+823BA200	func	ItemInstance::getItem		The Item an item stack holds.
+823C40D8	func	ItemInstance::isEmpty		True when an item stack has nothing in it (called after shrink).
