@@ -130,14 +130,21 @@ def main():
     binder = Binder({c: v[0] for c, v in declared.items()})
     addresses = {(c, m): a for a, (c, m, _) in by_address.items()}
     keep = {}
+    slots_needed = {}                           # (class, method) -> slot, written as a comment when the name is ambiguous
     for (cls, method), body in found.items():
         if method in declared.get(cls, (0, 0, set()))[2]: continue
+        ambiguous = False
         try:
             slot = binder.slot_of(cls, method)
         except ValueError:
-            continue
+            # the name sits on several slots: take the one the class's own vtable points at this function from
+            options = {(c, n) for c in binder.chain(cls) for n in binder.slot_rows.get((c, method), ())}
+            options = [o for o in options if binder.entry(cls, o[1]) == addresses[cls, method].upper()]
+            if len(options) != 1: continue
+            slot, ambiguous = options[0], True
         if slot is None or binder.entry(cls, slot[1]) != addresses[cls, method].upper(): continue
         keep[cls, method] = body
+        if ambiguous: slots_needed[cls, method] = slot[1]
 
     # ---- write the source ----
     def base_of(c): return declared[c][0] if c in declared else h.base.get(c)
@@ -165,7 +172,7 @@ def main():
         text = open(header).read()
         m = re.search(rf'^class\s+{cls}\b[^{{]*\{{', text, re.M)
         end = text.index('\n};', m.end())
-        decl = ''.join(f'    {ret} {name}();\n' for name, (ret, _) in methods)
+        decl = ''.join(f'    {ret} {name}();' + (f'    // slot {slots_needed[cls, name]}' if (cls, name) in slots_needed else '') + '\n' for name, (ret, _) in methods)
         text = text[:end] + '\n' + decl.rstrip('\n') + text[end:] if '\npublic:\n' in text[m.start():end] or True else text
         open(header, 'w').write(text)
         source = None

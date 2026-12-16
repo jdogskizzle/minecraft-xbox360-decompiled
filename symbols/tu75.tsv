@@ -4450,3 +4450,60 @@ address	kind	name	signature	comment	flags
 821EBD38	func	AbstractHorse::setStanding		Sets or clears the standing flag (rearing up) in the horse's synched flags; next to setEating.
 825A0A90	func	SynchedEntityData::isDirty		True if any synched value has changed since the last clearDirty.
 825A0AA0	func	SynchedEntityData::clearDirty		Marks every synched value as sent.
+82C654E0	label	LootTables::bat		The loot table of Bat (first class found that returns it from getDefaultLootTable).
+82C65528	label	LootTables::blaze		The loot table of Blaze (first class found that returns it from getDefaultLootTable).
+82C655B8	label	LootTables::cave_spider		The loot table of CaveSpider (first class found that returns it from getDefaultLootTable).
+82C65600	label	LootTables::chicken		The loot table of Chicken (first class found that returns it from getDefaultLootTable).
+82C656D8	label	LootTables::creeper		The loot table of Creeper (first class found that returns it from getDefaultLootTable).
+82C65720	label	LootTables::dolphin		The loot table of Dolphin (first class found that returns it from getDefaultLootTable).
+82C65768	label	LootTables::donkey		The loot table of Donkey (first class found that returns it from getDefaultLootTable).
+82C657B0	label	LootTables::drowned		The loot table of Drowned (first class found that returns it from getDefaultLootTable).
+82C65888	label	LootTables::elder_guardian		The loot table of ElderGuardian (first class found that returns it from getDefaultLootTable).
+82C65960	label	LootTables::ender_dragon		The loot table of EnderDragon (first class found that returns it from getDefaultLootTable).
+82C658D0	label	LootTables::ender_man		The loot table of EnderMan (first class found that returns it from getDefaultLootTable).
+82C65918	label	LootTables::endermite		The loot table of Endermite (first class found that returns it from getDefaultLootTable).
+82C659F0	label	LootTables::evocation_illager		The loot table of EvocationIllager (first class found that returns it from getDefaultLootTable).
+82C659A8	label	LootTables::fish		The loot table of Fish (first class found that returns it from getDefaultLootTable).
+82C65A38	label	LootTables::ghast		The loot table of Ghast (first class found that returns it from getDefaultLootTable).
+82C65A80	label	LootTables::giant		The loot table of Giant (first class found that returns it from getDefaultLootTable).
+82C65AC8	label	LootTables::guardian		The loot table of Guardian (first class found that returns it from getDefaultLootTable).
+82C65B10	label	LootTables::horse		The loot table of Horse (first class found that returns it from getDefaultLootTable).
+82C65B58	label	LootTables::husk		The loot table of Husk (first class found that returns it from getDefaultLootTable).
+82C65BE8	label	LootTables::llama		The loot table of Llama (first class found that returns it from getDefaultLootTable).
+82C65D08	label	LootTables::mule		The loot table of Mule (first class found that returns it from getDefaultLootTable).
+82C65D98	label	LootTables::ocelot		The loot table of Ocelot (first class found that returns it from getDefaultLootTable).
+82C65DE0	label	LootTables::parrot		The loot table of Parrot (first class found that returns it from getDefaultLootTable).
+82C65E28	label	LootTables::phantom		The loot table of Phantom (first class found that returns it from getDefaultLootTable).
+82C65E70	label	LootTables::pig		The loot table of Pig (first class found that returns it from getDefaultLootTable).
+82C66848	label	LootTables::pig_zombie		The loot table of PigZombie (first class found that returns it from getDefaultLootTable).
+82C65F00	label	LootTables::polar_bear		The loot table of PolarBear (first class found that returns it from getDefaultLootTable).
+82C65F48	label	LootTables::pufferfish		The loot table of Pufferfish (first class found that returns it from getDefaultLootTable).
+82C65F90	label	LootTables::rabbit		The loot table of Rabbit (first class found that returns it from getDefaultLootTable).
+82C660B0	label	LootTables::sheep		The loot table of Sheep (first class found that returns it from getDefaultLootTable).
+82C66188	label	LootTables::shulker		The loot table of Shulker (first class found that returns it from getDefaultLootTable).
+82C66218	label	LootTables::skeleton		The loot table of Skeleton (first class found that returns it from getDefaultLootTable).
+82C662A8	label	LootTables::skeleton_horse		The loot table of SkeletonHorse (first class found that returns it from getDefaultLootTable).
+82C66338	label	LootTables::snow_man		The loot table of SnowMan (first class found that returns it from getDefaultLootTable).
+82C66380	label	LootTables::spider		The loot table of Spider (first class found that returns it from getDefaultLootTable).
+82C663C8	label	LootTables::squid		The loot table of Squid (first class found that returns it from getDefaultLootTable).
+82C66410	label	LootTables::stray		The loot table of Stray (first class found that returns it from getDefaultLootTable).
+82C66458	label	LootTables::tropical_fish		The loot table of TropicalFish (first class found that returns it from getDefaultLootTable).
+82C66068	label	LootTables::turtle		The loot table of Turtle (first class found that returns it from getDefaultLootTable).
+82C664A0	label	LootTables::vex		The loot table of Vex (first class found that returns it from getDefaultLootTable).
+82C66530	label	LootTables::villager		The loot table of Villager (first class found that returns it from getDefaultLootTable).
+82C65BA0	label	LootTables::villager_golem		The loot table of VillagerGolem (first class found that returns it from getDefaultLootTable).
+82C66578	label	LootTables::vindication_illager		The loot table of VindicationIllager (first class found that returns it from getDefaultLootTable).
+82C66608	label	LootTables::witch		The loot table of Witch (first class found that returns it from getDefaultLootTable).
+82C66698	label	LootTables::wither_skeleton		The loot table of WitherSkeleton (first class found that returns it from getDefaultLootTable).
+82C66728	label	LootTables::wolf		The loot table of Wolf (first class found that returns it from getDefaultLootTable).
+82C66770	label	LootTables::zombie		The loot table of Zombie (first class found that returns it from getDefaultLootTable).
+82C66800	label	LootTables::zombie_horse		The loot table of ZombieHorse (first class found that returns it from getDefaultLootTable).
+82C668D8	label	LootTables::zombie_villager		The loot table of ZombieVillager (first class found that returns it from getDefaultLootTable).
+82C7D4BC	label	Attributes::follow_range		How far a mob notices and follows its target. Order and use match Java SharedMonsterAttributes.
+82C7D4C0	label	Attributes::knockback_resistance		How much of a hit's knockback is resisted (1.0 is all of it). Order and use match Java SharedMonsterAttributes.
+82C7D4C8	label	Attributes::flying_speed		How fast a flying mob flies. Order and use match Java SharedMonsterAttributes.
+82C7D4CC	label	Attributes::attack_damage		How much damage a mob's attack does. Order and use match Java SharedMonsterAttributes.
+82C7D4D0	label	Attributes::attack_speed		How often a mob can attack. Order and use match Java SharedMonsterAttributes.
+82C7D4D4	label	Attributes::armor		How much armour an entity has. Order and use match Java SharedMonsterAttributes.
+82C7D4D8	label	Attributes::armor_toughness		How well armour holds up against strong hits. Order and use match Java SharedMonsterAttributes.
+82C7EF80	label	Attributes::zombie_spawn_reinforcements		Chance that a hurt zombie calls others (Zombie.SPAWN_REINFORCEMENTS_CHANCE). Order and use match Java SharedMonsterAttributes.

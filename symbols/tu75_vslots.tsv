@@ -2738,3 +2738,4 @@ WaterCurrentDownParticle::Provider	0	createParticle	read from the code (high con
 WaterDropParticle::Provider	0	createParticle	read from the code (high confidence)
 
 AttributeInstance	3	setBaseValue	called with 10.0 and 0.2 for a cow's health and speed (medium confidence)
+Entity	200	getEyeHeight		How high above its feet an entity sees from (Java getEyeHeight). A mob that has a baby form uses its own height when it is a baby.
