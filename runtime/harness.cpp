@@ -78,6 +78,7 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
         store32(block + OBJECT + 0xF8, block + LEVEL);
         store32(block + OBJECT + 0x1E4, block + RANDOM);      // the entity's random number generator: an object in the sandbox, so that both runs see the same numbers
         store8(block + LEVEL + 0x15C, r.next() & 1);
+        store32(block + LEVEL, block + VTABLE);               // the world's virtual functions all do nothing (or are mocked)
         // the synched values: the owner, then one item per value; each item is an object of the game's own
         // item class for that value's type, so that setting one runs the game's code
         store32(block + OBJECT + 0x1F8, block + SYNCHED);

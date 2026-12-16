@@ -75,6 +75,27 @@ def main():
             cls, method = name.rsplit('::', 1)
             if IDENT.match(cls) and IDENT.match(method) and method != cls and method not in ('create', 'Entity'):
                 by_address[address.lower()] = (cls, method, text.split('{', 1)[0])
+    # a method is called what the current slot table calls the slot the class's vtable keeps it in (the decompiled name can be stale)
+    slot_name = {}
+    for c, m in Binder({}).slot_rows: pass
+    probe = Binder({})
+    for (c, m), numbers in probe.slot_rows.items():
+        for n in numbers: slot_name[c, n] = m
+    for address, (cls, method, head) in list(by_address.items()):
+        for c in probe.chain(cls):
+            hit = [n for (cc, n), nm in slot_name.items() if cc == c and probe.vtable.get(cls) and probe.entry(cls, n) == address.upper()] if False else []
+        try:
+            vt = probe.vtable.get(cls)
+            if vt is None: continue
+            slots = [n for n in range(0, 700) if probe.entry(cls, n) == address.upper()]
+        except Exception:
+            continue
+        for n in slots:
+            for c in probe.chain(cls):
+                if (c, n) in slot_name and slot_name[c, n] != method:
+                    by_address[address] = (cls, slot_name[c, n], head); break
+            else: continue
+            break
     counts = collections.Counter((c, m) for c, m, _ in by_address.values())
     ops = machine_code(by_address)
     names = registry_names()
@@ -105,6 +126,8 @@ def main():
             if target in names and names[target][3]:
                 owner, member, element, _ = names[target]
                 found[cls, method] = (f'{element}*', f'{owner}::{member}'); continue
+        elif shape == 'lfs f1,412(r3) ; blr':
+            found[cls, method] = ('float', 'bbHeight'); continue
         elif (m := re.fullmatch(r'lis r\d+,(-?\d+) ; lfs f1,(-?\d+)\(r\d+\) ; blr', shape)):
             at = ((int(m.group(1)) << 16) + int(m.group(2))) & 0xFFFFFFFF
             found[cls, method] = ('float', float_text(struct.unpack_from('>f', image, at - 0x82000000)[0]) + 'f'); continue
