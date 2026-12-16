@@ -386,12 +386,19 @@ int runAll() {
         }
         return Stats{same, diff, fault, first, faulted};
     };
+    // Methods that can only be compared with their callees mocked, and why. For real, a callee needs more of an
+    // object than the fixtures build, and reads whatever happens to be at a garbage address.
+    static const struct { const char* name; const char* why; } mockedOnly[] = {
+        {"Painting::moveTo", "setPos reads the picture's size through the painting's picture pointer"},
+    };
     bool mocking = mockingAvailable() && (!getenv("MCX_HARNESS_MOCKS") || *getenv("MCX_HARNESS_MOCKS") != '0');
     log("harness: callees %s", mocking ? "are also mocked in a second pass" : "run for real only (use the harness build, MCX_HARNESS_BUILD=1, to mock them)");
     int mockedClean = 0;
     for (Case& c : cases()) {
         if (only && c.name.find(only) == std::string::npos) continue;
-        Stats real = runPass(c, false);
+        bool skipReal = false;
+        for (const auto& m : mockedOnly) skipReal |= c.name == m.name;
+        Stats real = skipReal ? Stats{} : runPass(c, false);
         Stats fake = mocking ? runPass(c, true) : Stats{};
         totalRuns += real.same + real.diff + fake.same + fake.diff;
         std::string note = std::to_string(real.same + real.diff) + " runs";

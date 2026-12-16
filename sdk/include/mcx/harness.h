@@ -32,6 +32,12 @@ struct Sandbox {
 void between(Sandbox& sandbox);        // keeps what the game's code left, and restores the memory it started from
 bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng);
 uint32_t argumentObject(const Sandbox& sandbox, int copy, int index);   // an artificial object for a pointer argument (each argument gets its own)
+// Zeroes the unused guest stack, so that a variable the game's code reads before anything has set it (a value
+// a mocked call would have filled in) is the same, zero, on both sides.
+inline void clearStack() {
+    uint32_t top = abi::require().r1.u32;
+    std::memset(g_base + top - 0x4000, 0, 0x4000);
+}
 // The first difference between the two copies' memory ("" when identical)
 std::string differences(const Sandbox& sandbox);
 // Runs f; false if it faulted (the game's code was given an object too artificial for it)
@@ -119,15 +125,15 @@ void addCase(const char* name, uint32_t vtable, int slot, int first, bool hasPoi
         std::string returned;
         std::conditional_t<std::is_void_v<R>, int, R> a{}, b{};
         if constexpr (std::is_void_v<R>) {
-            ok = guarded([&] { Switch s(gameCalls, mocked); std::apply([&](A... x) { gameCall(sandbox, original, x...); }, gameArgs); });
+            ok = guarded([&] { clearStack(); Switch s(gameCalls, mocked); std::apply([&](A... x) { gameCall(sandbox, original, x...); }, gameArgs); });
             if (!ok) { detail = "the game's code faulted at " + where(); return Verdict::Fault; }
             between(sandbox);
-            ok = guarded([&] { Switch s(rewriteCalls, mocked); abi::OverrideScope scope(slot >= 0 ? rewritten : nullptr, slot); std::apply([&](A... x) { rewriteCall(sandbox, rewritten, x...); }, rewriteArgs); });
+            ok = guarded([&] { clearStack(); Switch s(rewriteCalls, mocked); abi::OverrideScope scope(slot >= 0 ? rewritten : nullptr, slot); std::apply([&](A... x) { rewriteCall(sandbox, rewritten, x...); }, rewriteArgs); });
         } else {
-            ok = guarded([&] { Switch s(gameCalls, mocked); a = std::apply([&](A... x) { return gameCall(sandbox, original, x...); }, gameArgs); });
+            ok = guarded([&] { clearStack(); Switch s(gameCalls, mocked); a = std::apply([&](A... x) { return gameCall(sandbox, original, x...); }, gameArgs); });
             if (!ok) { detail = "the game's code faulted at " + where(); return Verdict::Fault; }
             between(sandbox);
-            ok = guarded([&] { Switch s(rewriteCalls, mocked); abi::OverrideScope scope(slot >= 0 ? rewritten : nullptr, slot); b = std::apply([&](A... x) { return rewriteCall(sandbox, rewritten, x...); }, rewriteArgs); });
+            ok = guarded([&] { clearStack(); Switch s(rewriteCalls, mocked); abi::OverrideScope scope(slot >= 0 ? rewritten : nullptr, slot); b = std::apply([&](A... x) { return rewriteCall(sandbox, rewritten, x...); }, rewriteArgs); });
             if (ok && !same(a, b)) returned = "returned " + show(a) + " in the game, " + show(b) + " in the rewrite";
         }
         if (!ok) { detail = "the rewrite faulted at " + where(); return Verdict::Fault; }
@@ -140,10 +146,16 @@ void addCase(const char* name, uint32_t vtable, int slot, int first, bool hasPoi
             std::vector<uint8_t> first = sandbox.afterGame;
             std::memcpy(g_base + sandbox.block[0], sandbox.initial.data(), sandbox.initial.size());
             std::conditional_t<std::is_void_v<R>, int, R> again{};
+            // The second time, the stack is somewhere else, as it is for the rewrite: code that reads through a
+            // garbage pointer into the stack gives a different answer then, and can't be compared for real.
+            uint32_t stackTop = abi::require().r1.u32;
             bool repeated = guarded([&] {
+                clearStack();
+                abi::require().r1.u32 = stackTop - 0x400;
                 if constexpr (std::is_void_v<R>) std::apply([&](A... x) { gameCall(sandbox, original, x...); }, gameArgs);
                 else again = std::apply([&](A... x) { return gameCall(sandbox, original, x...); }, gameArgs);
             });
+            abi::require().r1.u32 = stackTop;
             bool sameReturn = true;
             if constexpr (!std::is_void_v<R>) sameReturn = same(a, again);
             sandbox.afterGame = first;
