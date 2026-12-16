@@ -190,6 +190,9 @@ bool mockCall(const char* function, PPCContext& ctx, uint8_t*) {
     MockRun::Impl& m = *static_cast<MockRun::Impl*>(mock);
     uint32_t address = uint32_t(strtoul(strrchr(function, '_') + 1, nullptr, 16));
     // a rewritten method: it runs for real, and what it calls is called by the game's code, with no known arguments
+    // the fixtures' do-nothing virtual function returns nothing, so a caller expecting a number would read whatever
+    // the last call left behind, which is not the same on the two sides
+    if (address == noop) ctx.f1.f64 = 0;
     if (transparent().count(address)) { abi::lastCallIntegers = abi::lastCallFloats = -1; return false; }
     if (!m.entered && address == m.entry) { m.entered = true; abi::lastCallIntegers = abi::lastCallFloats = -1; return false; }
     return answer(ctx, address);
