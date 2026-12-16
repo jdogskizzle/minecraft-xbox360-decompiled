@@ -18,7 +18,7 @@ for line in open(os.path.join(ROOT, 'symbols', 'tu75_vslots.tsv')):
     p = line.rstrip('\n').split('\t')
     if len(p) >= 3 and p[1].isdigit(): slots.setdefault(p[2], set()).add(p[1])
 
-BORING = re.compile(r'^  (mflr|mtlr|mtctr|stw r12|lwz r12|stwu r1|addi r1,r1|bl 0x82b8e6[6-9]|(std|ld) r(2\d|3[01]),-|(stfd|lfd) f(2\d|3[01]),-)')
+BORING = re.compile(r'^  (mflr|mtlr|mtctr|stw r12|lwz r12|stwu r1|addi r1,r1|bl 0x82b8e6[6-9]|(std|ld) r(2\d|3[01]),-\d+\(r1\)|(stfd|lfd) f(2\d|3[01]),-\d+\(r1\))')
 done = R.rewritten()
 for cls in sys.argv[1:]:
     print(f'######## {cls}')
