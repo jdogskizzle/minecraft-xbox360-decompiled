@@ -71,7 +71,7 @@ def main():
     image = open(os.path.join(WORK, 'default_tu75.exe'), 'rb').read()
     by_address = {}
     for name, address, text in functions():
-        if '::' in name and not AUTO.search(name) and name.rsplit('::', 1)[0] in members:
+        if '::' in name and (not AUTO.search(name) or re.fullmatch(r'vfunc_\d+', name.rsplit('::', 1)[1])) and name.rsplit('::', 1)[0] in members:
             cls, method = name.rsplit('::', 1)
             if IDENT.match(cls) and IDENT.match(method) and method != cls and method not in ('create', 'Entity'):
                 by_address[address.lower()] = (cls, method, text.split('{', 1)[0])
@@ -158,7 +158,10 @@ def main():
         if method in declared.get(cls, (0, 0, set()))[2]: continue
         ambiguous = False
         try:
-            slot = binder.slot_of(cls, method)
+            if (um := re.fullmatch(r'vfunc_(\d+)', method)):          # a slot nobody has named yet: the name is its number
+                slot, ambiguous = (cls, int(um.group(1))), True
+            else:
+                slot = binder.slot_of(cls, method)
         except ValueError:
             # the name sits on several slots: take the one the class's own vtable points at this function from
             options = {(c, n) for c in binder.chain(cls) for n in binder.slot_rows.get((c, method), ())}
