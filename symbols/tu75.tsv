@@ -4447,3 +4447,6 @@ address	kind	name	signature	comment	flags
 82C63AB4	label	EntityData::horse_flags	A horse's synched flags (byte): 2 tamed, 4 saddled, 8 bred, 16 eating, 32 standing, 64 mouth open.
 82C63DAC	label	Attributes::horse_jump_strength	The horse jump strength attribute.
 823961D8	func	GoalSelector::removeGoal		Takes a goal out of the selector (the goal is kept only for that: a subclass removes the goals it does not want).
+821EBD38	func	AbstractHorse::setStanding		Sets or clears the standing flag (rearing up) in the horse's synched flags; next to setEating.
+825A0A90	func	SynchedEntityData::isDirty		True if any synched value has changed since the last clearDirty.
+825A0AA0	func	SynchedEntityData::clearDirty		Marks every synched value as sent.

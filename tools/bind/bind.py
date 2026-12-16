@@ -203,10 +203,18 @@ def main():
             if (cls, name) in defined:
                 switches.add(cls)
                 body_name = f'{name}_' if slot is not None else name        # a virtual method's body is staged under another name
-                hooks.append(f'constexpr Function<0x{address}, {ret}({cls}*{types})> {fn}{{}};')
-                body = [f'MCX_OVERRIDE(mod_{cls}, {address}, {fn}, ({cls}* self{"".join(f", {t} {n}" for t, n in params)})) {{']
-                call = f'self->{body_name}({", ".join(n for _, n in params)})'
-                orig = f'{fn}.original(self{args})'
+                if rfirst:                                      # the game passes the result address before the object
+                    p0t, p0n = params[0]; rest = params[1:]
+                    rtypes = ''.join(f', {t}' for t, _ in rest); rargs = ''.join(f', {n}' for _, n in rest)
+                    hooks.append(f'constexpr Function<0x{address}, {ret}({p0t}, {cls}*{rtypes})> {fn}{{}};')
+                    body = [f'MCX_OVERRIDE(mod_{cls}, {address}, {fn}, ({p0t} {p0n}, {cls}* self{"".join(f", {t} {n}" for t, n in rest)})) {{']
+                    call = f'self->{body_name}({p0n}{rargs})'
+                    orig = f'{fn}.original({p0n}, self{rargs})'
+                else:
+                    hooks.append(f'constexpr Function<0x{address}, {ret}({cls}*{types})> {fn}{{}};')
+                    body = [f'MCX_OVERRIDE(mod_{cls}, {address}, {fn}, ({cls}* self{"".join(f", {t} {n}" for t, n in params)})) {{']
+                    call = f'self->{body_name}({", ".join(n for _, n in params)})'
+                    orig = f'{fn}.original(self{args})'
                 scope = f'    ::mcx::abi::OverrideScope scope_(self, {slot});' if slot is not None else None
                 if ret == 'void':
                     body += [f'    if (!mod_{cls}.live()) return {orig};', f'    MCX_RAN(mod_{cls}, "{cls}::{name}");'] + ([scope] if scope else []) + [f'    {call};', '}']

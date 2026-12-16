@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Counts how much of the game exists as readable C++ in work/game (counts and names only).
+
+A class is *complete* when every function the game has for it is rewritten: constructors, destructors and
+the `create` factory are not counted yet (nothing rewrites them), but every other function of the class is,
+named or not. A function is rewritten when the generated glue hooks it (work/recomp/gen/game/glue.cpp, made by
+tools/bind/bind.py from the class sources).
+
+    rewrite_stats.py     prints the table"""
+import collections, os, re, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..', 'analysis'))
+sys.path.insert(0, os.path.join(HERE, '..', 'java'))
+from decomp import ROOT, WORK, functions, library
+from match import Hierarchy
+
+# the same systems, in the same order, as the source tree (tools/export/build_tree.py): the first that holds a class wins
+SYSTEMS = [('Entities and mobs', 'Entity'), ('AI goals', 'Ai'), ('Block states', 'States'), ('Blocks', 'Block'),
+           ('Block entities', 'BlockEntity'), ('Items', 'Item'), ('World generation', 'WorldGen'), ('World', 'World'),
+           ('Storage', 'Storage'), ('Network', 'Network'), ('Menus', 'Menus'), ('Rendering', 'Rendering'), ('Rules', 'Rules')]
+OTHER = 'Everything else'
+
+
+def scopes(name):
+    """the parts of a name split at :: outside <>"""
+    out, depth, cur, i = [], 0, '', 0
+    while i < len(name):
+        c = name[i]
+        depth += (c == '<') - (c == '>')
+        if name.startswith('::', i) and depth == 0:
+            out.append(cur); cur = ''; i += 2; continue
+        cur += c; i += 1
+    out.append(cur)
+    return out
+
+
+def rewritten():
+    path = os.path.join(WORK, 'recomp', 'gen', 'game', 'glue.cpp')
+    if not os.path.exists(path):
+        sys.exit('no generated glue: run tools/recomp/build_runtime.sh first')
+    return {m.group(1).upper() for m in re.finditer(r'MCX_OVERRIDE\(mod_\w+, ([0-9A-Fa-f]{8}),', open(path).read())}
+
+
+def stats():
+    done = rewritten()
+    h = Hierarchy()
+    members = [(label, h.members(group)) for label, group in SYSTEMS]
+    methods = collections.defaultdict(list)            # class -> [(method, address)] that count
+    skipped = 0
+    for name, address, _ in functions():
+        if library(address): continue
+        parts = scopes(name)
+        if len(parts) < 2 or parts[0] in ('std', 'stdext', '_') or parts[0].startswith('switchD'): continue
+        cls, method = '::'.join(parts[:-1]), parts[-1]
+        short = re.sub(r'<.*', '', parts[-2])
+        if method == short or method.startswith('~') or method == 'create' or method.endswith('_deleting'):
+            skipped += 1
+            continue
+        methods[cls].append((method, address.upper()))
+    systems = collections.OrderedDict((label, {'classes': 0, 'complete': 0, 'partial': 0, 'done': 0, 'total': 0}) for label, _ in SYSTEMS)
+    systems[OTHER] = {'classes': 0, 'complete': 0, 'partial': 0, 'done': 0, 'total': 0}
+    near = []
+    for cls, ms in methods.items():
+        label = next((l for l, group in members if cls in group), OTHER)
+        s = systems[label]
+        finished = sum(1 for _, a in ms if a in done)
+        s['classes'] += 1; s['total'] += len(ms); s['done'] += finished
+        if finished == len(ms): s['complete'] += 1
+        elif finished: s['partial'] += 1
+        if 0 < finished < len(ms): near.append((len(ms) - finished, -len(ms), cls, finished, len(ms),
+                                                 sorted(m for m, a in ms if a not in done)))
+    near.sort()
+    return {'systems': systems, 'skipped': skipped, 'rewritten': len(done),
+            'near': [(cls, f, t, left) for _, _, cls, f, t, left in near[:12]]}
+
+
+if __name__ == '__main__':
+    r = stats()
+    for label, s in r['systems'].items():
+        print(f'{label:20} {s["complete"]:4} of {s["classes"]:4} classes complete, {s["partial"]:4} partly; {s["done"]:5} of {s["total"]:6} functions rewritten')
+    print(f'{r["skipped"]} constructors, destructors and factories are not counted; {r["rewritten"]} functions hooked in all')
+    for cls, f, t, left in r['near']: print(f'  nearest: {cls} {f}/{t}, left: {", ".join(left[:5])}')

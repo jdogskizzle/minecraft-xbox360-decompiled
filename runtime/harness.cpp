@@ -42,6 +42,11 @@ void scramble(uint32_t at, uint32_t size, Rng& rng) {
             case 0: case 1: case 2: case 3: v = rng.next() % 64; break;
             case 4: case 5: case 6: { float f = rng.real(-100, 100); std::memcpy(&v, &f, 4); break; }
             case 7: v = 0; break;
+            case 8: {                                  // just below, at and just above the limits code likes to compare against
+                static const int32_t edges[] = {-1, 1, 2, 3, 4, 5, 7, 8, 9, 10, 15, 16, 17, 19, 20, 21, 29, 30, 31, 32, 99, 100, 101, 199, 200, 201, 299, 300, 301, 599, 600, 601, 1199, 1200, 1201, 6000, 6001};
+                v = uint32_t(edges[rng.next() % (sizeof edges / sizeof edges[0])]);
+                break;
+            }
             default: v = rng.next();
         }
         store32(at + o, v);
@@ -53,7 +58,7 @@ std::vector<uint32_t>& needed() { static std::vector<uint32_t> v; return v; }
 struct Item { uint32_t accessorGlobal, vtable; bool flag; };      // a synched value the entities use, and its item class
 std::vector<Item>& items() { static std::vector<Item> v; return v; }
 uint32_t defaultItemVtable = 0;
-uint32_t argumentObject(const Sandbox& sandbox, int copy) { return sandbox.block[copy] + ARGUMENT; }
+uint32_t argumentObject(const Sandbox& sandbox, int copy, int index) { return sandbox.block[copy] + ARGUMENT + 0x40 * uint32_t(index & 3); }
 void noopFunction(uint32_t address) { noop = address; }
 void requireInitialised(uint32_t address) { needed().push_back(address); }
 void declareData(uint32_t accessorGlobal, uint32_t itemVtable, bool flag) { items().push_back({accessorGlobal, itemVtable, flag}); if (!defaultItemVtable) defaultItemVtable = itemVtable; }

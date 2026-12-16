@@ -31,7 +31,7 @@ struct Sandbox {
 };
 void between(Sandbox& sandbox);        // keeps what the game's code left, and restores the memory it started from
 bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng);
-uint32_t argumentObject(const Sandbox& sandbox, int copy);   // an artificial object for a pointer argument (one per copy)
+uint32_t argumentObject(const Sandbox& sandbox, int copy, int index);   // an artificial object for a pointer argument (each argument gets its own)
 // The first difference between the two copies' memory ("" when identical)
 std::string differences(const Sandbox& sandbox);
 // Runs f; false if it faulted (the game's code was given an object too artificial for it)
@@ -64,8 +64,8 @@ void requireInitialised(uint32_t address);   // a global the game fills in later
 void declareData(uint32_t accessorGlobal, uint32_t itemVtable, bool flag);   // a synched value and the game's item class for its type
 void noopFunction(uint32_t address);       // a game function that does nothing (the fixtures' notification slot)
 
-template <class T> T generate(Rng& rng, const Sandbox& sandbox, int copy) {
-    if constexpr (std::is_pointer_v<T>) return fromAddress<std::remove_pointer_t<T>>(argumentObject(sandbox, copy));
+template <class T> T generate(Rng& rng, const Sandbox& sandbox, int copy, int index) {
+    if constexpr (std::is_pointer_v<T>) return fromAddress<std::remove_pointer_t<T>>(argumentObject(sandbox, copy, index));
     else if constexpr (std::is_same_v<T, bool>) return rng.next() & 1;
     else if constexpr (std::is_floating_point_v<T>) {
         static const float common[] = {0, 1, -1, 0.5f, 2, 3, 10, 100};
@@ -90,20 +90,24 @@ template <class R> std::string show(const R& v) {
     else return "a value";
 }
 
-// Registers a rewritten method. Parameters can be numbers or pointers (an artificial object).
-template <uint32_t Address, class R, class C, class... A>
-void addMethod(const char* name, uint32_t vtable, int slot, Function<Address, R(C*, A...)> game, R (C::*rewrite)(A...)) {
-    if constexpr (!((std::is_arithmetic_v<A> || std::is_pointer_v<A>) && ...)) return;
-    else {
+// The core of a registered method: gameCall and rewriteCall each take (sandbox, object, arguments...) and run the
+// game's code or the rewrite on that object. `first` is the index of the first ordinary argument among the pointer
+// arguments (a hidden result pointer takes index 0 when there is one), so that each pointer gets its own object.
+template <uint32_t Address, class R, class C, class... A, class GameCall, class RewriteCall>
+void addCase(const char* name, uint32_t vtable, int slot, int first, bool hasPointer, GameCall gameCall, RewriteCall rewriteCall) {
     registerTransparent(Address);
     add({name, [=](Rng& rng, std::string& detail, bool mocked) -> Verdict {
         // With a pointer argument the game's own callees would run on an artificial object and read uninitialised
         // memory, so two runs of the same code need not agree: only the mocked pass is meaningful.
-        if (!mocked && (std::is_pointer_v<A> || ...)) { detail = "not run for real: it takes a pointer argument"; return Verdict::Fault; }
+        if (!mocked && hasPointer) { detail = "not run for real: it takes a pointer argument"; return Verdict::Fault; }
         Sandbox sandbox;
         if (!prepare(sandbox, vtable, rng)) return Verdict::Fault;
         Rng forGame = rng, forRewrite = rng;
-        std::tuple<A...> gameArgs{generate<A>(forGame, sandbox, 0)...}, rewriteArgs{generate<A>(forRewrite, sandbox, 1)...};
+        auto make = [&](Rng& r, int copy) {
+            int index = first;
+            return std::tuple<A...>{generate<A>(r, sandbox, copy, index++)...};
+        };
+        std::tuple<A...> gameArgs = make(forGame, 0), rewriteArgs = make(forRewrite, 1);
         rng = forGame;
         uint64_t mockSeed = rng.next() * 2654435761ull + 1;
         MockRun gameCalls(Address, false, sandbox, 0, mockSeed), rewriteCalls(0, true, sandbox, 1, mockSeed);
@@ -114,15 +118,15 @@ void addMethod(const char* name, uint32_t vtable, int slot, Function<Address, R(
         std::string returned;
         std::conditional_t<std::is_void_v<R>, int, R> a{}, b{};
         if constexpr (std::is_void_v<R>) {
-            ok = guarded([&] { Switch s(gameCalls, mocked); std::apply([&](A... x) { game.original(original, x...); }, gameArgs); });
+            ok = guarded([&] { Switch s(gameCalls, mocked); std::apply([&](A... x) { gameCall(sandbox, original, x...); }, gameArgs); });
             if (!ok) { detail = "the game's code faulted at " + where(); return Verdict::Fault; }
             between(sandbox);
-            ok = guarded([&] { Switch s(rewriteCalls, mocked); abi::OverrideScope scope(slot >= 0 ? rewritten : nullptr, slot); std::apply([&](A... x) { (rewritten->*rewrite)(x...); }, rewriteArgs); });
+            ok = guarded([&] { Switch s(rewriteCalls, mocked); abi::OverrideScope scope(slot >= 0 ? rewritten : nullptr, slot); std::apply([&](A... x) { rewriteCall(sandbox, rewritten, x...); }, rewriteArgs); });
         } else {
-            ok = guarded([&] { Switch s(gameCalls, mocked); a = std::apply([&](A... x) { return game.original(original, x...); }, gameArgs); });
+            ok = guarded([&] { Switch s(gameCalls, mocked); a = std::apply([&](A... x) { return gameCall(sandbox, original, x...); }, gameArgs); });
             if (!ok) { detail = "the game's code faulted at " + where(); return Verdict::Fault; }
             between(sandbox);
-            ok = guarded([&] { Switch s(rewriteCalls, mocked); abi::OverrideScope scope(slot >= 0 ? rewritten : nullptr, slot); b = std::apply([&](A... x) { return (rewritten->*rewrite)(x...); }, rewriteArgs); });
+            ok = guarded([&] { Switch s(rewriteCalls, mocked); abi::OverrideScope scope(slot >= 0 ? rewritten : nullptr, slot); b = std::apply([&](A... x) { return rewriteCall(sandbox, rewritten, x...); }, rewriteArgs); });
             if (ok && !same(a, b)) returned = "returned " + show(a) + " in the game, " + show(b) + " in the rewrite";
         }
         if (!ok) { detail = "the rewrite faulted at " + where(); return Verdict::Fault; }
@@ -133,7 +137,24 @@ void addMethod(const char* name, uint32_t vtable, int slot, Function<Address, R(
             if (!part.empty()) detail += (detail.empty() ? "" : "; ") + part;
         return Verdict::Different;
     }});
-    }
+}
+
+// Registers a rewritten method. Parameters can be numbers or pointers (an artificial object).
+template <uint32_t Address, class R, class C, class... A>
+void addMethod(const char* name, uint32_t vtable, int slot, Function<Address, R(C*, A...)> game, R (C::*rewrite)(A...)) {
+    if constexpr (!((std::is_arithmetic_v<A> || std::is_pointer_v<A>) && ...)) return;
+    else addCase<Address, R, C, A...>(name, vtable, slot, 0, (std::is_pointer_v<A> || ...),
+        [=](Sandbox&, C* object, A... x) { return game.original(object, x...); },
+        [=](Sandbox&, C* object, A... x) { return (object->*rewrite)(x...); });
+}
+
+// The same for a method that returns a structure through a pointer the game passes before the object.
+template <uint32_t Address, class R, class P0, class C, class... A>
+void addMethod(const char* name, uint32_t vtable, int slot, Function<Address, R(P0, C*, A...)> game, R (C::*rewrite)(P0, A...)) {
+    if constexpr (!std::is_pointer_v<P0> || !((std::is_arithmetic_v<A> || std::is_pointer_v<A>) && ...)) return;
+    else addCase<Address, R, C, A...>(name, vtable, slot, 1, true,
+        [=](Sandbox& s, C* object, A... x) { return game.original(fromAddress<std::remove_pointer_t<P0>>(argumentObject(s, 0, 0)), object, x...); },
+        [=](Sandbox& s, C* object, A... x) { return (object->*rewrite)(fromAddress<std::remove_pointer_t<P0>>(argumentObject(s, 1, 0)), x...); });
 }
 
 } // namespace mcx::harness
