@@ -251,7 +251,8 @@ bool answer(PPCContext& ctx, uint32_t address) {
     h ^= h >> 31;
     // A first argument that points into the stack is probably a result the callee fills in (a shared_ptr, a string):
     // give it a value, the same one for both sides, instead of whatever the stack held.
-    if (ctx.r3.u32 >= m.stackLow && ctx.r3.u32 < m.stackHigh) {
+    bool noArguments = address == 0x828FDC00;      // the app singleton: whatever r3 holds is left over from the call before
+    if (!noArguments && ctx.r3.u32 >= m.stackLow && ctx.r3.u32 < m.stackHigh) {
         store32(ctx.r3.u32, 0);
         store32(ctx.r3.u32 + 4, (h >> 32) & 1 ? m.object : 0);
     }
@@ -279,8 +280,8 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite) {
         std::string g, r;
         for (const Call& c : a) g += " " + name(c.function);
         for (const Call& c : b) r += " " + name(c.function);
-        log("harness calls, game:   %s", g.c_str());
-        log("harness calls, rewrite:%s", r.c_str());
+        log("harness: calls, game:   %s", g.c_str());
+        log("harness: calls, rewrite:%s", r.c_str());
     }
     // a pointer into the object's own block compares by position; a pointer into the stack just as a stack object
     auto same = [&](uint64_t x64, uint64_t y64, int width) {
@@ -418,6 +419,7 @@ int runAll() {
     static const struct { const char* name; const char* why; } mockedOnly[] = {
         {"Painting::moveTo", "setPos reads the picture's size through the painting's picture pointer"},
         {"FireworksRocketEntity::addAdditionalSaveData", "saving a garbage item stack for real can loop without end"},
+        {"ThrowableProjectile::addAdditionalSaveData", "naming a garbage block for real can loop without end"},
     };
     bool mocking = mockingAvailable() && (!getenv("MCX_HARNESS_MOCKS") || *getenv("MCX_HARNESS_MOCKS") != '0');
     log("harness: callees %s", mocking ? "are also mocked in a second pass" : "run for real only (use the harness build, MCX_HARNESS_BUILD=1, to mock them)");
