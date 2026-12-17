@@ -81,7 +81,8 @@ Sandbox::~Sandbox() { if (block[0]) mcx::free(block[0]); }
 void resetFirstTimeFlags() {
     for (uint32_t flag : {0x82C7F050u,      // Turtle::registerGoals
                           0x82C7CE94u,      // Ocelot::registerGoals
-                          0x82C7F058u})     // ZombieVillager::getInteractionTooltip
+                          0x82C7F058u,      // ZombieVillager::getInteractionTooltip
+                          0x82C7D238u})     // Rabbit::registerGoals
         store32(flag, 0);
 }
 
