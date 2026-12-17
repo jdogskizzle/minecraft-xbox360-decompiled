@@ -80,6 +80,7 @@ Sandbox::~Sandbox() { if (block[0]) mcx::free(block[0]); }
 // runs, or the rewrite would find the work already done by the game's code.
 void resetFirstTimeFlags() {
     for (uint32_t flag : {0x82C7F050u,      // Turtle::registerGoals
+                          0x82C7CE94u,      // Ocelot::registerGoals
                           0x82C7F058u})     // ZombieVillager::getInteractionTooltip
         store32(flag, 0);
 }
