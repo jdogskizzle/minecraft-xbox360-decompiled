@@ -27,6 +27,11 @@ thread_local uint32_t faultAddress = 0;
 thread_local int demandPages = 0;      // set while guarded() runs; the fault handler jumps to it
 
 namespace {
+std::vector<uint32_t> mappedOnDemand;      // pages demandPage() has handed out
+// memory the arguments point at when that is outside the sandbox: saved before the game's code runs, put back after
+constexpr uint32_t POINTED_AT = 0x800;
+struct Outside { uint32_t address; uint8_t bytes[POINTED_AT]; };
+std::vector<Outside> pointedAt;
 constexpr uint32_t BLOCK = 0x5800, RANDOM = 0x5700, ARGUMENT = 0x5600, MOCK = 0x5000, MOCK_VTABLE = 0x5100, OBJECT = 0x0, OBJECT_SIZE = 0x2000, LEVEL = 0x2000, LEVEL_SIZE = 0x800,
                    SYNCHED = 0x2800, VTABLE = 0x2C00, ITEMS = 0x3000, ITEM_COUNT = 64;
 uint32_t noop = 0;
@@ -107,6 +112,13 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
         sandbox.object[0] = sandbox.object[1] = block + OBJECT;
         sandbox.block[1] = block;
         sandbox.initial.assign(ptr(block), ptr(block) + BLOCK);
+        pointedAt.clear();
+        for (uint32_t i = 0; i < 4; i++) {
+            uint32_t target = load32(block + ARGUMENT + 0x40 * i);
+            if (target < 0x2000 || (target >= block && target < block + BLOCK) || target > 0xFFFFF000u) continue;
+            Outside saved{target, {}};
+            if (guarded([&] { std::memcpy(saved.bytes, g_base + target, POINTED_AT); })) pointedAt.push_back(saved);
+        }
     }
     return true;
 }
@@ -114,6 +126,12 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
 void between(Sandbox& sandbox) {
     sandbox.afterGame.assign(ptr(sandbox.block[0]), ptr(sandbox.block[0]) + BLOCK);
     std::memcpy(ptr(sandbox.block[0]), sandbox.initial.data(), BLOCK);
+    // what the game's code wrote through a null or garbage pointer goes too: the bottom of memory, and every page
+    // that was only mapped because it was touched
+    guarded([] { std::memset(g_base, 0, 0x2000); });
+    for (uint32_t page : mappedOnDemand) madvise(ptr(page), 0x1000, MADV_DONTNEED);
+    for (const Outside& saved : pointedAt)
+        guarded([&] { if (std::memcmp(g_base + saved.address, saved.bytes, POINTED_AT)) std::memcpy(g_base + saved.address, saved.bytes, POINTED_AT); });
 }
 
 std::string differences(const Sandbox& sandbox) {
@@ -449,6 +467,7 @@ namespace mcx::harness {
 bool demandPage(uint32_t guestAddress) {
     if (++demandPages > 4000) return false;
     void* page = mmap(g_base + (guestAddress & ~0xFFFu), 0x1000, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (page != MAP_FAILED) mappedOnDemand.push_back(guestAddress & ~0xFFFu);
     return page != MAP_FAILED;
 }
 }
