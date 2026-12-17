@@ -316,6 +316,7 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite) {
         for (int k = 0; k < floats; k++) {
             if (a[i].f[k] != b[i].f[k]) {
                 double x, y; std::memcpy(&x, &a[i].f[k], 8); std::memcpy(&y, &b[i].f[k], 8);
+                if (x != x && y != y) continue;            // both not a number; which NaN depends on operand order
                 char t[160]; std::snprintf(t, sizeof t, "call %zu to %s, float argument %d: %g in the game, %g in the rewrite", i + 1, name(a[i].function).c_str(), k + 1, x, y);
                 return t;
             }
