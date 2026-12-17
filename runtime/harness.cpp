@@ -121,6 +121,10 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
         // an object that mocked calls can return: its vtable's every entry is a function that does nothing
         store32(block + MOCK, block + MOCK_VTABLE);
         for (uint32_t i = 0; i < 0x100; i++) store32(block + MOCK_VTABLE + 4 * i, noop);
+        // An argument is either an object itself or a shared_ptr to one. Its first word points at the mock object, which
+        // works as both: as the pointed-to object it has the mock vtable, and as a vtable its entries do nothing.
+        for (uint32_t i = 1; i < 0x40; i++) store32(block + MOCK + 4 * i, noop);
+        for (uint32_t i = 0; i < 4; i++) store32(block + ARGUMENT + 0x40 * i, block + MOCK);
         sandbox.object[0] = sandbox.object[1] = block + OBJECT;
         sandbox.block[1] = block;
         sandbox.initial.assign(ptr(block), ptr(block) + BLOCK);
