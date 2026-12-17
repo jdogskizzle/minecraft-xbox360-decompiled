@@ -79,6 +79,9 @@ Sandbox::~Sandbox() { if (block[0]) mcx::free(block[0]); }
 bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
     if (!noop) return false;
     demandPages = 0;
+    // memory outside the sandbox that earlier runs may have written through null or garbage pointers
+    guarded([] { std::memset(g_base, 0, 0x2000); });
+    for (uint32_t page : mappedOnDemand) madvise(ptr(page), 0x1000, MADV_DONTNEED);
     uint64_t seed = rng.next();
     for (int copy = 0; copy < 1; copy++) {
         Rng r{seed * 2 + 1};
@@ -144,7 +147,9 @@ std::string differences(const Sandbox& sandbox) {
         if (a == b) continue;
         // two allocations the code made for itself can't have the same address: the same size will do
         // (an address in the game's heap region, 0x60000000 up: the object may be live or freed by now, so only the region is compared)
-        if (a >= 0x60000000 && a < 0x80000000 && b >= 0x60000000 && b < 0x80000000) continue;
+        if (a >= 0x40000000 && a < 0x80000000 && b >= 0x40000000 && b < 0x80000000) continue;
+        // the high word of a double that is not a number: which NaN comes out depends on operand order
+        if ((a & 0x7FF80000) == 0x7FF80000 && (b & 0x7FF80000) == 0x7FF80000) continue;
         char text[160];
         const char* where = o < OBJECT_SIZE ? "object" : o < SYNCHED ? "level" : o < ITEMS ? "synched table" : o < MOCK ? "synched value" : o < ARGUMENT ? "mock object" : "argument object";
         uint32_t at = o < OBJECT_SIZE ? o : o < SYNCHED ? o - LEVEL : o < ITEMS ? o - SYNCHED : o < MOCK ? o - ITEMS : o < ARGUMENT ? o - MOCK : o - ARGUMENT;

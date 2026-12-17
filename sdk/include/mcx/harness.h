@@ -170,6 +170,21 @@ void addCase(const char* name, uint32_t vtable, int slot, int first, bool hasPoi
     }});
 }
 
+// Registers a rewritten function that takes one number and returns one (no object): compared on generated values.
+template <uint32_t Address, class R, class A>
+void addStatic(const char* name, Function<Address, R(A)> game, R (*rewrite)(A)) {
+    registerTransparent(Address);
+    add({name, [=](Rng& rng, std::string& detail, bool mocked) -> Verdict {
+        if (mocked) { detail = "it calls nothing"; return Verdict::Fault; }
+        Sandbox sandbox;
+        A value = generate<A>(rng, sandbox, 0, 0);
+        R a = game.original(value), b = rewrite(value);
+        if (same(a, b)) return Verdict::Same;
+        detail = "for " + show(value) + ": returned " + show(a) + " in the game, " + show(b) + " in the rewrite";
+        return Verdict::Different;
+    }});
+}
+
 // Registers a rewritten method. Parameters can be numbers or pointers (an artificial object).
 template <uint32_t Address, class R, class C, class... A>
 void addMethod(const char* name, uint32_t vtable, int slot, Function<Address, R(C*, A...)> game, R (C::*rewrite)(A...), int base = 0) {

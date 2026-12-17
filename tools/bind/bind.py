@@ -220,6 +220,8 @@ def main():
                     hooks.append(f'struct {fn}_as_method : {cls} {{ {member} }};')
                     hooks.append(f'constexpr Function<0x{address}, {ret}({cls}*{"".join(f", {t}" for t, _ in rest)})> {fn}_method{{}};')
                     hooks.append(f'static const int harness_{address} = (::mcx::harness::addMethod("{cls}::{name}", 0x{vt:08X}, -1, {fn}_method, static_cast<{ret} ({cls}::*)({", ".join(t for t, _ in rest)})>(&{fn}_as_method::call)), 0);')
+                elif vt and len(params) == 1 and params[0][0] in ('int32_t', 'uint32_t') and ret in ('int32_t', 'uint32_t', 'bool'):
+                    hooks.append(f'static const int harness_{address} = (::mcx::harness::addStatic("{cls}::{name}", {fn}, &{cls}::{name}), 0);')
                 hooks.append('')
                 continue
             direct = f'constexpr Function<0x{address}, {ret}({cls}*{types})> f{{}}; return f(this{args});'
