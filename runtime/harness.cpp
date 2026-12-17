@@ -76,11 +76,20 @@ void add(Case c) { cases().push_back(std::move(c)); }
 
 Sandbox::~Sandbox() { if (block[0]) mcx::free(block[0]); }
 
+// "Already set up" flags of values that a game function fills in the first time it runs. Cleared before both
+// runs, or the rewrite would find the work already done by the game's code.
+void resetFirstTimeFlags() {
+    for (uint32_t flag : {0x82C7F050u,      // Turtle::registerGoals
+                          0x82C7F058u})     // ZombieVillager::getInteractionTooltip
+        store32(flag, 0);
+}
+
 bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
     if (!noop) return false;
     demandPages = 0;
     // memory outside the sandbox that earlier runs may have written through null or garbage pointers
     guarded([] { std::memset(g_base, 0, 0x2000); });
+    resetFirstTimeFlags();
     for (uint32_t page : mappedOnDemand) madvise(ptr(page), 0x1000, MADV_DONTNEED);
     uint64_t seed = rng.next();
     for (int copy = 0; copy < 1; copy++) {
@@ -132,6 +141,7 @@ void between(Sandbox& sandbox) {
     // what the game's code wrote through a null or garbage pointer goes too: the bottom of memory, and every page
     // that was only mapped because it was touched
     guarded([] { std::memset(g_base, 0, 0x2000); });
+    resetFirstTimeFlags();
     for (uint32_t page : mappedOnDemand) madvise(ptr(page), 0x1000, MADV_DONTNEED);
     for (const Outside& saved : pointedAt)
         guarded([&] { if (std::memcmp(g_base + saved.address, saved.bytes, POINTED_AT)) std::memcpy(g_base + saved.address, saved.bytes, POINTED_AT); });
