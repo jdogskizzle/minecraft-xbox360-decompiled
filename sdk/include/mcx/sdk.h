@@ -151,14 +151,14 @@ template <uint32_t Address, class R, class... A> struct Function<Address, R(A...
 // A virtual call through the object's vtable (slot numbers as in symbols/tu75_vslots.tsv).
 template <class R, class T, class... A> R vcall(T* object, int slot, A... args) {
     uint32_t vtable = *reinterpret_cast<be<uint32_t>*>(object);
-    uint32_t function = *fromAddress<be<uint32_t>>(vtable + slot * 4);
+    uint32_t function = *reinterpret_cast<be<uint32_t>*>(g_base + vtable + slot * 4);   // not fromAddress: address 0 reads the game's page 0, as the game would
     return abi::invoke<R>(gameFunction(function), object, args...);
 }
 
 // The same for a method that returns a structure: the game passes the address of the result before the object.
 template <class R, class T, class First, class... A> R vcallResultFirst(T* object, int slot, First first, A... args) {
     uint32_t vtable = *reinterpret_cast<be<uint32_t>*>(object);
-    uint32_t function = *fromAddress<be<uint32_t>>(vtable + slot * 4);
+    uint32_t function = *reinterpret_cast<be<uint32_t>*>(g_base + vtable + slot * 4);   // not fromAddress: address 0 reads the game's page 0, as the game would
     return abi::invoke<R>(gameFunction(function), first, object, args...);
 }
 
