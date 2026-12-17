@@ -267,7 +267,10 @@ bool answer(PPCContext& ctx, uint32_t address) {
     h ^= h >> 31;
     // A first argument that points into the stack is probably a result the callee fills in (a shared_ptr, a string):
     // give it a value, the same one for both sides, instead of whatever the stack held.
-    bool noArguments = address == 0x828FDC00;      // the app singleton: whatever r3 holds is left over from the call before
+    // the app singleton, and math on floating-point registers only: whatever r3 holds is left over from the call before
+    bool noArguments = false;
+    for (uint32_t f : {0x828FDC00u, 0x82458448u, 0x824582E8u, 0x82458350u, 0x82B8EFB0u, 0x82B8F0E0u, 0x82B8F1C0u, 0x82B8F2A0u})
+        noArguments = noArguments || address == f;
     if (!noArguments && ctx.r3.u32 >= m.stackLow && ctx.r3.u32 < m.stackHigh) {
         store32(ctx.r3.u32, 0);
         store32(ctx.r3.u32 + 4, (h >> 32) & 1 ? m.object : 0);
