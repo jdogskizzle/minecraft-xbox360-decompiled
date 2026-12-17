@@ -417,6 +417,7 @@ int runAll() {
     // object than the fixtures build, and reads whatever happens to be at a garbage address.
     static const struct { const char* name; const char* why; } mockedOnly[] = {
         {"Painting::moveTo", "setPos reads the picture's size through the painting's picture pointer"},
+        {"FireworksRocketEntity::addAdditionalSaveData", "saving a garbage item stack for real can loop without end"},
     };
     bool mocking = mockingAvailable() && (!getenv("MCX_HARNESS_MOCKS") || *getenv("MCX_HARNESS_MOCKS") != '0');
     log("harness: callees %s", mocking ? "are also mocked in a second pass" : "run for real only (use the harness build, MCX_HARNESS_BUILD=1, to mock them)");
