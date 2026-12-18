@@ -28,6 +28,9 @@ for block in re.split(r'(?m)^@@ ', sys.stdin.read())[1:]:
     parts = re.split(r'(?m)^== (\w+) *\n', rest)
     sections = dict(zip(parts[1::2], parts[2::2]))
     h = index.get(cls)
+    builtin = False
+    if not h and re.search(rf'(?m)^class {cls}\b', open(os.path.join(layout.HEADERS, 'game.h')).read()):
+        h, builtin = os.path.join(layout.HEADERS, 'game.h'), True      # a class the shared game.h declares
     if not h: sys.exit(f'{cls}: no header in {layout.HEADERS}')
     s = open(h).read()
     for line in sections.get('include', '').splitlines(True):
@@ -39,5 +42,8 @@ for block in re.split(r'(?m)^@@ ', sys.stdin.read())[1:]:
         s = s[:m.end()] + sections['members'] + s[m.end():]
     open(h, 'w').write(s)
     if 'body' in sections:
-        source = layout.locate_source(cls) or os.path.join(os.path.dirname(h).replace(layout.HEADERS, layout.SRC), cls + '.cpp')
-        with open(source, 'a') as f: f.write('\n' + sections['body'])
+        folder = {'Mob': 'entity/livingentity/mob', 'LivingEntity': 'entity/livingentity', 'Entity': 'entity'}.get(cls) or layout.plan().get(cls, 'entity')
+        source = layout.locate_source(cls) or (os.path.join(layout.SRC, folder, cls + '.cpp') if builtin else None) or os.path.join(os.path.dirname(h).replace(layout.HEADERS, layout.SRC), cls + '.cpp')
+        fresh = not os.path.exists(source)
+        os.makedirs(os.path.dirname(source), exist_ok=True)
+        with open(source, 'a') as f: f.write(('// Written from the game'"'"'s code.\n#include "game.h"\n' if fresh else '') + '\n' + sections['body'])
