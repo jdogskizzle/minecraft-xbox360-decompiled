@@ -116,6 +116,9 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
         }
         // the local player keeps its controls in an object that its pointer at +0x8A0 leads to; its code writes to them
         store32(block + OBJECT + 2208, block + 0x4300);
+        // a server player keeps a list of entity ids to remove between two pointers: a short list inside the sandbox
+        store32(block + OBJECT + 2188, block + 0x4400);
+        store32(block + OBJECT + 2192, block + 0x4400 + 4 * (r.next() % 8));
         // a villager keeps its inventory behind a pointer: an object of the sandbox (mocked: its calls do nothing), because
         // reading through a garbage pointer shows what earlier runs left in memory and makes the two runs disagree
         if (vtable == 0x8208DA24u) store32(block + OBJECT + 1968, block + MOCK);
