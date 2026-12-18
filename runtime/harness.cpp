@@ -106,6 +106,9 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
             store32(block + OBJECT + 1536, block + 0x4000);
             store32(block + OBJECT + 1552, block + 0x4040);
         }
+        // a villager keeps its inventory behind a pointer: an object of the sandbox (mocked: its calls do nothing), because
+        // reading through a garbage pointer shows what earlier runs left in memory and makes the two runs disagree
+        if (vtable == 0x8208DA24u) store32(block + OBJECT + 1968, block + MOCK);
         for (const auto& second : secondBases()) if (second.primary == vtable) store32(block + OBJECT + second.offset, second.vtable);
         // the world: only whether this is a client matters so far
         store32(block + OBJECT + 0xF8, block + LEVEL);
