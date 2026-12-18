@@ -32,6 +32,7 @@ std::vector<uint32_t> mappedOnDemand;      // pages demandPage() has handed out
 constexpr uint32_t POINTED_AT = 0x800;
 struct Outside { uint32_t address; uint8_t bytes[POINTED_AT]; };
 std::vector<Outside> pointedAt;
+constexpr uint32_t BELOW = 0x1000;       // how far under the block a second base's methods may reach (their `this` is the block)
 constexpr uint32_t BLOCK = 0x5800, RANDOM = 0x5700, ARGUMENT = 0x5600, MOCK = 0x5000, MOCK_VTABLE = 0x5100, OBJECT = 0x0, OBJECT_SIZE = 0x2000, LEVEL = 0x2000, LEVEL_SIZE = 0x800,
                    SYNCHED = 0x2800, VTABLE = 0x2C00, ITEMS = 0x3000, ITEM_COUNT = 64;
 uint32_t noop = 0;
@@ -105,9 +106,6 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
             store32(block + OBJECT + 1536, block + 0x4000);
             store32(block + OBJECT + 1552, block + 0x4040);
         }
-        // a villager's trade counter is overwritten with minus the result of a mocked call (an address): clear it, so that the
-        // value one run left behind does not decide which way the next run's comparison goes
-        if (vtable == 0x8208DA24u) store32(block + OBJECT + 1528, 0);
         for (const auto& second : secondBases()) if (second.primary == vtable) store32(block + OBJECT + second.offset, second.vtable);
         // the world: only whether this is a client matters so far
         store32(block + OBJECT + 0xF8, block + LEVEL);
@@ -139,6 +137,7 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
         sandbox.object[0] = sandbox.object[1] = block + OBJECT;
         sandbox.block[1] = block;
         sandbox.initial.assign(ptr(block), ptr(block) + BLOCK);
+        sandbox.below.assign(ptr(block) - BELOW, ptr(block));
         pointedAt.clear();
         for (uint32_t i = 0; i < 4; i++) {
             uint32_t target = load32(block + ARGUMENT + 0x40 * i);
@@ -153,6 +152,7 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
 void between(Sandbox& sandbox) {
     sandbox.afterGame.assign(ptr(sandbox.block[0]), ptr(sandbox.block[0]) + BLOCK);
     std::memcpy(ptr(sandbox.block[0]), sandbox.initial.data(), BLOCK);
+    if (!sandbox.below.empty()) std::memcpy(ptr(sandbox.block[0]) - BELOW, sandbox.below.data(), BELOW);
     // what the game's code wrote through a null or garbage pointer goes too: the bottom of memory, and every page
     // that was only mapped because it was touched
     guarded([] { std::memset(g_base, 0, 0x2000); });
@@ -291,7 +291,7 @@ bool answer(PPCContext& ctx, uint32_t address) {
         default: ctx.r3.u64 = m.object; break;
     }
     ctx.f1.f64 = double(float((h >> 16) % 2000) / 100.0f - 10.0f);
-    if (getenv("MCX_HARNESS_TRACE")) log("harness: mock #%zu addr=%08X r3 now=%llX  (in r3=%llX r4=%llX)", m.calls.size(), address, (unsigned long long)ctx.r3.u64, (unsigned long long)c.r[0], (unsigned long long)c.r[1]);
+    if (getenv("MCX_HARNESS_TRACE")) log("harness: mock #%zu addr=%08X r3 now=%llX  (in r3=%llX r4=%llX) mem[r3+1528]=%08X mem[r3+248]=%08X", m.calls.size(), address, (unsigned long long)ctx.r3.u64, (unsigned long long)c.r[0], (unsigned long long)c.r[1], load32(c.r[0] + 1528), load32(c.r[0] + 248));
     m.calls.push_back(c);
     return true;
 }

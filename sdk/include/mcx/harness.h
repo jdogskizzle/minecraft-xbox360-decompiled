@@ -27,6 +27,7 @@ struct Sandbox {
     uint32_t block[2] = {0, 0};        // guest address of the memory (both entries are the same block)
     uint32_t object[2] = {0, 0};       // the object inside it
     std::vector<uint8_t> initial, afterGame;
+    std::vector<uint8_t> below;        // the memory just under the block: a method of a second base gets `this` at the block, and reaches back into it
     ~Sandbox();
 };
 void between(Sandbox& sandbox);        // keeps what the game's code left, and restores the memory it started from
