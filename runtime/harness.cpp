@@ -452,6 +452,7 @@ int runAll() {
     static const struct { const char* name; const char* why; } mockedOnly[] = {
         {"Painting::moveTo", "setPos reads the picture's size through the painting's picture pointer"},
         {"ItemEntity::_init", "draws from a random generator shared by all items, which the game's run advances"},
+        {"Villager::finalizeSpawn", "picks the profession from a random generator shared by all villagers, which the game's run advances"},
         {"FireworksRocketEntity::addAdditionalSaveData", "saving a garbage item stack for real can loop without end"},
         {"ThrowableProjectile::addAdditionalSaveData", "naming a garbage block for real can loop without end"},
     };
