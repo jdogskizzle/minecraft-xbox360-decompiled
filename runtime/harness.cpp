@@ -242,7 +242,8 @@ bool answer(PPCContext& ctx, uint32_t address) {
     // Parts of building and freeing a string: answered without counting, since the game inlines them in different
     // ways (and frees only long strings, which it reads from memory a mocked constructor never filled).
     if (address == WCSLEN || address == STRING_TIDY || address == OPERATOR_DELETE) { ctx.r3.u64 = 0; return true; }
-    if (address == THROWS_OUT_OF_RANGE) fatal("harness: the code throws here");     // nothing after a throw is meaningful
+    // nothing after a throw is meaningful (0x821E0018 builds a bad_weak_ptr just before the game throws it)
+    if (address == THROWS_OUT_OF_RANGE || address == 0x821E0018) fatal("harness: the code throws here");
     if (m.calls.size() > 4000) fatal("harness: a loop that the canned answers never end");
     Call c;
     c.function = address;
