@@ -51,24 +51,10 @@ stb="$root/third_party/stb"
 # SDK headers that follow from the symbol database (function addresses, block/item registries)
 python3 "$root/tools/sdk/gen.py" "$root/symbols/tu75.tsv" "$out/gen"
 # the glue between the rewritten game source (work/game) and the running game
-[ -d "$work/game" ] && python3 -I "$root/tools/bind/bind.py" "$work/game" "$out/gen/game/glue.cpp" "$out/gen/game_src"
-# objects of removed sources must not stay in the link
-rm -f "$obj"/runtime/*.o "$obj"/mods/*.o "$obj"/game/*.o
+[ -d "$work/game" ] && python3 -I "$root/tools/bind/bind.py" "$work/game" "$out/gen/game/glue" "$out/gen/game_src"
 rt=(-I "$root/sdk/include" -I "$root/runtime" -I "$xr/XenonUtils" -I "$stb" -I "$out/gen" -g -fno-delete-null-pointer-checks ${harness[*]:-})   # the game calls methods on null objects; a null `this` must stay null
+# Objects are kept between builds: compile_stale.sh recompiles only what changed (the source or a header it includes), and
+# the files are compiled side by side. The glue is one file per class, so changing one class recompiles one small file.
 run_guarded "docker kill mcx-link-$$" docker run --rm --name "mcx-link-$$" --cpus="$jobs" --memory="$MCX_MEMORY_MAX" -u "$(id -u):$(id -g)" \
-    -v "$root:$root" -v "$work:$work" -w "$out" mcx-toolchain sh -c "
-    set -e
-    ${cxx[*]} -c stubs.cpp -o $o/stubs.o
-    mkdir -p $o/runtime $o/mods gen
-    [ $o = obj_trace ] && ${cxx[*]} -I '$root/tools/trace' -c '$root/tools/trace/trace.cpp' -o $o/trace.o
-    for sh in '$root'/runtime/shaders/*.vert '$root'/runtime/shaders/*.frag; do
-        n=\$(basename \$sh | tr . _)
-        glslangValidator -V --quiet --vn \$n -o gen/\$n.h \$sh
-    done
-    for f in '$root'/runtime/*.cpp; do ${cxx[*]} ${rt[*]} -c \$f -o $o/runtime/\$(basename \$f .cpp).o; done
-    for f in '$root'/mods/*.cpp; do ${cxx[*]} ${rt[*]} -c \$f -o $o/mods/\$(basename \$f .cpp).o; done
-    # the game's rewritten source, kept in the work directory (local only): work/game/src/**/*.cpp, headers in work/game/headers
-    mkdir -p $o/game
-    for f in \$(find gen/game_src/src -name '*.cpp' 2>/dev/null) gen/game/glue.cpp; do [ -e \$f ] || continue; ${cxx[*]} ${rt[*]} -I gen/game_src/headers -c \$f -o $o/game/\$(echo \${f%.cpp} | tr / _).o; done
-    clang++ -fuse-ld=lld $o/*.o $o/runtime/*.o $o/mods/*.o $o/game/*.o '$xr/build/XenonUtils/libXenonUtils.a' -lvulkan -lSDL3 -lpthread -o $binary
-    ls -la $binary"
+    -e MCX_CXX="${cxx[*]}" -e MCX_RT="${rt[*]}" -e MCX_JOBS="$jobs" -e MCX_OBJ="$o" -e MCX_BINARY="$binary" -e MCX_ROOT="$root" -e MCX_XR="$xr" \
+    -v "$root:$root" -v "$work:$work" -w "$out" mcx-toolchain sh "$root/tools/recomp/build_objects.sh"

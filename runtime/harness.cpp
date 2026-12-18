@@ -105,6 +105,9 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
             store32(block + OBJECT + 1536, block + 0x4000);
             store32(block + OBJECT + 1552, block + 0x4040);
         }
+        // a villager's trade counter is overwritten with minus the result of a mocked call (an address): clear it, so that the
+        // value one run left behind does not decide which way the next run's comparison goes
+        if (vtable == 0x8208DA24u) store32(block + OBJECT + 1528, 0);
         for (const auto& second : secondBases()) if (second.primary == vtable) store32(block + OBJECT + second.offset, second.vtable);
         // the world: only whether this is a client matters so far
         store32(block + OBJECT + 0xF8, block + LEVEL);
@@ -288,6 +291,7 @@ bool answer(PPCContext& ctx, uint32_t address) {
         default: ctx.r3.u64 = m.object; break;
     }
     ctx.f1.f64 = double(float((h >> 16) % 2000) / 100.0f - 10.0f);
+    if (getenv("MCX_HARNESS_TRACE")) log("harness: mock #%zu addr=%08X r3 now=%llX  (in r3=%llX r4=%llX)", m.calls.size(), address, (unsigned long long)ctx.r3.u64, (unsigned long long)c.r[0], (unsigned long long)c.r[1]);
     m.calls.push_back(c);
     return true;
 }

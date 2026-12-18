@@ -3,7 +3,7 @@
 
 A class is *complete* when every function the game has for it is rewritten: constructors, destructors and
 the `create` factory are not counted yet (nothing rewrites them), but every other function of the class is,
-named or not. A function is rewritten when the generated glue hooks it (work/recomp/gen/game/glue.cpp, made by
+named or not. A function is rewritten when the generated glue hooks it (work/recomp/gen/game/glue/, made by
 tools/bind/bind.py from the class sources).
 
     rewrite_stats.py     prints the table"""
@@ -36,10 +36,11 @@ def scopes(name):
 
 
 def rewritten():
-    path = os.path.join(WORK, 'recomp', 'gen', 'game', 'glue.cpp')
-    if not os.path.exists(path):
+    folder = os.path.join(WORK, 'recomp', 'gen', 'game', 'glue')
+    if not os.path.isdir(folder):
         sys.exit('no generated glue: run tools/recomp/build_runtime.sh first')
-    return {m.group(1).upper() for m in re.finditer(r'MCX_OVERRIDE\(mod_\w+, ([0-9A-Fa-f]{8}),', open(path).read())}
+    text = ''.join(open(os.path.join(folder, n)).read() for n in sorted(os.listdir(folder)) if n.endswith('.cpp'))
+    return {m.group(1).upper() for m in re.finditer(r'MCX_OVERRIDE\(mod_\w+, ([0-9A-Fa-f]{8}),', text)}
 
 
 def stats():
