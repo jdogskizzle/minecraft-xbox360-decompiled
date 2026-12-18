@@ -114,6 +114,8 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
             store32(block + OBJECT + 1680, block + 0x4140);
             std::memset(ptr(block) + 0x4100, 0, 0x80);
         }
+        // the local player keeps its controls in an object that its pointer at +0x8A0 leads to; its code writes to them
+        store32(block + OBJECT + 2208, block + 0x4300);
         // a villager keeps its inventory behind a pointer: an object of the sandbox (mocked: its calls do nothing), because
         // reading through a garbage pointer shows what earlier runs left in memory and makes the two runs disagree
         if (vtable == 0x8208DA24u) store32(block + OBJECT + 1968, block + MOCK);
@@ -323,7 +325,7 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite) {
     auto name = [](uint32_t f) { char t[16]; std::snprintf(t, sizeof t, "0x%08X", f); return std::string(t); };
     bool partsAtAFunction = false;
     for (size_t i = 0; i < std::min(a.size(), b.size()); i++) if (a[i].function != b[i].function) { partsAtAFunction = true; break; }
-    if (getenv("MCX_HARNESS_DEBUG") && (a.size() != b.size() || partsAtAFunction)) {      // both sequences, for working out where they part
+    if (getenv("MCX_HARNESS_DEBUG") && (a.size() != b.size() || partsAtAFunction || getenv("MCX_HARNESS_ALL"))) {      // both sequences, for working out where they part
         std::string g, r;
         for (const Call& c : a) g += " " + name(c.function);
         for (const Call& c : b) r += " " + name(c.function);
