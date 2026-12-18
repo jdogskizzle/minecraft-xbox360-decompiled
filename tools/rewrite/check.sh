@@ -21,5 +21,6 @@ for c in "$@"; do
     filter=$c; [[ $c == *::* ]] || filter="$c::"
     out=$(MCX_HARNESS_ONLY="$filter" bash tools/recomp/run_harness.sh "$runs" "${MCX_CHECK_SECONDS:-900}" 2>&1)
     grep -E "DIFFERENT|needs a world|methods:" <<<"$out" | sed "s/^/$c  /" | cut -c1-400
+    [[ -n ${MCX_HARNESS_DEBUG:-} ]] && grep -aE "harness: (calls|call [0-9]+:)" <<<"$out" | cut -c1-900
     grep -q "methods:" <<<"$out" || { echo "$c  NO RESULT: the run did not finish; last line:"; tail -2 <<<"$out" | cut -c1-300; }
 done

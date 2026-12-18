@@ -182,6 +182,7 @@ std::string differences(const Sandbox& sandbox) {
         const char* where = o < OBJECT_SIZE ? "object" : o < SYNCHED ? "level" : o < ITEMS ? "synched table" : o < MOCK ? "synched value" : o < ARGUMENT ? "mock object" : "argument object";
         uint32_t at = o < OBJECT_SIZE ? o : o < SYNCHED ? o - LEVEL : o < ITEMS ? o - SYNCHED : o < MOCK ? o - ITEMS : o < ARGUMENT ? o - MOCK : o - ARGUMENT;
         std::snprintf(text, sizeof text, "%s +0x%X differs: 0x%08X in the game, 0x%08X in the rewrite", where, at, a, b);
+        if (getenv("MCX_HARNESS_DEBUG") && o < sandbox.initial.size()) log("harness: block +0x%X started as 0x%08X", o, word(sandbox.initial.data() + o));
         return text;
     }
     return "";
@@ -309,7 +310,9 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite) {
     };
     const std::vector<Call> a = relevant(game.impl->calls), b = relevant(rewrite.impl->calls);
     auto name = [](uint32_t f) { char t[16]; std::snprintf(t, sizeof t, "0x%08X", f); return std::string(t); };
-    if (getenv("MCX_HARNESS_DEBUG") && a.size() != b.size()) {      // both sequences, for working out where they part
+    bool partsAtAFunction = false;
+    for (size_t i = 0; i < std::min(a.size(), b.size()); i++) if (a[i].function != b[i].function) { partsAtAFunction = true; break; }
+    if (getenv("MCX_HARNESS_DEBUG") && (a.size() != b.size() || partsAtAFunction)) {      // both sequences, for working out where they part
         std::string g, r;
         for (const Call& c : a) g += " " + name(c.function);
         for (const Call& c : b) r += " " + name(c.function);
