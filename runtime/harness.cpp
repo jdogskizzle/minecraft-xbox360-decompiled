@@ -99,6 +99,12 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
         uint32_t block = sandbox.block[0] = alloc(BLOCK, 0x10000);
         scramble(block, BLOCK, r);
         store32(block + OBJECT, vtable);
+        // An armor stand keeps its items in arrays the object points to; point them into the sandbox, where both runs
+        // start from the same contents (garbage pointers would let the first run's writes show up in the second).
+        if (vtable == 0x8200957Cu) {
+            store32(block + OBJECT + 1536, block + 0x4000);
+            store32(block + OBJECT + 1552, block + 0x4040);
+        }
         for (const auto& second : secondBases()) if (second.primary == vtable) store32(block + OBJECT + second.offset, second.vtable);
         // the world: only whether this is a client matters so far
         store32(block + OBJECT + 0xF8, block + LEVEL);
