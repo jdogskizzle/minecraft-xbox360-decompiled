@@ -9,7 +9,7 @@ Nothing existing is changed or overwritten, so edit the result freely. Each meth
 checked against the game's own code by the glue (tools/bind).
 
     constants.py [FAMILY]          default: Entity"""
-import collections, glob, os, re, struct, sys
+import atexit, collections, glob, os, re, struct, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 for sub in ('analysis', 'java', 'bind'):
@@ -17,6 +17,8 @@ for sub in ('analysis', 'java', 'bind'):
 from decomp import ROOT, WORK, functions
 from match import Hierarchy
 from bind import Binder, CLASS, METHOD
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import layout
 
 GAME = os.path.join(WORK, 'game')
 AUTO = re.compile(r'(^|::)(vfunc_|Function_|FUN_|thunk_)')
@@ -181,10 +183,11 @@ def main():
         base = h.base.get(c)
         include = '#include "game.h"' if not base else None
         if base and IDENT.match(base):
-            include = f'#include "{os.path.relpath(ensure(base), GAME)}"'
+            include = f'#include "{os.path.relpath(ensure(base), os.path.join(GAME, "headers"))}"'
         elif base:
             base = None; include = '#include "game.h"'
-        path = os.path.join(GAME, 'entity', f'{c}.h')
+        path = os.path.join(GAME, 'headers', 'entity', f'{c}.h')
+        atexit.register(layout.relayout, False)         # the class moves into its family's folder when the tool is done
         os.makedirs(os.path.dirname(path), exist_ok=True)
         open(path, 'w').write(f'{NOTE}#pragma once\n{include}\n\nclass {c}{" : public " + base if base else ""} {{\npublic:\n}};\n')
         declared[c] = (base, path, set())
@@ -204,13 +207,13 @@ def main():
         source = None
         for cand in glob.glob(os.path.join(GAME, '**', '*.cpp'), recursive=True):
             if re.search(rf'^[\w*:<> ]+\s{cls}::', open(cand).read(), re.M): source = cand; break
-        source = source or os.path.join(GAME, 'entity', f'{cls}.cpp')
+        source = source or os.path.join(GAME, 'src', 'entity', f'{cls}.cpp')
         new = not os.path.exists(source)
         defs = ''
         for name, (ret, expr) in methods:
             defs += f'{ret} {cls}::{name}() {{\n' + (f'    return {expr};\n' if expr is not None else '') + '}\n\n'
         with open(source, 'a') as f:
-            if new: f.write(f'{NOTE}#include "{os.path.relpath(header, GAME)}"\n\n')
+            if new: f.write(f'{NOTE}#include "{os.path.relpath(header, os.path.join(GAME, "headers"))}"\n\n')
             f.write(defs)
         written += len(methods)
     print(f'{len(found)} methods have the shape; {written} written in {len(by_class)} classes '

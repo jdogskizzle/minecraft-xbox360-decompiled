@@ -17,8 +17,10 @@ def main():
         if not os.path.exists(src): print(f'{cls}: no decompiled source'); continue
         text = open(src).read()
         done = set()
-        for path in (os.path.join(WORK, 'game', 'entity', f'{cls}.cpp'),):
-            if os.path.exists(path):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import layout
+        for path in (layout.locate_source(cls),):
+            if path and os.path.exists(path):
                 done = set(re.findall(rf'^\S.*? {cls}::(\w+)\(', open(path).read(), re.M))
         parts = re.split(r'(?m)^(?=// @ )', text)
         print(f'== {cls}')

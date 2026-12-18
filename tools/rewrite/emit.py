@@ -2,15 +2,18 @@
 
     add_method(cls, declaration, definition)   declaration like 'void registerAttributes();'
 """
-import glob, os, re, sys
+import atexit, glob, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'analysis'))
 sys.path.insert(0, os.path.join(HERE, '..', 'java'))
 from decomp import WORK
 from match import Hierarchy
+sys.path.insert(0, HERE)
+import layout
 
 GAME = os.path.join(WORK, 'game')
+HEADERS, SRC = layout.HEADERS, layout.SRC
 NOTE = '// Generated from the game\'s code by tools/rewrite; edit freely, it is not regenerated.\n'
 _h = None
 
@@ -27,10 +30,12 @@ def header_of(cls):
         if re.search(rf'^class\s+{cls}\b', open(path).read(), re.M): return path
     base = hierarchy().base.get(cls)
     if base and re.fullmatch(r'\w+', base):
-        include = f'#include "{os.path.relpath(header_of(base), GAME)}"'
+        include = f'#include "{os.path.relpath(header_of(base), HEADERS)}"'
     else:
         base, include = None, '#include "game.h"'
-    path = os.path.join(GAME, 'entity', f'{cls}.h')
+    path = os.path.join(HEADERS, 'entity', f'{cls}.h')
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    atexit.register(layout.relayout, False)         # the class moves into its family's folder when the tool is done
     open(path, 'w').write(f'{NOTE}#pragma once\n{include}\n\nclass {cls}{" : public " + base if base else ""} {{\npublic:\n}};\n')
     return path
 
@@ -38,7 +43,7 @@ def header_of(cls):
 def source_of(cls, header):
     for cand in glob.glob(os.path.join(GAME, '**', '*.cpp'), recursive=True):
         if re.search(rf'^[\w*:<> ]+\s{cls}::', open(cand).read(), re.M): return cand
-    return os.path.join(GAME, 'entity', f'{cls}.cpp')
+    return os.path.join(SRC, 'entity', f'{cls}.cpp')
 
 
 def declared(cls, method):
