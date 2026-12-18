@@ -335,7 +335,7 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite) {
             if (!same(a[i].r[k] & keep, b[i].r[k] & keep, b[i].width[k])) {
                 if (getenv("MCX_HARNESS_DEBUG"))
                     for (size_t j = 0; j <= i; j++)
-                        log("harness call %zu: game %s(%llX, %llX, %llX)  rewrite %s(%llX, %llX, %llX)", j + 1, name(a[j].function).c_str(), (unsigned long long)a[j].r[0], (unsigned long long)a[j].r[1], (unsigned long long)a[j].r[2], name(b[j].function).c_str(), (unsigned long long)b[j].r[0], (unsigned long long)b[j].r[1], (unsigned long long)b[j].r[2]);
+                        log("harness: call %zu: game %s(%llX, %llX, %llX)  rewrite %s(%llX, %llX, %llX)", j + 1, name(a[j].function).c_str(), (unsigned long long)a[j].r[0], (unsigned long long)a[j].r[1], (unsigned long long)a[j].r[2], name(b[j].function).c_str(), (unsigned long long)b[j].r[0], (unsigned long long)b[j].r[1], (unsigned long long)b[j].r[2]);
                 char t[200]; std::snprintf(t, sizeof t, "call %zu to %s, argument %d: 0x%llX in the game, 0x%llX in the rewrite", i + 1, name(a[i].function).c_str(), k + 1, (unsigned long long)a[i].r[k], (unsigned long long)b[i].r[k]);
                 return t;
             }
