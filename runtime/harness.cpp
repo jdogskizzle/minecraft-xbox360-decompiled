@@ -83,7 +83,8 @@ void resetFirstTimeFlags() {
     for (uint32_t flag : {0x82C7F050u,      // Turtle::registerGoals
                           0x82C7CE94u,      // Ocelot::registerGoals
                           0x82C7F058u,      // ZombieVillager::getInteractionTooltip
-                          0x82C7D238u})     // Rabbit::registerGoals
+                          0x82C7D238u,      // Rabbit::registerGoals
+                          0x82CCF59Cu})     // LocalPlayer::awardStat (which item ids it has looked up)
         store32(flag, 0);
 }
 
@@ -146,6 +147,7 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
         for (uint32_t i = 0; i < 4; i++) store32(block + ARGUMENT + 0x40 * i, block + MOCK);
         sandbox.object[0] = sandbox.object[1] = block + OBJECT;
         sandbox.block[1] = block;
+        { uint32_t mock = block + MOCK; guarded([&] { g_base[block + (mock >> 3) + 2524] = 0; }); }
         sandbox.initial.assign(ptr(block), ptr(block) + BLOCK);
         sandbox.below.assign(ptr(block) - BELOW, ptr(block));
         pointedAt.clear();
@@ -166,6 +168,8 @@ void between(Sandbox& sandbox) {
     // what the game's code wrote through a null or garbage pointer goes too: the bottom of memory, and every page
     // that was only mapped because it was touched
     guarded([] { std::memset(g_base, 0, 0x2000); });
+    // a bit set in a table at an offset computed from the mock object's address (LocalPlayer::awardStat)
+    { uint32_t mock = sandbox.block[0] + MOCK; guarded([&] { g_base[sandbox.block[0] + (mock >> 3) + 2524] = 0; }); }
     resetFirstTimeFlags();
     for (uint32_t page : mappedOnDemand) madvise(ptr(page), 0x1000, MADV_DONTNEED);
     for (const Outside& saved : pointedAt)
