@@ -163,6 +163,16 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
             Outside saved{target, {}};
             if (guarded([&] { std::memcpy(saved.bytes, g_base + target, POINTED_AT); })) pointedAt.push_back(saved);
         }
+        // the same for what the object's own first words point at (a list head, say, that the code writes through)
+        for (uint32_t o = 0; o < 0x400; o += 4) {
+            uint32_t target = load32(block + OBJECT + o);
+            if (target < 0x2000 || (target >= block - BELOW && target < block + BLOCK) || target > 0xFFFFF000u) continue;
+            bool known = false;
+            for (const Outside& saved : pointedAt) known = known || (target >= saved.address && target < saved.address + POINTED_AT - 16);
+            if (known) continue;
+            Outside saved{target, {}};
+            if (guarded([&] { std::memcpy(saved.bytes, g_base + target, POINTED_AT); })) pointedAt.push_back(saved);
+        }
     }
     return true;
 }
