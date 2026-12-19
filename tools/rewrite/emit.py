@@ -34,7 +34,7 @@ def known_elsewhere(cls):
 def header_of(cls):
     """the header declaring class cls (creating it, and its bases', when missing)"""
     for path in glob.glob(os.path.join(GAME, '**', '*.h'), recursive=True):
-        if re.search(rf'^class\s+{cls}\b', open(path).read(), re.M): return path
+        if re.search(rf'^class\s+{cls}\b[^;{{]*\{{', open(path).read(), re.M): return path
     base = hierarchy().base.get(cls)
     if base and re.fullmatch(r'\w+', base) and known_elsewhere(base):
         base, include = None, '#include "game.h"'      # a game class the shared headers only forward-declare: no base

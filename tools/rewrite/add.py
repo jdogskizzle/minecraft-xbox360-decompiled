@@ -29,7 +29,7 @@ for block in re.split(r'(?m)^@@ ', sys.stdin.read())[1:]:
     sections = dict(zip(parts[1::2], parts[2::2]))
     h = index.get(cls)
     builtin = False
-    if not h and re.search(rf'(?m)^class {cls}\b', open(os.path.join(layout.HEADERS, 'game.h')).read()):
+    if not h and re.search(rf'(?m)^class {cls}\b[^;{{]*\{{', open(os.path.join(layout.HEADERS, 'game.h')).read()):
         h, builtin = os.path.join(layout.HEADERS, 'game.h'), True      # a class the shared game.h declares
     if not h:       # a class nothing has declared yet: create its header (and its bases'), then lay the files out
         import emit
