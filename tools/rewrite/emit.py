@@ -24,12 +24,21 @@ def hierarchy():
     return _h
 
 
+def known_elsewhere(cls):
+    """true when the shared game headers (game.h, the generated registries) already name class cls"""
+    for path in [os.path.join(HEADERS, 'game.h')] + glob.glob(os.path.join(WORK, 'recomp', 'gen', 'mcx', 'gen', '*.h')):
+        if os.path.exists(path) and re.search(rf'\b(class|struct)\s+{cls}\b|using\s+mcx::game::{cls}\b', open(path).read()): return True
+    return False
+
+
 def header_of(cls):
     """the header declaring class cls (creating it, and its bases', when missing)"""
     for path in glob.glob(os.path.join(GAME, '**', '*.h'), recursive=True):
         if re.search(rf'^class\s+{cls}\b', open(path).read(), re.M): return path
     base = hierarchy().base.get(cls)
-    if base and re.fullmatch(r'\w+', base):
+    if base and re.fullmatch(r'\w+', base) and known_elsewhere(base):
+        base, include = None, '#include "game.h"'      # a game class the shared headers only forward-declare: no base
+    elif base and re.fullmatch(r'\w+', base):
         include = f'#include "{os.path.relpath(header_of(base), HEADERS)}"'
     else:
         base, include = None, '#include "game.h"'
