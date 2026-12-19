@@ -84,7 +84,8 @@ void resetFirstTimeFlags() {
                           0x82C7CE94u,      // Ocelot::registerGoals
                           0x82C7F058u,      // ZombieVillager::getInteractionTooltip
                           0x82C7D238u,      // Rabbit::registerGoals
-                          0x82CCF59Cu})     // LocalPlayer::awardStat (which item ids it has looked up)
+                          0x82CCF59Cu,      // LocalPlayer::awardStat (which item ids it has looked up)
+                          0x82C1FF18u})     // Entity::_init (the next entity id, which it counts up)
         store32(flag, 0);
 }
 
