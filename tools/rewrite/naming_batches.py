@@ -130,6 +130,7 @@ def apply():
             existing.add((p[0], int(p[1], 0))); taken[p[0]][p[2]] = int(p[1], 0)
     for (c, o), nm in tidy_fields.load_names().items(): taken[c].setdefault(nm, o)
     first, second = read_answers(OUT), read_answers(OUT_B)
+    bases = hierarchy()
     accepted = rejected = 0
     with open(overrides, 'a') as out:
         for key in sorted(set(first) | set(second)):
@@ -137,9 +138,11 @@ def apply():
             if key in existing: continue
             if key not in first or key not in second: rejected += 1; continue
             (name, confidence), (name_b, confidence_b) = first[key], second[key]
+            related = chain_of(cls, bases) + [c for c in taken if cls in chain_of(c, bases)]      # the class, its bases and its subclasses
+            clash = any(taken[c].get(name, offset) != offset for c in related)                   # one name, two places in one object
             ok = (name == name_b and confidence in ('high', 'medium') and confidence_b in ('high', 'medium')
                   and re.fullmatch(r'[a-z][A-Za-z0-9]{2,40}', name) and name.lower() not in GENERIC and not name.startswith('unknown')
-                  and taken[cls].get(name, offset) == offset)
+                  and not clash)
             if not ok: rejected += 1; continue
             out.write(f'{cls}\t0x{offset:X}\t{name}\n'); existing.add(key); taken[cls][name] = offset; accepted += 1
     print(f'{accepted} names added to symbols/tu75_field_overrides.tsv, {rejected} answers not used (the two runs disagreed or one skipped it)')
