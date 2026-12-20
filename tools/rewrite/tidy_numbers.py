@@ -10,6 +10,7 @@
 - The size of an array's element, `* 4`, is `* sizeof(uint32_t)`.
 - `mcx::StackSpace space(48)` takes its size from a constant declared above it, `frameBytes`."""
 import os, re, struct, sys
+import places
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'analysis')); sys.path.insert(0, HERE)
@@ -18,7 +19,7 @@ from tidy_addresses import sources, GAME, identifier
 SIZES = os.path.join(GAME, 'headers', 'common', 'ObjectSizes.h')
 FLOAT = re.compile(r'(?<![\w.])(\d+\.\d{6,})(f?)(?![\w.])')
 ALLOCATE = re.compile(r'\ballocate\((\d+)\)')
-ELEMENT = re.compile(r'(\))\s*\*\s*4\b')
+ELEMENT = re.compile(r'(\))\s*\*\s*4(?![\w.])')
 FRAME = re.compile(r'^(\s*)mcx::StackSpace space\((\d+)\);')
 ALIAS = re.compile(r'constexpr mcx::Function<addr::(\w+)::(\w+),[^>]*>+\s+(\w+)\{\};')
 
@@ -34,9 +35,9 @@ def shortest_float(text):
 
 def main(dry=False):
     sizes = {}                    # group -> bytes
-    if os.path.exists(SIZES):
+    if places.gather('size', SIZES):
         group = None
-        for line in open(SIZES):
+        for line in places.gather('size', SIZES).split('\n'):
             m = re.match(r'namespace (\w+) \{', line)
             m2 = re.match(r'constexpr uint32_t (\w+) = (\d+);', line)
             if m2 and group: sizes[(group, m2.group(1))] = int(m2.group(2))
@@ -97,13 +98,8 @@ def main(dry=False):
     lines += ['}  // namespace game::size', '', 'namespace size = game::size;', '']
     print(f'{changed} files changed; {allocations} allocation sizes named; {len(sizes)} sizes')
     if dry: return
-    open(SIZES, 'w').write('\n'.join(lines))
+    places.distribute('size', '\n'.join(lines), SIZES)
     for path, text in plan.items(): open(path, 'w').write(text)
-    game_h = os.path.join(GAME, 'headers', 'game.h')
-    text = open(game_h).read()
-    include = '#include "common/ObjectSizes.h"\n'
-    if include not in text:
-        open(game_h, 'w').write(text.replace('#include "common/GameData.h"\n', '#include "common/GameData.h"\n' + include, 1))
 
 
 if __name__ == '__main__':

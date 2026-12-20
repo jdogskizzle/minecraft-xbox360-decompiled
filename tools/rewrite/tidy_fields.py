@@ -13,6 +13,7 @@ the override table renames every use at once.
 receivers are handled when their name says what they are (an entity, a level); a stack frame (`sp`) and plain
 buffers are left alone. The offsets are written to work/game/headers/common/FieldOffsets.h; run again after adding code."""
 import collections, os, re, sys
+import places
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'analysis')); sys.path.insert(0, HERE)
@@ -136,9 +137,9 @@ def main(dry=False):
     for (cls, offset), name in names.items(): by_offset[offset][cls] = name
     chosen = {}      # (group, offset) -> name
     taken = collections.defaultdict(dict)
-    if os.path.exists(HEADER):          # names given by earlier runs stay as they are
+    if places.gather('field', HEADER):          # names given by earlier runs stay as they are
         group = None
-        for line in open(HEADER):
+        for line in places.gather('field', HEADER).split('\n'):
             m = re.match(r'namespace (\w+) \{', line)
             if m: group = m.group(1)
             m = re.match(r'constexpr uint32_t (\w+) = 0x([0-9A-F]+);', line)
@@ -208,6 +209,15 @@ def main(dry=False):
             new = pattern.sub(lambda m: renames[m.group(0)], text)
             if new != text: plan[path] = new
     # every `field::Group::name` the source uses must be in the header: repair any that a rename left behind
+    reverse = {(g, identifier(n)): o for (g, o), n in names.items()}
+    defined = {(g, n) for (g, o), n in chosen.items()}
+    named = re.compile(r'field::(\w+)::([A-Za-z_]\w*)\b')
+    for path in sources():                  # a name the sources use but no header defines any more: define it again from the tables
+        if not path.endswith('.cpp'): continue
+        for g, n in named.findall(plan.get(path) or open(path, errors='replace').read()):
+            if n.startswith(('unknown_', 'offset_')) or (g, n) in defined: continue
+            if (g, n) in reverse:
+                register(g, reverse[(g, n)], n); defined.add((g, n))
     dangling = re.compile(r'field::(\w+)::(unknown_0x([0-9A-Fa-f]+))\b')
     for path in sources():
         if not path.endswith('.cpp'): continue
@@ -240,13 +250,8 @@ def main(dry=False):
     summary = f'{total} offsets named in {len(plan)} files; {len(chosen)} names ({unknown} still unknown); left alone: {sum(skipped.values())} sites on {len(skipped)} other receivers'
     if dry:
         print(summary); print(skipped.most_common(10)); return
-    open(HEADER, 'w').write('\n'.join(lines))
+    places.distribute('field', '\n'.join(lines), HEADER)
     for path, text in plan.items(): open(path, 'w').write(text)
-    game_h = os.path.join(GAME, 'headers', 'game.h')
-    text = open(game_h).read()
-    include = '#include "common/FieldOffsets.h"\n'
-    if include not in text:
-        open(game_h, 'w').write(text.replace('#include "common/VirtualSlots.h"\n', '#include "common/VirtualSlots.h"\n' + include, 1))
     print(summary)
 
 

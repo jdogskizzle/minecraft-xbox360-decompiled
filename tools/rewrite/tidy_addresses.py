@@ -11,6 +11,7 @@ reader can tell which names are certain.
 
 Run it again after adding code: new addresses are added to the header, existing names do not change."""
 import collections, keyword, os, re, sys
+import places
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'analysis'))
@@ -71,18 +72,19 @@ def main(dry=False):
     for path in sources():
         used |= {m.upper() for m in DECL.findall(open(path, errors='replace').read())}
     # names already in the header stay as they are
+    gathered = places.gather('addr', HEADER)
     existing = {}
-    if os.path.exists(HEADER):
-        for m in re.finditer(r'(\w+) = 0x([0-9A-F]{8});', open(HEADER).read()):
+    if gathered:
+        for m in re.finditer(r'(\w+) = 0x([0-9A-F]{8});', gathered):
             existing[m.group(2)] = m.group(1)
     groups = collections.OrderedDict()
     taken = collections.defaultdict(set)
     chosen = {}
-    for g in re.findall(r'namespace (\w+) \{', open(HEADER).read()) if os.path.exists(HEADER) else []:
+    for g in re.findall(r'namespace (\w+) \{', gathered):
         groups.setdefault(g, [])
-    if os.path.exists(HEADER):
+    if gathered:
         current = None
-        for line in open(HEADER):
+        for line in gathered.split('\n'):
             m = re.match(r'namespace (\w+) \{', line)
             if m: current = m.group(1)
             m = re.search(r'constexpr uint32_t (\w+) = 0x([0-9A-F]{8});', line)
@@ -119,8 +121,7 @@ def main(dry=False):
     out += ['}  // namespace game::addr', '', 'namespace addr = game::addr;', '']
     if dry:
         print(f'{len(chosen)} addresses in {len(groups)} groups'); return
-    os.makedirs(os.path.dirname(HEADER), exist_ok=True)
-    open(HEADER, 'w').write('\n'.join(out))
+    places.distribute('addr', '\n'.join(out), HEADER)
     changed = 0
     for path in sources():
         text = open(path, errors='replace').read()
@@ -130,11 +131,6 @@ def main(dry=False):
         new = DECL.sub(sub, text)
         if new != text:
             open(path, 'w').write(new); changed += 1
-    game_h = os.path.join(GAME, 'headers', 'game.h')
-    text = open(game_h).read()
-    include = '#include "common/GameAddresses.h"\n'
-    if include not in text:
-        open(game_h, 'w').write(text.replace('#include <mcx/gen/registries.h>\n', '#include <mcx/gen/registries.h>\n' + include, 1))
     print(f'{len(chosen)} addresses named in {len(groups)} groups; {changed} files updated')
 
 

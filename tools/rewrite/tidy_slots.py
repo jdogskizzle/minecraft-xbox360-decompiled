@@ -11,6 +11,7 @@ becomes `slot::unnamed::slotN`: still a name, but a signal that the meaning is n
 
 The constants are written to work/game/headers/common/VirtualSlots.h. Run again after adding code."""
 import collections, os, re, sys
+import places
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'analysis')); sys.path.insert(0, HERE)
@@ -123,9 +124,9 @@ def main(dry=False):
         for n, name in slots.items(): owners[n][name].add(cls)
     chosen = {}          # (group, number) -> name
     taken = collections.defaultdict(dict)
-    if os.path.exists(HEADER):          # names given by earlier runs stay as they are
+    if places.gather('slot', HEADER):          # names given by earlier runs stay as they are
         group = None
-        for line in open(HEADER):
+        for line in places.gather('slot', HEADER).split('\n'):
             m = re.match(r'namespace (\w+) \{', line)
             if m: group = m.group(1)
             m = re.match(r'constexpr int (\w+) = (\d+);', line)
@@ -225,13 +226,8 @@ def main(dry=False):
     lines += ['}  // namespace game::slot', '', 'namespace slot = game::slot;', '']
     if dry:
         print(f'{total} sites, {len(chosen)} slot names in {len(groups)} groups; unnamed {sum(1 for (g, _) in chosen if g == "unnamed")}'); return
-    open(HEADER, 'w').write('\n'.join(lines))
+    places.distribute('slot', '\n'.join(lines), HEADER)
     for path, text in plan.items(): open(path, 'w').write(text)
-    game_h = os.path.join(GAME, 'headers', 'game.h')
-    text = open(game_h).read()
-    include = '#include "common/VirtualSlots.h"\n'
-    if include not in text:
-        open(game_h, 'w').write(text.replace('#include "common/GameAddresses.h"\n', '#include "common/GameAddresses.h"\n' + include, 1))
     print(f'{total} slot numbers named in {len(plan)} files; {len(chosen)} names, {sum(1 for (g, _) in chosen if g == "unnamed")} unnamed')
 
 

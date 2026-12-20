@@ -48,6 +48,9 @@ def main():
     if '--check' not in sys.argv:
         import tidy_addresses, tidy_slots, tidy_fields, tidy_constants, tidy_frame, tidy_numbers
         for module in (tidy_addresses, tidy_slots, tidy_fields, tidy_constants, tidy_frame, tidy_numbers): module.main()
+        import places
+        added = places.add_includes()
+        if added: print(f'{added} includes added')
     found = scan()
     for what, path, number, line in found[:40]:
         print(f'{os.path.relpath(path, GAME)}:{number}: bare {what}: {line[:110]}')

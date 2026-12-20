@@ -175,7 +175,7 @@ def main(dry=False):
     text = open(game_h).read()
     include = '#include "common/GameData.h"\n'
     if include not in text:
-        open(game_h, 'w').write(text.replace('#include "common/FieldOffsets.h"\n', '#include "common/FieldOffsets.h"\n' + include, 1))
+        open(game_h, 'w').write(text.replace('#include "common/Layouts.h"\n', '#include "common/Layouts.h"\n' + include, 1))
     print(summary)
 
 
