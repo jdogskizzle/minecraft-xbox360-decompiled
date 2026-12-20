@@ -74,11 +74,17 @@ def load_table():
 
 
 def chain_of(cls, bases):
+    """the class and its bases, nearest first. A class with several bases follows the one that leads to Entity (an entity's
+    own table of virtual functions), else the first in alphabetical order."""
+    def reaches_entity(c, seen=()):
+        if c == 'Entity': return True
+        return any(reaches_entity(b, seen + (c,)) for b in bases.get(c, ()) if b not in seen)
     out, seen = [], set()
     while cls and cls not in seen:
         out.append(cls); seen.add(cls)
-        nxt = sorted(bases.get(cls, ()))
-        cls = nxt[0] if nxt else None
+        options = sorted(bases.get(cls, ()))
+        toward = [o for o in options if reaches_entity(o)]
+        cls = (toward or options or [None])[0]
     return out
 
 
