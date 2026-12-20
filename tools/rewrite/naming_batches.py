@@ -145,9 +145,108 @@ def apply():
     print(f'{accepted} names added to symbols/tu75_field_overrides.tsv, {rejected} answers not used (the two runs disagreed or one skipped it)')
 
 
+# ---- the game's data addresses (data::global::unnamed_<address>, data::rodata::unnamed_<address>) ----
+DATA_UNKNOWN = re.compile(r'data::(global|rodata)::unnamed_([0-9A-F]{8})')
+DATA_README = """# Naming the game's data
+
+Each batch lists addresses in the game's own memory that the rewritten code uses and that have no name yet: global
+variables (a counter, a pointer to a registry or a manager, a flag) and tables in the read-only data. For each you get the
+code that uses it (`data::global::unnamed_82C6C4B0` is the address), what the image holds there, and the named data
+right next to it (data is usually grouped: a registry's entries sit together).
+
+Write answers to `answers_NNN.tsv`, one line per address you are reasonably sure of, tab separated:
+
+    0xADDRESS<TAB>name<TAB>confidence
+
+- `name` is camelCase and says what it is (`mobEffectCounter`, `nextEntityId`, `emptyItemStack`), no `unnamed`.
+- `confidence` is high, medium or low; only high and medium are used. Skip an address you cannot tell.
+"""
+
+
+def make_data(size, variant='A'):
+    import asm
+    out_dir = os.path.join(WORK, 'naming_g' if variant == 'A' else 'naming_gb')
+    items = collections.defaultdict(list)
+    for root, _, files in os.walk(os.path.join(GAME, 'src')):
+        for f in files:
+            if not f.endswith('.cpp'): continue
+            path = os.path.join(root, f)
+            lines = open(path, errors='replace').read().split('\n')
+            for i, line in enumerate(lines):
+                for m in DATA_UNKNOWN.finditer(line): items[m.group(2)].append((os.path.relpath(path, GAME), i, lines))
+    named = {}
+    header = os.path.join(GAME, 'headers', 'common', 'GameData.h')
+    group = None
+    for line in open(header):
+        m = re.match(r'namespace (\w+) \{', line)
+        if m: group = m.group(1)
+        m = re.search(r'constexpr uint32_t (\w+) = 0x([0-9A-F]{8});', line)
+        if m and group and not m.group(1).startswith('unnamed_'): named[int(m.group(2), 16)] = f'{group}::{m.group(1)}'
+    os.makedirs(out_dir, exist_ok=True)
+    open(os.path.join(out_dir, 'README.md'), 'w').write(DATA_README)
+    ordered = sorted(items, key=lambda a: -len(items[a]))
+    batches = [ordered[i:i + size] for i in range(0, len(ordered), size)]
+    if variant != 'A': batches = [b[::-1] for b in batches]
+    for n, batch in enumerate(batches, 1):
+        text = [f'# Batch {n}: {len(batch)} addresses. Answer in answers_{n:03d}.tsv (see README.md).\n']
+        for address in batch:
+            a = int(address, 16)
+            held = asm.read(a, 'I', 4)
+            near = [f'0x{o:X} {named[o]}' for o in sorted(named) if abs(o - a) <= 0x30][:10]
+            text.append(f'\n## 0x{address}  ({len(items[address])} uses)\n')
+            text.append(f'The image holds 0x{held:08X} here.\n' if held is not None else '')
+            if near: text.append('Named data nearby: ' + ', '.join(near) + '\n')
+            seen, shown = set(), 0
+            for relative, i, lines in items[address]:
+                key = lines[i].strip()
+                if key in seen: continue
+                seen.add(key)
+                text.append(f'```\n// {relative}\n' + '\n'.join(l[:170] for l in lines[max(0, i - 2):i + 3]) + '\n```\n')
+                shown += 1
+                if shown >= 5: break
+        open(os.path.join(out_dir, f'batch_{n:03d}.md'), 'w').write(''.join(text))
+    print(f'{len(ordered)} data addresses in {len(batches)} batches -> {out_dir}')
+
+
+def apply_data():
+    overrides = os.path.join(ROOT, 'symbols', 'tu75_data_overrides.tsv')
+    taken = set()
+    existing = set()
+    if os.path.exists(overrides):
+        for line in open(overrides):
+            p = line.rstrip('\n').split('\t')
+            if len(p) >= 2 and not line.startswith('#'): existing.add(p[0].upper().replace('0X', '')); taken.add(p[1])
+    def read(directory):
+        answers = {}
+        if os.path.isdir(directory):
+            for f in sorted(os.listdir(directory)):
+                if not f.startswith('answers_'): continue
+                for line in open(os.path.join(directory, f), errors='replace'):
+                    p = line.rstrip('\n').split('\t')
+                    if len(p) >= 3: answers[p[0].strip().upper().replace('0X', '')] = (p[1].strip(), p[2].strip().lower())
+        return answers
+    first, second = read(os.path.join(WORK, 'naming_g')), read(os.path.join(WORK, 'naming_gb'))
+    accepted = rejected = 0
+    new = not os.path.exists(overrides)
+    with open(overrides, 'a') as out:
+        if new: out.write('# Names for the game\'s data addresses (address, name), worked out by hand or by the local model with two agreeing runs.\n# Read by tools/rewrite/tidy_constants.py.\n')
+        for address in sorted(set(first) | set(second)):
+            if address in existing or address not in first or address not in second: rejected += 1; continue
+            (name, c1), (name2, c2) = first[address], second[address]
+            ok = (name == name2 and c1 in ('high', 'medium') and c2 in ('high', 'medium') and re.fullmatch(r'[a-z][A-Za-z0-9]{2,40}', name)
+                  and name.lower() not in GENERIC and not name.startswith('unnamed') and name not in taken)
+            if not ok: rejected += 1; continue
+            out.write(f'{address}\t{name}\n'); taken.add(name); existing.add(address); accepted += 1
+    print(f'{accepted} data names added to symbols/tu75_data_overrides.tsv, {rejected} answers not used')
+
+
 if __name__ == '__main__':
     args = sys.argv[1:]
-    if args[:1] == ['make']:
+    if args[:1] == ['make-data']:
+        make_data(int(args[args.index('--size') + 1]) if '--size' in args else 8, 'B' if '--variant' in args and args[args.index('--variant') + 1] == 'B' else 'A')
+    elif args[:1] == ['apply-data']:
+        apply_data()
+    elif args[:1] == ['make']:
         make(int(args[args.index('--size') + 1]) if '--size' in args else 10, 'B' if '--variant' in args and args[args.index('--variant') + 1] == 'B' else 'A')
     elif args[:1] == ['apply']:
         apply()
