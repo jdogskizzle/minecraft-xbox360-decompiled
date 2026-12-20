@@ -335,9 +335,90 @@ def apply_slots():
     print(f'{accepted} call kinds named in symbols/tu75_slot_sites.tsv, {rejected} answers not used')
 
 
+# ---- the same fields as a multiple-choice question: pick the Java field this is, from the names the class's methods mention ----
+CHOICE_README = """# Naming fields (multiple choice)
+
+Each field below has no name yet. The Java version of its class (and its base classes) mentions the fields listed as
+Candidates. In almost every case the field is ONE of the candidates. Read how the code uses the field (its type, what it
+is compared with, what it is set to) and pick the single best candidate.
+
+Write answers to `answers_NNN.tsv`, one line per field, tab separated:
+
+    Class<TAB>0xOFFSET<TAB>candidateName<TAB>confidence
+
+- The name MUST be copied exactly from that field's Candidates list. Write the line only if one candidate clearly fits;
+  otherwise write nothing for that field.
+- confidence is high, medium or low; only high and medium are used.
+- Two fields of one class are never the same candidate.
+"""
+CHOICE_INDEX = os.path.join(WORK, 'naming_choice_index.json')
+
+
+def make_choice(size, variant='A'):
+    bases = hierarchy()
+    names = tidy_fields.load_names()
+    out_dir = os.path.join(WORK, 'naming_c' if variant == 'A' else 'naming_cb')
+    items = collect()
+    os.makedirs(out_dir, exist_ok=True)
+    open(os.path.join(out_dir, 'README.md'), 'w').write(CHOICE_README)
+    ordered = sorted(items, key=lambda k: -len(items[k]))
+    candidates = {}
+    for cls, offset in ordered:
+        used = {nm for c in chain_of(cls, bases) for (cc, o), nm in names.items() if cc == c and o != offset}
+        candidates[(cls, offset)] = [w for w in java_vocabulary(cls, bases) if w not in used][:40]
+    ordered = [k for k in ordered if len(candidates[k]) >= 1]
+    batches = [ordered[i:i + size] for i in range(0, len(ordered), size)]
+    for n, batch in enumerate(batches, 1):
+        if variant != 'A': batch = batch[::-1]
+        text = [f'# Batch {n}: {len(batch)} fields. Answer in answers_{n:03d}.tsv (see README.md).\n']
+        for cls, offset in batch:
+            options = candidates[(cls, offset)] if variant == 'A' else candidates[(cls, offset)][::-1]
+            text.append(f'\n## {cls} 0x{offset:X}  ({len(items[(cls, offset)])} uses)\nCandidates: {", ".join(options)}\n')
+            seen, shown = set(), 0
+            for relative, i, lines in items[(cls, offset)]:
+                if lines[i].strip() in seen: continue
+                seen.add(lines[i].strip())
+                text.append(f'```\n// {relative}\n' + '\n'.join(l[:170] for l in lines[max(0, i - 2):i + 3]) + '\n```\n')
+                shown += 1
+                if shown >= 5: break
+        open(os.path.join(out_dir, f'batch_{n:03d}.md'), 'w').write(''.join(text))
+    json.dump({f'{c}\t{o}': v for (c, o), v in candidates.items()}, open(CHOICE_INDEX, 'w'))
+    print(f'{len(ordered)} fields with candidates in {len(batches)} batches -> {out_dir}')
+
+
+def apply_choice():
+    overrides = os.path.join(ROOT, 'symbols', 'tu75_field_overrides.tsv')
+    options = json.load(open(CHOICE_INDEX))
+    bases = hierarchy()
+    taken = collections.defaultdict(dict)
+    existing = set()
+    for line in open(overrides):
+        p = line.rstrip('\n').split('\t')
+        if len(p) >= 3 and not line.startswith('#'): existing.add((p[0], int(p[1], 0)))
+    for (c, o), nm in tidy_fields.load_names().items(): taken[c][nm] = o
+    first, second = read_answers(os.path.join(WORK, 'naming_c')), read_answers(os.path.join(WORK, 'naming_cb'))
+    accepted = rejected = 0
+    with open(overrides, 'a') as out:
+        for key in sorted(set(first) & set(second)):
+            cls, offset = key
+            if key in existing: continue
+            (name, conf), (name_b, conf_b) = first[key], second[key]
+            related = chain_of(cls, bases) + [c for c in taken if cls in chain_of(c, bases)]
+            clash = any(taken[c].get(name, offset) != offset for c in related)
+            ok = (name == name_b and conf in ('high', 'medium') and conf_b in ('high', 'medium')
+                  and name in options.get(f'{cls}\t{offset}', []) and not clash)
+            if not ok: rejected += 1; continue
+            out.write(f'{cls}\t0x{offset:X}\t{name}\n'); existing.add(key); taken[cls][name] = offset; accepted += 1
+    print(f'{accepted} names added to symbols/tu75_field_overrides.tsv, {rejected} answers not used')
+
+
 if __name__ == '__main__':
     args = sys.argv[1:]
-    if args[:1] == ['make-slots']:
+    if args[:1] == ['make-choice']:
+        make_choice(int(args[args.index('--size') + 1]) if '--size' in args else 8, 'B' if '--variant' in args and args[args.index('--variant') + 1] == 'B' else 'A')
+    elif args[:1] == ['apply-choice']:
+        apply_choice()
+    elif args[:1] == ['make-slots']:
         make_slots(int(args[args.index('--size') + 1]) if '--size' in args else 8, 'B' if '--variant' in args and args[args.index('--variant') + 1] == 'B' else 'A')
     elif args[:1] == ['apply-slots']:
         apply_slots()

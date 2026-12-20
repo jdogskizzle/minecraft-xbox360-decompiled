@@ -110,6 +110,13 @@ def main(dry=False):
         return None
     renames = {}       # `field::Group::old` -> `field::Group::new`, for names that were placeholders or have been renamed since
     for (group, offset), old_name in list(chosen.items()):
+        # a placeholder in a subclass whose base class has since named that offset is the base class's field
+        if old_name.startswith('unknown_') and group in bases or old_name.startswith('unknown_'):
+            hit = resolve(chain_of(group, bases)[1:], offset)
+            if hit and hit[0] != group:
+                renames[f'field::{group}::{old_name}'] = f'field::{hit[0]}::{identifier(hit[1])}'
+                register(hit[0], offset, hit[1]); del taken[group][old_name]; del chosen[(group, offset)]
+                continue
         better = names.get((group, offset))
         if better and identifier(better) != old_name and (old_name.startswith('unknown_') or (group, offset) in overrides_only):
             new_name = identifier(better)
