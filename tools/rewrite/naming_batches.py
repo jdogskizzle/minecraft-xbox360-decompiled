@@ -240,9 +240,105 @@ def apply_data():
     print(f'{accepted} data names added to symbols/tu75_data_overrides.tsv, {rejected} answers not used')
 
 
+# ---- virtual calls whose receiver's class the tools could not tell (slot::unnamed::slotN) ----
+SLOT_UNKNOWN = re.compile(r'((?:mcx::)?vcall(?:ResultFirst)?<[^<>]*(?:<[^<>]*>[^<>]*)*>)\(\s*(.*?)\s*,\s*slot::unnamed::slot(\d+)')
+SLOT_README = """# Naming virtual calls
+
+A virtual call `mcx::vcall<R>(object, slot::unnamed::slotN, args)` runs the function at position N of the object's table of
+virtual functions. The tools could not tell which class `object` is, so the slot has no name. Each item below is one
+receiver expression and slot number, with the code around the calls. Say what kind of object the receiver is and what the
+function does.
+
+Write answers to `answers_NNN.tsv`, one line per item you are reasonably sure of, tab separated:
+
+    ITEM<TAB>ClassName<TAB>methodName<TAB>confidence
+
+- `ITEM` is the item's number from the batch (`## 12` -> 12). `ClassName` is the game's class of the receiver (Level,
+  BlockState, DamageSource, Entity, ServerPlayer, Inventory, Item, Block, a goal ...). `methodName` is a camelCase Java-style
+  method name (`getBlockState`, `hurt`, `isInWater`).
+- confidence is high, medium or low; only high and medium are used. Skip an item you cannot tell.
+"""
+SITES = os.path.join(ROOT, 'symbols', 'tu75_slot_sites.tsv')
+
+
+def slot_key(receiver):
+    return re.sub(r'\d+', 'N', re.sub(r'^(?:mcx::)?object\((.*)\)$', r'\1', receiver.strip()))
+
+
+def make_slots(size, variant='A'):
+    out_dir = os.path.join(WORK, 'naming_s' if variant == 'A' else 'naming_sb')
+    groups = collections.defaultdict(list)
+    for root, _, files in os.walk(os.path.join(GAME, 'src')):
+        for f in files:
+            if not f.endswith('.cpp'): continue
+            path = os.path.join(root, f)
+            lines = open(path, errors='replace').read().split('\n')
+            for i, line in enumerate(lines):
+                for m in SLOT_UNKNOWN.finditer(line):
+                    groups[(slot_key(m.group(2)), int(m.group(3)))].append((os.path.relpath(path, GAME), i, lines))
+    ordered = sorted(groups, key=lambda k: -len(groups[k]))
+    os.makedirs(out_dir, exist_ok=True)
+    open(os.path.join(out_dir, 'README.md'), 'w').write(SLOT_README)
+    batches = [ordered[i:i + size] for i in range(0, len(ordered), size)]
+    index = {}
+    for n, batch in enumerate(batches, 1):
+        if variant != 'A': batch = batch[::-1]
+        text = [f'# Batch {n}: {len(batch)} items. Answer in answers_{n:03d}.tsv (see README.md).\n']
+        for key in batch:
+            item = ordered.index(key) + 1
+            index[item] = key
+            text.append(f'\n## {item}  receiver `{key[0]}`, slot {key[1]}  ({len(groups[key])} calls)\n')
+            seen, shown = set(), 0
+            for relative, i, lines in groups[key]:
+                if lines[i].strip() in seen: continue
+                seen.add(lines[i].strip())
+                text.append(f'```\n// {relative}\n' + '\n'.join(l[:170] for l in lines[max(0, i - 3):i + 3]) + '\n```\n')
+                shown += 1
+                if shown >= 4: break
+        open(os.path.join(out_dir, f'batch_{n:03d}.md'), 'w').write(''.join(text))
+    json.dump({str(k): list(v) for k, v in index.items()}, open(os.path.join(WORK, 'naming_slots_index.json'), 'w'))
+    print(f'{len(ordered)} receiver/slot pairs in {len(batches)} batches -> {out_dir}')
+
+
+def apply_slots():
+    index = json.load(open(os.path.join(WORK, 'naming_slots_index.json')))
+    def read(directory):
+        answers = {}
+        if os.path.isdir(directory):
+            for f in sorted(os.listdir(directory)):
+                if not f.startswith('answers_'): continue
+                for line in open(os.path.join(directory, f), errors='replace'):
+                    p = line.rstrip('\n').split('\t')
+                    if len(p) >= 4 and p[0].strip().isdigit(): answers[p[0].strip()] = (p[1].strip(), p[2].strip(), p[3].strip().lower())
+        return answers
+    first, second = read(os.path.join(WORK, 'naming_s')), read(os.path.join(WORK, 'naming_sb'))
+    known = set()
+    if os.path.exists(SITES):
+        for line in open(SITES):
+            p = line.rstrip('\n').split('\t')
+            if len(p) >= 4 and not line.startswith('#'): known.add((p[0], p[1]))
+    new = not os.path.exists(SITES)
+    accepted = rejected = 0
+    with open(SITES, 'a') as out:
+        if new: out.write('# What a virtual call is, where the receiver\'s class was not clear (receiver, slot, class, name): from the local model, two agreeing runs.\n# Read by tools/rewrite/tidy_slots.py.\n')
+        for item in sorted(set(first) & set(second), key=int):
+            (c1, n1, k1), (c2, n2, k2) = first[item], second[item]
+            receiver, slot = index[item]
+            ok = (c1 == c2 and n1 == n2 and k1 in ('high', 'medium') and k2 in ('high', 'medium')
+                  and re.fullmatch(r'[A-Z][A-Za-z0-9]{2,40}', c1) and re.fullmatch(r'[a-z][A-Za-z0-9]{2,40}', n1)
+                  and n1.lower() not in GENERIC and (receiver, str(slot)) not in known)
+            if not ok: rejected += 1; continue
+            out.write(f'{receiver}\t{slot}\t{c1}\t{n1}\n'); known.add((receiver, str(slot))); accepted += 1
+    print(f'{accepted} call kinds named in symbols/tu75_slot_sites.tsv, {rejected} answers not used')
+
+
 if __name__ == '__main__':
     args = sys.argv[1:]
-    if args[:1] == ['make-data']:
+    if args[:1] == ['make-slots']:
+        make_slots(int(args[args.index('--size') + 1]) if '--size' in args else 8, 'B' if '--variant' in args and args[args.index('--variant') + 1] == 'B' else 'A')
+    elif args[:1] == ['apply-slots']:
+        apply_slots()
+    elif args[:1] == ['make-data']:
         make_data(int(args[args.index('--size') + 1]) if '--size' in args else 8, 'B' if '--variant' in args and args[args.index('--variant') + 1] == 'B' else 'A')
     elif args[:1] == ['apply-data']:
         apply_data()

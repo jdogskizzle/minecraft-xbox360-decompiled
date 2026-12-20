@@ -58,6 +58,17 @@ def declared_slots(table):
                 if m and cls and not m.group(1).startswith('vfunc_'): table[cls].setdefault(int(m.group(2)), m.group(1))
 
 
+def load_sites():
+    """(receiver text with digits as N, slot) -> (class, name), from the local model's answers (symbols/tu75_slot_sites.tsv)"""
+    sites = {}
+    path = os.path.join(ROOT, 'symbols', 'tu75_slot_sites.tsv')
+    if os.path.exists(path):
+        for line in open(path):
+            p = line.rstrip('\n').split('\t')
+            if len(p) >= 4 and not line.startswith('#'): sites[(p[0], int(p[1]))] = (p[2], p[3])
+    return sites
+
+
 def load_table():
     table = collections.defaultdict(dict)
     for line in open(os.path.join(ROOT, 'symbols', 'tu75_vslots.tsv')):
@@ -104,6 +115,7 @@ def split_arguments(text, start):
 
 def main(dry=False):
     table = load_table()
+    sites = load_sites()
     bases = hierarchy()
     # which number means what, by class, for lookups from a receiver we know nothing about
     owners = collections.defaultdict(lambda: collections.defaultdict(set))
@@ -155,9 +167,10 @@ def main(dry=False):
         for m in SITE.finditer(text):
             receiver, end = split_arguments(text, m.end())
             if end >= len(text) or text[end] != ',': continue
-            m2 = re.match(r'\s*(\d+)\b', text[end + 1:])
+            m2 = re.match(r'\s*(?:(\d+)|slot::unnamed::slot(\d+))\b', text[end + 1:])
             if not m2: continue
-            number = int(m2.group(1))
+            was_unnamed = m2.group(2) is not None
+            number = int(m2.group(1) or m2.group(2))
             cls = enclosing(m.start())
             r = receiver.strip()
             root = r
@@ -174,11 +187,18 @@ def main(dry=False):
                     if pattern.search(root): chain += chain_of(owner, bases)
                 if not chain and ENTITYISH.match(root): chain = (chain_of(cls, bases) if cls else []) + ENTITY_FIRST
             hit = name_for(chain, number, r) if chain else None
+            if hit is None:
+                key = (re.sub(r'\d+', 'N', re.sub(r'^(?:mcx::)?object\((.*)\)$', r'\1', r.strip())), number)
+                if key in sites: hit = sites[key]
             if hit is None: group, name = 'unnamed', f'slot{number}'
             else: group, name = hit[0], hit[1]
+            if was_unnamed and group == 'unnamed': continue          # still not known: leave it
             name = register(group, number, name)
-            start = end + 1 + m2.start(1)
-            edits.append((start, start + len(m2.group(1)), f'slot::{group}::{name}'))
+            which = 2 if was_unnamed else 1
+            start = end + 1 + m2.start(which)
+            stop = end + 1 + m2.end(which)
+            if was_unnamed: start = end + 1 + m2.start(2) - len('slot::unnamed::slot')
+            edits.append((start, stop, f'slot::{group}::{name}'))
             found += 1
         if found:
             plan[path] = apply_edits(text, edits); total += found
