@@ -1,0 +1,113 @@
+# What a virtual call is, where the receiver's class was not clear (receiver, slot, class, name): from the local model, two agreeing runs.
+# Read by tools/rewrite/tidy_slots.py.
+wordAt(F(N))	11	Entity	getKind
+attribute	4	Attribute	getValue
+tN	8	MobEffect	applyEffect
+this	5	PlayerTeam	packOptions
+this	10	Player	acceptsSuccess
+victimObject	186	Entity	getName
+wordAt(self + field::Entity::level)	91	Level	getScoreboard
+this	149	Entity	getPosition
+this	181	Entity	getName
+registry()	37	Registry	getItemId
+wordAt(base - N)	58	World	addEntity
+wordAt(data::global::Block_REGISTRY)	6	Block	getKey
+mcx::fromAddress<void>(source)	0	Entity	hurt
+wordAt(self + field::ServerPlayer::gameMode)	4	GameMode	setGameMode
+mcx::fromAddress<void>(creeper)	447	Creeper	isPowered
+defaultState	0	BlockState	getBlockState
+first	1	BlockState	getBlockState
+current	0	BlockState	getBlockState
+current	46	BlockState	getBlockState
+wordAt(data::global::unnamed_NCNCDN)	6	Item	getKey
+found	1	Item	toString
+wordAt(F(N))	87	LivingEntity	isAlive
+this	445	AbstractClientPlayer	isSpectator
+containerBase(holder) + N	6	Inventory	setItem
+containerOf(wordAt(self + INVENTORY))	1	Inventory	getSize
+food	52	Item	isEdible
+wordAt(self + SIT_GOAL)	0	Goal	tick
+speed	7	Entity	hasSpeedBoost
+self + N	3	Entity	onHit
+mcx::fromAddress<void>(state)	43	BlockState	setValue
+cart	265	Entity	getMinecartType
+victimObject	317	Entity	hurt
+victimN	186	Entity	getDisplayName
+wordAt(arg)	186	Entity	getDisplayName
+attribute	5	Attribute	getParent
+wordAt(self + field::EntityDamageSource::unknown_NxNC)	11	Entity	isPlayer
+wordAt(victimAddress)	68	Entity	hurt
+wordAt(victimAddress)	291	Entity	heal
+wordAt(arg)	318	Entity	getMaxHealth
+mcx::fromAddress<void>(followed)	433	Entity	isSpectator
+mcx::fromAddress<void>(under)	46	BlockState	getBlockState
+wordAt(self + TARGET)	11	Entity	getKind
+first->object	11	Entity	isPlayerType
+mcx::fromAddress<void>(wordAt(hitAddress + field::unclassified::offset_NxN))	68	Entity	hurt
+mcx::fromAddress<void>(who)	181	Entity	getStringUUID
+mcx::fromAddress<void>(self + PROJECTILE_BASE)	3	Entity	onHit
+wordAt(arg)	433	Entity	isInvisibleTo
+this	242	Entity	setSharedFlag12
+found	140	BlockState	getSound
+wordAt(arg)	143	Entity	getTeam
+controller	11	Entity	getKind
+wordAt(selfAddress + field::unclassified::offset_NxFN)	7	BlockState	getBlockState
+candidate	181	Entity	getName
+this	255	Fireball	getTypes
+mcx::fromAddress<void>(hit->entity.object)	24	Entity	setOnFire
+mcx::fromAddress<void>(*reinterpret_cast<mcx::be<uintN_t>*>(reinterpret_cast<uintN_t*>(level.get()) + NxN))	66	Level	getRules
+mcx::fromAddress<void>(damage)	0	DamageSource	hurt
+attributes	2	AttributeInstance	getAttribute
+attribute	11	Attribute	setModifier
+wordAt(data::global::stats)	13	Stats	getStat
+v	196	LivingEntity	getFacing
+scoreboard	8	Scoreboard	getScore
+scoreboard	10	Scoreboard	getScore
+mobCopy->object	292	Entity	getHealth
+wordAt(mcx::toAddress(targetPtr))	123	Entity	isOnFire
+wordAt(mcx::toAddress(targetPtr))	68	Entity	hurt
+wordAt(mcx::toAddress(targetPtr))	25	Entity	setFire
+copy->object	292	Entity	getHealth
+wordAt(mcx::toAddress(b))	13	Item	getItem
+registry	35	Registry	getStat
+menu	0	Inventory	createMenu
+mount + N	1	Entity	getCustomName
+inventory->object	1	Inventory	getSize
+other	181	Entity	getName
+wordAt(F(N))	181	Entity	getName
+tutorial	4	Tutorial	show
+this	453	LocalPlayer	handleEntityEvent
+mode	5	Item	getGameType
+input	2	Input	getAxes
+wordAt(held)	11	Entity	isPassenger
+self	434	Entity	hurt
+mcx::fromAddress<void>(temp->object)	11	Entity	isTamable
+mcx::fromAddress<void>(petObject)	459	Entity	isSitting
+static_cast<void*>(mcx::g_base + victim)	200	Entity	getY
+golem	267	Entity	getRandom
+golem	39	Entity	playSound
+mcx::fromAddress<void>(baby)	187	Entity	setCustomName
+walking	4	AttributeInstance	getValue
+mcx::fromAddress<void>(wordAt(STATS))	27	Stats	getStat
+state	140	BlockState	getSoundType
+snow	140	Block	getSoundType
+inventory	1	Inventory	getSize
+current	3	Entity	setCustomName
+containerOf(inventory)	6	Inventory	setItem
+box + wordAt(wordAt(box + field::unclassified::offset_NxN) + N) + N	6	Inventory	setItem
+stats	24	Stats	getStat
+wordAt(data::global::stats)	24	Stats	getStat
+kitten	449	Ocelot	setPos
+parrot	189	Parrot	hasCustomName
+targetObject()	68	Entity	hurt
+targetObject()	24	Entity	setSecondsOnFire
+spawned	257	Entity	spawnEntity
+found	200	Entity	getEyeHeight
+mcx::fromAddress<void>(it)	200	Entity	getEyeHeight
+whoAddress	323	Entity	getAttribute
+oldVillager	261	Villager	getProfession
+wordAt(self + STROLL_GOAL)	7	Goal	setFlags
+mcx::fromAddress<void>(owner->object)	105	Entity	stopRiding
+wordAt(self + OWNER)	158	Entity	getOwnerName
+mcx::fromAddress<void>(wordAt(mcx::toAddress(context)))	126	ServerPlayer	isSneaking
+found	0	BlockState	getBlockState
