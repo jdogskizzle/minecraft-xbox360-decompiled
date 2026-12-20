@@ -12,7 +12,7 @@ sys.path.insert(0, HERE)
 from decomp import ROOT, WORK, functions
 
 OFFSET = re.compile(r'this->field_0x([0-9a-f]+)')
-MIN_VOTES = 3
+MIN_VOTES = 4
 
 
 def main(out_path=None):
@@ -23,6 +23,7 @@ def main(out_path=None):
             out.append(cls); cls = facts[cls].get('super')
         return out
     votes = collections.defaultdict(collections.Counter)
+    methods_seen = collections.defaultdict(lambda: collections.defaultdict(set))
     for name, address, text in functions():
         if '::' not in name: continue
         cls, method = name.rsplit('::', 1)
@@ -38,15 +39,18 @@ def main(out_path=None):
         for m in OFFSET.finditer(text):
             o = int(m.group(1), 16)
             if o not in offsets: offsets.append(o)
-        if len(own) == 1 and len(offsets) == 1: votes[(cls, offsets[0])][own[0]] += 3
+        if len(own) == 1 and len(offsets) == 1:
+            votes[(cls, offsets[0])][own[0]] += 3; methods_seen[(cls, offsets[0])][own[0]].add(method)
         elif own and len(own) == len(offsets) and len(own) <= 4:
-            for o, f in zip(offsets, own): votes[(cls, o)][f] += 1
+            for o, f in zip(offsets, own): votes[(cls, o)][f] += 1; methods_seen[(cls, o)][f].add(method)
     out_path = out_path or os.path.join(ROOT, 'symbols', 'tu75_fields_java.tsv')
     rows = []
     for (cls, offset), counter in sorted(votes.items()):
         name, n = counter.most_common(1)[0]
         others = sum(counter.values()) - n
-        if n >= MIN_VOTES and n > 2 * others: rows.append((cls, offset, name, n))
+        # a name needs two different methods to agree, and a member of the very start of an object is the object's own header
+        if n >= MIN_VOTES and n > 2 * others and len(methods_seen[(cls, offset)][name]) >= 2 and offset >= 0x20:
+            rows.append((cls, offset, name, n))
     with open(out_path, 'w') as f:
         f.write('# Field names from Java method references (tools/analysis/java_field_names.py): class, offset, name, votes.\n')
         for cls, offset, name, n in rows: f.write(f'{cls}\t0x{offset:X}\t{name}\t{n}\n')
