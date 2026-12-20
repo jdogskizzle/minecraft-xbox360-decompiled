@@ -52,3 +52,8 @@ for block in re.split(r'(?m)^@@ ', sys.stdin.read())[1:]:
         os.makedirs(os.path.dirname(source), exist_ok=True)
         head = '#include "game.h"\n' if builtin else '#include "%s"\n' % os.path.relpath(h, layout.HEADERS).replace(os.sep, '/')
         with open(source, 'a') as f: f.write(('// Written from the game'"'"'s code.\n' + head if fresh else '') + '\n' + sections['body'])
+
+# the new code keeps no bare numbers: name its function addresses, virtual slots, field offsets and data addresses now
+# (see tidy.py); `tidy.py --check` and check.sh stop anything left
+import subprocess as _subprocess
+_subprocess.run([sys.executable, '-I', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tidy.py')], check=False)

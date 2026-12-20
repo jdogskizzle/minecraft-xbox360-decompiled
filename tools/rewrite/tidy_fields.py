@@ -23,7 +23,7 @@ from tidy_slots import chain_of, apply_edits
 HEADER = os.path.join(GAME, 'headers', 'common', 'FieldOffsets.h')
 overrides_only = set()
 ACCESS = re.compile(r'((?:wordAt|word|doubleAt|floatWord|halfAt)\(|g_base\[|be<\w+>>\()\s*\(?\s*([A-Za-z_]\w*(?:\(\))?)\s*\+\s*(0x[0-9A-Fa-f]+|\d+)(?=\s*[\)\]])')
-ENTITYISH = re.compile(r'^(entity|target|living|mob|player|owner|victim|source|who|them|other|attacker|rider|vehicle|passenger|mine|theirs|me)$')
+ENTITYISH = re.compile(r'^(entity|target|living|mob|player|owner|victim|who|attacker|rider|vehicle|passenger)$')
 LEVELISH = re.compile(r'^(level|world|level\(\)|lvl)$')
 ENTITY_CHAIN = ['Entity', 'LivingEntity', 'Mob', 'Player']
 # The layouts of the library types the game's code builds objects from. A receiver is taken for one of them
@@ -64,7 +64,7 @@ def load_names():
     names = {}
     global overrides_only
     overrides_only = set()
-    for path in ('tu75_fields.tsv', 'tu75_field_overrides.tsv'):
+    for path in ('tu75_fields.tsv', 'tu75_fields_java.tsv', 'tu75_field_overrides.tsv'):
         full = os.path.join(ROOT, 'symbols', path)
         if not os.path.exists(full): continue
         for line in open(full):
