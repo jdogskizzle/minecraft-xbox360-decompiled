@@ -30,6 +30,7 @@ def shared_file(kind):
 
 LAYOUTS = shared_file('field')
 GAME_H = os.path.join(HEADERS, 'game.h')
+PRELUDE = os.path.join(HEADERS, 'common', 'Prelude.h')
 KINDS = {
     'field': ('field offsets', 'tidy_fields.py'),
     'slot': ('virtual slots', 'tidy_slots.py'),
@@ -95,19 +96,16 @@ def target_of_constant(kind, group, name, index, builtin):
     if len(counts) >= 2: return shared_file(kind)          # used by several classes: it belongs to none of them
     for user in sorted(counts, key=lambda u: (-counts[u], u)):
         if user in index and user not in ('game', 'Layouts'): return index[user]
-        if user in builtin: return os.path.join(HEADERS, 'common', f'{user}Constants.h')
     return shared_file(kind)
 
 
 def target(group, index, builtin, kind=None):
     if group in index and group not in ('game', 'Layouts'): return index[group]
-    if group in builtin: return os.path.join(HEADERS, 'common', f'{group}Constants.h')
     if kind and group not in GENERIC_GROUPS:
         counts = users(kind).get(group, {})
         for user in sorted(counts, key=lambda u: (-counts[u], u)):
             if user in index: return index[user]
-            if user in builtin: return os.path.join(HEADERS, 'common', f'{user}Constants.h')
-    return shared_file(kind or 'field')
+        return shared_file(kind or 'field')
 
 
 def gather(kind, legacy=None):
@@ -164,23 +162,17 @@ def distribute(kind, text, legacy=None):
 
 
 def ensure_game_h(kind, legacy=None):
-    text = open(GAME_H).read()
-    if legacy:
-        text = text.replace('#include "common/%s"\n' % os.path.basename(legacy), '')
+    """the prelude every header starts with names the namespaces and brings in the constants shared by several classes"""
+    text = open(PRELUDE).read()
+    if legacy: text = text.replace('#include "common/%s"\n' % os.path.basename(legacy), '')
     alias = f'namespace game::{kind} {{}}\nnamespace {kind} = game::{kind};\n'
     if alias not in text:
         marker = 'using mcx::game::Attributes;'
         text = text.replace(marker, alias + '\n' + marker, 1) if marker in text else text + alias
-    text = text.replace('#include "common/Layouts.h"\n', '')
     for name in SHARED_NAMES.values():
         include = '#include "common/%s"\n' % name
         if include not in text: text = text.replace('#include <mcx/gen/registries.h>\n', '#include <mcx/gen/registries.h>\n' + include, 1)
-    # the constants of the classes game.h itself declares live in common/<Class>Constants.h, which game.h ends by including
-    for name in sorted(os.listdir(os.path.join(HEADERS, 'common'))):
-        if name.endswith('Constants.h'):
-            line = '#include "common/%s"\n' % name
-            if line not in text: text = text.rstrip('\n') + '\n' + line
-    open(GAME_H, 'w').write(text)
+    open(PRELUDE, 'w').write(text)
 
 
 def include_graph():
@@ -208,15 +200,19 @@ def add_includes():
             if not f.endswith('.cpp'): continue
             path = os.path.join(root, f)
             text = open(path, errors='replace').read()
+            # an include of a constants header that does not exist (an earlier run wrote it before the file was placed) goes
+            text = '\n'.join(l for l in text.split('\n') if not (l.startswith('#include "common/') and re.search(r'(Constants|Shared\w*)\.h"', l)
+                                                                  and not os.path.exists(os.path.join(HEADERS, l.split('"')[1]))))
             direct = [os.path.join(HEADERS, m) for m in re.findall(r'#include "([^"]+)"', text)]
             reachable = set(direct)
             for d in direct: reachable |= reach(d, graph)
-            reachable.add(GAME_H)
+            reachable.add(GAME_H); reachable.add(PRELUDE)
             for d in list(reachable): reachable |= reach(d, graph) if d in graph else set()
             needed = set()
             for kind, group, name in uses.findall(text):
                 t = target_of_constant(kind, group, name, index, builtin) if group in GENERIC_GROUPS else target(group, index, builtin, kind)
                 if t not in reachable: needed.add(t)
+            if text != open(path, errors='replace').read(): open(path, 'w').write(text)
             if needed:
                 lines = text.split('\n')
                 at = next((k for k, l in enumerate(lines) if l.startswith('#include "')), 0)

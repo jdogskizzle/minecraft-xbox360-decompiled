@@ -147,7 +147,7 @@ STACK_BYTE = re.compile(r'mcx::g_base\[(\w+) \+ (87|95|103|111)\]')
 def write_stack_header():
     path = os.path.join(GAME, 'headers', 'common', 'StackArguments.h')
     if not os.path.exists(path): open(path, 'w').write(STACK_ARGUMENT_HEADER)
-    game_h = os.path.join(GAME, 'headers', 'game.h')
+    game_h = os.path.join(GAME, 'headers', 'common', 'Prelude.h')
     text = open(game_h).read()
     include = '#include "common/StackArguments.h"\n'
     if include not in text:

@@ -171,11 +171,11 @@ def main(dry=False):
     if dry: print(summary); return
     open(HEADER, 'w').write('\n'.join(lines))
     for path, text in plan.items(): open(path, 'w').write(text)
-    game_h = os.path.join(GAME, 'headers', 'game.h')
+    game_h = os.path.join(GAME, 'headers', 'common', 'Prelude.h')
     text = open(game_h).read()
     include = '#include "common/GameData.h"\n'
     if include not in text:
-        open(game_h, 'w').write(text.replace('#include "common/Layouts.h"\n', '#include "common/Layouts.h"\n' + include, 1))
+        open(game_h, 'w').write(text.replace('#include <mcx/gen/registries.h>\n', '#include <mcx/gen/registries.h>\n' + include, 1))
     print(summary)
 
 
