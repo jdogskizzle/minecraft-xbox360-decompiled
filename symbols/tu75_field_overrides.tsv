@@ -14,3 +14,7 @@ BaseMobSpawner	0x44	maxNearbyEntities
 BaseMobSpawner	0x48	requiredPlayerRange
 BaseMobSpawner	0x4C	spawnRange
 PlayerChunkMap	0x7C	viewRadius
+Player	0x5F8	inventory
+ServerPlayer	0x5F8	inventory
+LocalPlayer	0x5F8	inventory
+ServerPlayer	0x85C	connection
