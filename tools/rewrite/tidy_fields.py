@@ -57,6 +57,12 @@ def declared_members():
                     offset = int(m.group(4), 16)
                     for name in [n.strip() for n in m.group(3).split(',') if n.strip()]:
                         found[(cls, offset)] = name; offset += size
+    # and from `static_assert(offsetof(Class, member) == 0x15C)`, which the compiler checks against the real layout
+    for root, _, files in os.walk(os.path.join(GAME, 'headers')):
+        for f in files:
+            if f.endswith('.h'):
+                for m in re.finditer(r'static_assert\(offsetof\((\w+),\s*(\w+)\)\s*==\s*(0x[0-9A-Fa-f]+|\d+)\)', open(os.path.join(root, f), errors='replace').read()):
+                    found[(m.group(1), int(m.group(3), 0))] = m.group(2)
     return found
 
 

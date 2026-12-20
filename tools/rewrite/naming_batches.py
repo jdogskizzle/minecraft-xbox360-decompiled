@@ -4,8 +4,9 @@
     naming_batches.py make [--size N]     writes work/naming/batch_NNN.md: for each field still called `unknown_0x..`, the
                                           code that uses it, the fields of its class that are named, and the Java field
                                           names that class's methods mention; and work/naming/README.md with the task
-    naming_batches.py apply [files]       checks answers_NNN.tsv (class, offset, name, confidence) and adds the good ones
-                                          to symbols/tu75_field_overrides.tsv; then run tools/rewrite/tidy.py
+    naming_batches.py make --variant B    the same questions in the opposite order and other wording (work/naming_b)
+    naming_batches.py apply               a name is used when both runs answer it the same, with high or medium confidence,
+                                          and it passes the checks; added to symbols/tu75_field_overrides.tsv. Then run tidy.py
 
 A name is accepted when it is a plain camelCase identifier, not generic or a placeholder, and not used twice for different
 offsets in one class. Everything the model says is a proposal: it is applied only after these checks, and only the
@@ -20,6 +21,7 @@ from tidy_slots import chain_of
 import tidy_fields
 
 OUT = os.path.join(WORK, 'naming')
+OUT_B = os.path.join(WORK, 'naming_b')      # the same questions asked in another order and wording
 UNKNOWN = re.compile(r'field::(\w+)::unknown_0x([0-9A-Fa-f]+)')
 GENERIC = {'value', 'data', 'field', 'unknown', 'temp', 'tmp', 'flag', 'flags', 'count', 'number', 'object', 'thing', 'item',
            'result', 'state', 'info', 'var', 'member', 'offset', 'pointer', 'ptr', 'index', 'size'}
@@ -36,6 +38,7 @@ separated:
 
 - `confidence` is `high` (the code or a Java name makes it clear), `medium` or `low`. Only high and medium are used.
 - `fieldName` is camelCase like a Java field (`knockback`, `ownerUuid`, `ticksExisted`), no `unknown`, no type words.
+- Prefer a name from the Java list under the field when it fits: the real field is very often one of them.
 - Skip a field you cannot tell. A wrong name is worse than a missing one.
 - Read the lines: what type is it (a pointer to an object, a counter, a flag, a position)? what does the code do with it?
 """
@@ -67,15 +70,17 @@ def collect():
     return items
 
 
-def make(size):
+def make(size, variant='A'):
+    out_dir = OUT if variant == 'A' else OUT_B
     bases = hierarchy()
     names = tidy_fields.load_names()
     items = collect()
-    os.makedirs(OUT, exist_ok=True)
-    open(os.path.join(OUT, 'README.md'), 'w').write(README)
+    os.makedirs(out_dir, exist_ok=True)
+    open(os.path.join(out_dir, 'README.md'), 'w').write(README if variant == 'A' else README.replace('Read the lines:', 'First say to yourself what the Java class does with this field, then read the lines:'))
     ordered = sorted(items, key=lambda k: -len(items[k]))
     vocab = {}
     batches = [ordered[i:i + size] for i in range(0, len(ordered), size)]
+    if variant != 'A': batches = [b[::-1] for b in batches]
     for n, batch in enumerate(batches, 1):
         text = [f'# Batch {n}: {len(batch)} fields. Answer in answers_{n:03d}.tsv (see README.md).\n']
         for cls, offset in batch:
@@ -96,11 +101,26 @@ def make(size):
                 text.append(f'```\n// {relative}\n' + '\n'.join(l[:170] for l in lines[max(0, i - 2):i + 3]) + '\n```\n')
                 shown += 1
                 if shown >= 6: break
-        open(os.path.join(OUT, f'batch_{n:03d}.md'), 'w').write(''.join(text))
-    print(f'{len(ordered)} fields in {len(batches)} batches -> {OUT}')
+        open(os.path.join(out_dir, f'batch_{n:03d}.md'), 'w').write(''.join(text))
+    print(f'{len(ordered)} fields in {len(batches)} batches -> {out_dir}')
 
 
-def apply(paths):
+def read_answers(directory):
+    answers = {}
+    if not os.path.isdir(directory): return answers
+    for f in sorted(os.listdir(directory)):
+        if not f.startswith('answers_'): continue
+        for line in open(os.path.join(directory, f), errors='replace'):
+            p = line.rstrip('\n').split('\t')
+            if len(p) < 4: continue
+            try: offset = int(p[1].strip(), 0)
+            except ValueError: continue
+            answers[(p[0].strip(), offset)] = (p[2].strip(), p[3].strip().lower())
+    return answers
+
+
+def apply():
+    """a name is used when both runs (A and B) give it with high or medium confidence"""
     overrides = os.path.join(ROOT, 'symbols', 'tu75_field_overrides.tsv')
     existing = set()
     taken = collections.defaultdict(dict)
@@ -109,28 +129,27 @@ def apply(paths):
         if len(p) >= 3 and not line.startswith('#'):
             existing.add((p[0], int(p[1], 0))); taken[p[0]][p[2]] = int(p[1], 0)
     for (c, o), nm in tidy_fields.load_names().items(): taken[c].setdefault(nm, o)
+    first, second = read_answers(OUT), read_answers(OUT_B)
     accepted = rejected = 0
     with open(overrides, 'a') as out:
-        for path in paths:
-            for line in open(path, errors='replace'):
-                p = line.rstrip('\n').split('\t')
-                if len(p) < 4: continue
-                cls, off, name, confidence = p[0].strip(), p[1].strip(), p[2].strip(), p[3].strip().lower()
-                try: offset = int(off, 0)
-                except ValueError: rejected += 1; continue
-                ok = (confidence in ('high', 'medium') and re.fullmatch(r'[a-z][A-Za-z0-9]{2,40}', name)
-                      and name.lower() not in GENERIC and not name.startswith('unknown') and (cls, offset) not in existing
-                      and taken[cls].get(name, offset) == offset)
-                if not ok: rejected += 1; continue
-                out.write(f'{cls}\t0x{offset:X}\t{name}\n'); existing.add((cls, offset)); taken[cls][name] = offset; accepted += 1
-    print(f'{accepted} names added to symbols/tu75_field_overrides.tsv, {rejected} answers not used')
+        for key in sorted(set(first) | set(second)):
+            cls, offset = key
+            if key in existing: continue
+            if key not in first or key not in second: rejected += 1; continue
+            (name, confidence), (name_b, confidence_b) = first[key], second[key]
+            ok = (name == name_b and confidence in ('high', 'medium') and confidence_b in ('high', 'medium')
+                  and re.fullmatch(r'[a-z][A-Za-z0-9]{2,40}', name) and name.lower() not in GENERIC and not name.startswith('unknown')
+                  and taken[cls].get(name, offset) == offset)
+            if not ok: rejected += 1; continue
+            out.write(f'{cls}\t0x{offset:X}\t{name}\n'); existing.add(key); taken[cls][name] = offset; accepted += 1
+    print(f'{accepted} names added to symbols/tu75_field_overrides.tsv, {rejected} answers not used (the two runs disagreed or one skipped it)')
 
 
 if __name__ == '__main__':
     args = sys.argv[1:]
     if args[:1] == ['make']:
-        make(int(args[args.index('--size') + 1]) if '--size' in args else 10)
+        make(int(args[args.index('--size') + 1]) if '--size' in args else 10, 'B' if '--variant' in args and args[args.index('--variant') + 1] == 'B' else 'A')
     elif args[:1] == ['apply']:
-        apply(args[1:] or [os.path.join(OUT, f) for f in sorted(os.listdir(OUT)) if f.startswith('answers_')])
+        apply()
     else:
         print(__doc__)

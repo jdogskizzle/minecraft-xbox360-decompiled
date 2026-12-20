@@ -18,3 +18,9 @@ Player	0x5F8	inventory
 ServerPlayer	0x5F8	inventory
 LocalPlayer	0x5F8	inventory
 ServerPlayer	0x85C	connection
+Entity	0x198	bbWidth
+ServerPlayer	0x60C	containerMenu
+ServerPlayer	0x864	server
+Villager	0x77C	offers
+Rabbit	0x604	moveControl
+LivingEntity	0x520	useItem
