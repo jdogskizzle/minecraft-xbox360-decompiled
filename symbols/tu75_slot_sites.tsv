@@ -111,3 +111,249 @@ mcx::fromAddress<void>(owner->object)	105	Entity	stopRiding
 wordAt(self + OWNER)	158	Entity	getOwnerName
 mcx::fromAddress<void>(wordAt(mcx::toAddress(context)))	126	ServerPlayer	isSneaking
 found	0	BlockState	getBlockState
+source	2	DamageSource	getEntity
+state	46	BlockState	getBlock
+wordAt(self + field::Entity::level)	8	LevelSource	getBlockState
+source	1	DamageSource	getDirectEntity
+state	0	BlockState	getMaterial
+wordAt(self + field::Entity::level)	7	LevelSource	getBlockStateCached
+inventoryOf(self)	1	Container	getContainerSize
+mcx::fromAddress<void>(state)	46	BlockState	getBlock
+attribute	10	AttributeInstance	addModifier
+inventoryOf(self)	3	Container	getItem
+speed	3	AttributeInstance	setBaseValue
+ser	1	EntityDataSerializer	read
+ser	2	EntityDataSerializer	createAccessor
+attributes	3	AttributeMap	registerAttribute
+wordAt(self + field::Entity::level)	87	Level	broadcastEntityEvent
+serializer	0	EntityDataSerializer	write
+wordAt(self + field::Entity::level)	58	Level	addFreshEntity
+health	3	AttributeInstance	setBaseValue
+this	44	LivingEntity	isEffectiveAi
+attribute	1	Attribute	getId
+wordAt(data)	194	Entity	onSyncedDataUpdated
+wordAt(context)	126	Entity	isShiftKeyDown
+wordAt(self + field::ServerPlayer::containerMenu)	1	AbstractContainerMenu	addSlotListener
+instance	12	AttributeInstance	removeModifier
+mcx::fromAddress<void>(wordAt(ctx))	126	Entity	isShiftKeyDown
+instance	3	AttributeInstance	setBaseValue
+speed	12	AttributeInstance	removeModifier
+wordAt(self + field::ModifiableAttributeInstance::attribute)	6	AttributeMap	onAttributeModified
+wordAt(wordAt(self + field::Entity::level) + N)	23	Dimension	getType
+wordAt(wordAt(self + field::Entity::level) + N)	66	LevelData	getGameRules
+attribute	3	AttributeInstance	setBaseValue
+shoulder	7	CompoundTag	copy
+wordAt(self + field::Entity::level)	82	Level	getEntity
+containerObject	1	Container	getContainerSize
+follow	3	AttributeInstance	setBaseValue
+map	3	AttributeMap	registerAttribute
+attack	3	AttributeInstance	setBaseValue
+self + OWNER_BASE	1	OwnableEntity	getOwnerUUID
+armor	3	AttributeInstance	setBaseValue
+speed	10	AttributeInstance	addModifier
+mcx::fromAddress<void>(SharedPtr::copy(copy, other)->object)	325	LivingEntity	getMobType
+this	8	AttributeInstance	getModifier
+instance	10	AttributeInstance	addModifier
+key	4	Attribute	getShouldWatch
+attributeMap	2	AttributeMap	getInstance
+who	181	Entity	getStringUUID
+compound	7	CompoundTag	copy
+wordAt(self + field::Entity::level)	62	Level	removeEntityDangerously
+mcx::vcall<uintN_t>(object(state	46	BlockState	getBlock
+wordAt(self + field::LivingEntity::attributes)	7	AttributeMap	removeAttributeModifiers
+wordAt(self + field::LivingEntity::attributes)	8	AttributeMap	applyAttributeModifiers
+this	184	Entity	getRenderDistanceWeight
+tag	9	CompoundTag	isEmpty
+source	3	DamageSource	isDifficultyScaled
+wordAt(mcx::toAddress(targetPtr))	24	Entity	setSecondsOnFire
+game	5	ServerPlayerGameMode	getGameModeForPlayer
+wordAt(self + field::ServerPlayer::containerMenu)	5	AbstractContainerMenu	broadcastChanges
+wordAt(self + field::ServerPlayer::inventory)	1	Container	getContainerSize
+sword	49	SwordItem	getAttackDamage
+oldSword	49	SwordItem	getAttackDamage
+static_cast<void*>(mcx::g_base + wordAt(base - N))	58	Level	addFreshEntity
+wordAt(sp + N)	158	Entity	getName
+wordAt(self + field::Rabbit::moveControl)	1	MoveControl	setWantedPosition
+player->object	181	Entity	getStringUUID
+inventoryOf(mcx::toAddress(this))	3	Container	getItem
+self + OWNABLE	1	OwnableEntity	getOwnerUUID
+event	1	BossEvent	setName
+rail	146	BaseRailBlock	getShapeProperty
+state	42	BlockState	getValue
+event	7	BossEvent	setPlayBossMusic
+first	8	BossEvent	setCreateWorldFog
+out + N	5	DataOutput	writeByte
+stream	5	DataInput	readByte
+wordAt(instance + field::unclassified::offset_NxN)	6	AttributeMap	onAttributeModified
+item	1	AttributeInstance	getAttribute
+wordAt(victimAddress)	285	LivingEntity	isInvertedHealAndHarm
+wordAt(e)	161	EndCrystal	setBeamTarget
+iterator	1	Iterator	hasNext
+iterator	2	Iterator	next
+dimension	23	Dimension	getType
+ground	8	LevelSource	getBlockState
+wordAt(p)	181	Entity	getStringUUID
+mcx::fromAddress<void>(of)	0	BlockState	getMaterial
+blockById(id)	8	Block	getStateFromMeta
+wordAt(p)	68	Entity	hurt
+block	146	FallingBlock	onBroken
+falling	145	FallingBlock	onLand
+value	7	Tag	copy
+boat	211	Entity	getPassengers
+temp->object	181	Entity	getStringUUID
+mcx::fromAddress<void>(getTag(tag, key.get()))	7	Tag	copy
+wordAt(mcx::toAddress(this) + N)	37	Level	getServer
+team	1	Team	isAlliedTo
+wordAt(self + field::Entity::level)	3	Level	getBrightness
+state	13	BlockState	getRenderShape
+wordAt(self + field::Entity::level)	37	Level	getServer
+server	37	Level	getServer
+wordAt(targetLevel + field::unclassified::offset_NxN)	23	Dimension	getType
+sourceLevel	70	Level	removeEntity
+targetLevel	58	Level	addFreshEntity
+targetLevel	70	Level	removeEntity
+passengers	9	Tag	isEmpty
+this	79	Entity	shouldSetPosAfterLoading
+wordAt(a + field::unclassified::offset_NxN)	6	Tag	equals
+kindOf(a)	9	Item	getMaxStackSize
+mcx::fromAddress<void>(b->object)	282	LivingEntity	addEffect
+wordAt(level + field::Level::levelData)	12	LevelData	getGameTime
+attribute	8	AttributeInstance	getModifier
+resistance	4	AttributeInstance	getValue
+wordAt(wordAt(self + field::Entity::level) + N)	67	LevelData	getDifficulty
+wordAt(wordAt(self + field::Entity::level) + N)	12	LevelData	getGameTime
+wordAt(self + field::Entity::level)	40	Level	hasChunk
+entry	4	DataItem	setValue
+myTeam	1	Team	isAlliedTo
+wordAt(player + field::Entity::level)	58	Level	addFreshEntity
+team	4	Team	canSeeFriendlyInvisibles
+wordAt(self + field::Player::unknown_NxN)	18	AbstractContainerMenu	removed
+menu	18	AbstractContainerMenu	removed
+tamed	461	TamableAnimal	setOwnerUUID
+wordAt(self + field::Entity::level)	43	Level	setBlockState
+base + N	1	Container	getContainerSize
+baseN + N	6	Container	setItem
+wordAt(self + field::Entity::level)	89	Level	updateSleepingPlayerList
+shoulder	9	Tag	isEmpty
+menu	21	AbstractContainerMenu	stillValid
+knocked	65	Entity	push
+wordAt(mcx::toAddress(this) + N)	5	ServerPlayerGameMode	getGameModeForPlayer
+wordAt(self + field::ServerPlayer::gameMode)	5	ServerPlayerGameMode	getGameModeForPlayer
+wordAt(self + field::ServerPlayer::inventory)	3	Inventory	getItem
+mapItem	49	MapItem	getUpdatePacket
+wordAt(self + field::ServerPlayer::gameMode)	2	ServerPlayerGameMode	tick
+wordAt(self + field::Entity::level)	22	Level	getBiome
+wordAt(self + field::ServerPlayer::containerMenu)	21	AbstractContainerMenu	stillValid
+wordAt(self + field::Entity::level)	56	Level	playSound
+wordAt(self + field::LocalPlayer::input)	2	Input	getMoveVector
+input	1	Input	tick
+stateBelow	0	BlockState	getMaterial
+stateAbove	0	BlockState	getMaterial
+stateHead	0	BlockState	getMaterial
+itemEntity->object	16	Entity	remove
+wordAt(self + field::Mob::navigation)	8	PathNavigation	tick
+navigation	5	PathNavigation	moveTo
+wordAt(self + field::Mob::lookControl)	1	LookControl	tick
+wordAt(self + field::Mob::moveControl)	2	MoveControl	tick
+wordAt(self + field::Mob::jumpControl)	1	JumpControl	tick
+part	63	Entity	moveTo
+navigation	7	PathNavigation	moveTo
+armor	12	AttributeInstance	removeModifier
+biome	9	Biome	getTemperature
+mcx::fromAddress<void>(state)	0	BlockState	getMaterial
+here	9	Biome	getTemperature
+mcx::fromAddress<void>(wordAt(data::global::Blocks_snow_layer))	79	Block	mayPlace
+mcx::fromAddress<void>(snowball + N)	1	Snowball	shoot
+container	2	SimpleContainer	addItem
+holder + wordAt(wordAt(holder + field::unclassified::offset_NxN) + N) + N	6	SimpleContainer	setItem
+wordAt(self + field::Villager::inventory)	2	SimpleContainer	addItem
+jump	3	AttributeInstance	setBaseValue
+armor	11	AttributeInstance	removeModifier
+newBase + N	1	SimpleContainer	getContainerSize
+oldBase + N	1	SimpleContainer	getContainerSize
+containerBase(previous) + N	1	SimpleContainer	getContainerSize
+containerBase(wordAt(slot)) + N	1	SimpleContainer	getContainerSize
+containerBase(previous) + N	3	SimpleContainer	getItem
+containerBase(holder) + N	3	SimpleContainer	getItem
+containerBase(second) + N	3	SimpleContainer	getItem
+attribute(data::global::Attributes_movement_speed)	3	AttributeInstance	setBaseValue
+attribute(data::global::Attributes_horse_jump_strength)	3	AttributeInstance	setBaseValue
+containerOf(wordAt(self + INVENTORY))	3	SimpleContainer	getItem
+attack	4	AttributeInstance	getValue
+food	50	Item	getHealAmount
+wordAt(self + field::Wolf::unknown_NxN)	0	PathNavigation	stop
+other + OWNER_BASE	2	TamableAnimal	getOwner
+child), slot::TamableAnimal::setOwnerUUID, mcx::vcallResultFirst<void*>(object(self + N	1	TamableAnimal	getOwnerUUID
+kitten	63	Entity	moveTo
+mcx::toAddress(animal) + OWNABLE	2	TamableAnimal	getOwner
+ownerOf(this, second)->object	11	Entity	getType
+parrot	188	Entity	getCustomName
+targetObject()	11	Entity	getType
+wordAt(fourth)	11	Entity	getType
+levelAddress	82	Level	getEntity
+wordAt(self + field::WitherBoss::bossEvent)	3	ServerBossEvent	setPercent
+worldAddress()	71	Level	explode
+worldAddress()	82	Level	getEntity
+thrown + N	1	Projectile	shoot
+mcx::fromAddress<void>(of->object)	11	Entity	getType
+mcx::fromAddress<void>(direct(out + N)->object)	11	Entity	getType
+mcx::fromAddress<void>(attacker(out + N)->object)	11	Entity	getType
+reinforcements	3	AttributeInstance	setBaseValue
+attribute	12	AttributeInstance	removeModifier
+reinforcements	4	AttributeInstance	getValue
+spawn	19	Entity	setPos
+spawn	422	Mob	finalizeSpawn
+zv	169	Entity	copyPosition
+zv	422	Mob	finalizeSpawn
+zv	452	ZombieVillager	setProfession
+zv	431	Mob	setNoAi
+oldVillager	433	Mob	isNoAi
+zv	427	Mob	setCanPickUpLoot
+oldVillager	426	Mob	canPickUpLoot
+oldVillager	189	Entity	hasCustomName
+oldVillager	188	Entity	getCustomName
+zv	187	Entity	setCustomName
+zv	190	Entity	setCustomNameVisible
+oldVillager	191	Entity	isCustomNameVisible
+drowned	169	Entity	copyPosition
+drowned	422	Mob	finalizeSpawn
+drowned	431	Mob	setNoAi
+drowned	427	Mob	setCanPickUpLoot
+drowned	451	Zombie	setCanBreakDoors
+wordAt(self + TRIDENT_GOAL)	5	Goal	stop
+trident + N	1	Projectile	shoot
+control	1	LookControl	tick
+static_cast<void*>(mcx::g_base + shot + N)	1	Projectile	shoot
+static_cast<void*>(mcx::g_base + arrow->object)	24	Entity	setSecondsOnFire
+damage	3	AttributeInstance	setBaseValue
+shot + N	1	Projectile	shoot
+causing(missile)->object	11	Entity	getType
+direct(shooter)->object	11	Entity	getType
+ride->object	11	Entity	getType
+mcx::fromAddress<void>(arrow->object)	11	Entity	getType
+static_cast<void*>(mcx::g_base + arrow->object)	11	Entity	getType
+maxHealth	3	AttributeInstance	setBaseValue
+data	67	LevelData	getDifficulty
+endermite	63	Entity	moveTo
+entity	449	AgableMob	setAge
+mcx::fromAddress<void>(it)	123	Entity	isOnFire
+spawner.get()	4	BaseSpawner	tick
+spawner.get()	7	BaseSpawner	save
+spawner.get()	6	BaseSpawner	load
+mcx::fromAddress<void>(commandBlockOf(this))	11	BaseCommandBlock	setLastOutput
+at(N)->object	11	Entity	getType
+registry	6	Registry	getKey
+stateBlock	9	Block	getMetaFromState
+levelVtableOwner	8	Level	getBlockState
+pushed	65	Entity	push
+container	1	Container	getContainerSize
+wordAt(F(N))	65	Entity	push
+saved	9	CompoundTag	isEmpty
+mcx::fromAddress<void>(breaker->object)	11	Entity	getType
+what	256	HangingEntity	dropItem
+material	3	Material	isSolid
+it	248	Mob	canBeLeashedTo
+it	249	Mob	setLeashedTo
+it	246	Mob	isLeashed
+it	247	Mob	getLeashHolder
+it	244	Mob	dropLeash
