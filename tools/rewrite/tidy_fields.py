@@ -83,6 +83,52 @@ def load_names():
     return names
 
 
+OPENERS = re.compile(r'\b(?:wordAt|word|doubleAt|floatWord|halfAt|object)\(|g_base\[|\bfromAddress<[^()]*?>\(')
+LITERAL = re.compile(r'\s*(0x[0-9A-Fa-f]+|\d+)\s*')
+OBJECT_OF = re.compile(r'^(\w+)(?:->|\.)object$')
+ENTITY_VARIABLES = re.compile(r'^(entity|target|living|mob|player|owner|victim|who|attacker|rider|vehicle|passenger|other|them|mount|horse|shooter|copy|again|killer|child|parent|mate|leader|master|thrower|boss|dragon|holder|source|me|mine|theirs)$')
+
+
+def accesses(text):
+    """every address computed as `<something> + <number>` inside a read or write of the game's memory: (where the access starts,
+    the base expression, the number's position, the number)"""
+    for m in OPENERS.finditer(text):
+        close = ']' if text[m.end() - 1] == '[' else ')'
+        depth, i = 1, m.end()
+        while i < len(text) and depth:
+            c = text[i]
+            if c in '([': depth += 1
+            elif c in ')]': depth -= 1
+            i += 1
+        arg = text[m.end():i - 1]
+        terms, depth, start = [], 0, 0
+        for k, c in enumerate(arg):
+            if c in '([': depth += 1
+            elif c in ')]': depth -= 1
+            elif c == '+' and depth == 0: terms.append((start, k)); start = k + 1
+        terms.append((start, len(arg)))
+        literals = [(a, b) for a, b in terms if LITERAL.fullmatch(arg[a:b])]
+        if len(literals) != 1 or len(terms) < 2: continue
+        a, b = literals[0]
+        piece = arg[a:b]
+        begin = m.end() + a + (len(piece) - len(piece.lstrip()))
+        base = ' + '.join(arg[x:y].strip() for x, y in terms if (x, y) != (a, b))
+        yield m.start(), base, begin, begin + len(piece.strip()), piece.strip()
+
+
+def classify(base, cls, bases):
+    """(chain of classes to look the offset up in, group for a name nobody has given, or None to leave it alone)"""
+    if re.fullmatch(r'sp|r1|mcx::abi::require\(\)\.r1\.u32', base): return None
+    if base in ('self', 'this', 'mcx::toAddress(this)') and cls: return chain_of(cls, bases), cls
+    if re.search(r'\bfield::\w+::level\b|^(?:level|world|lvl|level\(\)|level\.get\(\))$', base): return ['Level'], 'Level'
+    m = OBJECT_OF.match(base)
+    variable = m.group(1) if m else base
+    if (m or '->' not in base) and ENTITY_VARIABLES.match(variable):
+        if variable == 'player': return chain_of('Player', bases), 'Player'
+        return (chain_of(cls, bases) if cls else []) + ENTITY_CHAIN, 'Entity'
+    return False
+
+
 def main(dry=False):
     names = load_names()
     bases = hierarchy()
@@ -136,17 +182,14 @@ def main(dry=False):
                 cls = name
             return cls
         edits, found = [], 0
-        for m in ACCESS.finditer(text):
-            base, number = m.group(2), m.group(3)
+        for position, base, begin, end, number in accesses(text):
             offset = int(number, 0)
-            cls = enclosing(m.start())
-            if FRAME.match(base):
+            cls = enclosing(position)
+            kind = classify(base, cls, bases)
+            if kind is None:
                 skipped[base] += 1; continue
-            chain = None
-            if base == 'self' and cls: chain, fallback = chain_of(cls, bases), cls
-            elif LEVELISH.match(base): chain, fallback = ['Level'], 'Level'
-            elif ENTITYISH.match(base): chain, fallback = (chain_of(cls, bases) if cls else []) + ENTITY_CHAIN, 'Entity'
-            if chain is not None:
+            if kind:
+                chain, fallback = kind
                 hit = resolve(chain, offset)
                 group, name = hit if hit else (fallback, f'unknown_0x{offset:X}')
             else:
@@ -154,8 +197,7 @@ def main(dry=False):
                 for layout, (members, offsets) in LAYOUTS.items():
                     if base in members and offset in offsets: group, name = layout, offsets[offset]; break
             name = register(group, offset, name)
-            start = m.start(3)
-            edits.append((start, m.end(3), f'field::{group}::{name}')); found += 1
+            edits.append((begin, end, f'field::{group}::{name}')); found += 1
         if found:
             plan[path] = apply_edits(text, edits); total += found
     if renames:

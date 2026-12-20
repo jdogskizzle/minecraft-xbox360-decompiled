@@ -35,6 +35,13 @@ MASKS = [('0x0C000000', 'living'), ('0x0C800000', 'player'), ('0x0D000000', 'mob
 NUMBERS = [
     ('0.01745329238474369f', 'degreesToRadians', 'float'),
     ('2147483648.0', 'int32Limit', 'double'),
+    ('57.29577791868204', 'degreesPerRadian', 'double'),
+    ('0.017453293005625408', 'radiansPerDegree', 'double'),
+    ('0.00392156862745098', 'oneOver255', 'double'),
+    ('0.010000000000000002', 'hundredth', 'double'),
+    ('0.011111111111111112', 'oneOver90', 'double'),
+    ('0.3333333333333333', 'third', 'double'),
+    ('3.333333333333333', 'threeAndAThird', 'double'),
 ]
 
 

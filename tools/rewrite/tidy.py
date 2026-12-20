@@ -17,17 +17,27 @@ from tidy_addresses import sources, GAME
 RULES = [
     ('function address', re.compile(r'mcx::Function<\s*0x[0-9A-Fa-f]{8}')),
     ('virtual slot number', re.compile(r'vcall(?:ResultFirst)?<[^<>]*(?:<[^<>]*>[^<>]*)*>\(\s*[^,()]*(?:\([^()]*\))?[^,()]*,\s*\d+\b')),
-    ('field offset', re.compile(r'(?:wordAt|word|doubleAt|floatWord|halfAt)\(\s*(?!sp\b|r1\b)[A-Za-z_]\w*(?:\(\))?\s*\+\s*(?:0x[0-9A-Fa-f]+|\d+)\s*\)|g_base\[\s*(?!sp\b|r1\b)[A-Za-z_]\w*\s*\+\s*\d+\s*\]')),
     ('data address', re.compile(r'(?<![\w])0x82[0-9A-Fa-f]{6}(?![\w])')),
+    ('allocation size', re.compile(r'\ballocate\(\d+\)')),
+    ('frame size', re.compile(r'StackSpace space\(\d+\)')),
+    ('long float', re.compile(r'(?<![\w.])\d+\.\d{12,}f?(?![\w.])')),
     ('stack place', re.compile(r'\bF\(\d+\)|\bsp \+ \d+\b')),
     ('entity kind mask', re.compile(r'(?<![\w.])0x0[CD]8?0000[0-9]?(?:ULL)?(?![\w])')),
 ]
 
 
 def scan():
+    import tidy_fields
+    from decomp import hierarchy
+    bases = hierarchy()
     found = []
     for path in sources():
         if not path.endswith('.cpp'): continue
+        text = open(path, errors='replace').read()
+        for position, base, begin, end, number in tidy_fields.accesses(text):
+            if tidy_fields.classify(base, None, bases) is not None or base in ('self', 'this', 'mcx::toAddress(this)'):
+                line = text.count('\n', 0, begin) + 1
+                found.append(('field offset', path, line, text.splitlines()[line - 1].strip()))
         for number, line in enumerate(open(path, errors='replace'), 1):
             for what, pattern in RULES:
                 if pattern.search(line): found.append((what, path, number, line.strip()))
@@ -36,8 +46,8 @@ def scan():
 
 def main():
     if '--check' not in sys.argv:
-        import tidy_addresses, tidy_slots, tidy_fields, tidy_constants, tidy_frame
-        for module in (tidy_addresses, tidy_slots, tidy_fields, tidy_constants, tidy_frame): module.main()
+        import tidy_addresses, tidy_slots, tidy_fields, tidy_constants, tidy_frame, tidy_numbers
+        for module in (tidy_addresses, tidy_slots, tidy_fields, tidy_constants, tidy_frame, tidy_numbers): module.main()
     found = scan()
     for what, path, number, line in found[:40]:
         print(f'{os.path.relpath(path, GAME)}:{number}: bare {what}: {line[:110]}')
