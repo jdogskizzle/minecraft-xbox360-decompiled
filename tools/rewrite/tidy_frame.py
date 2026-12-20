@@ -21,8 +21,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'analysis')); sys.path.insert(0, HERE)
 from tidy_addresses import sources, GAME
 
-SP_DECL = re.compile(r'^(\s*)uint32_t sp = mcx::toAddress\(space\.get\(\)\);\s*$')
-PLACE = re.compile(r'\bF\((\d+)\)|\bsp \+ (\d+)\b')
+SP_DECL = re.compile(r'^(\s*)(?:uint32_t (\w+) = mcx::toAddress\(space\.get\(\)\);|auto F = \[&\]\(uint32_t offset\) \{ return (\w+) \+ offset - 80; \};)\s*$')
+PLACE = re.compile(r'\bF\((\d+)\)|\bsp \+ (\d+)\b')      # `sp` is the usual name of the frame's base; another name is taken from the declaration
 FUNCTION_START = re.compile(r'^[A-Za-z_][^\n]*\)\s*(?:const\s*)?\{\s*$')
 ROLE_BY_CALLEE = [
     ('text', re.compile(r'(?i)string|wide|text|tidy|assign|key|name')),
@@ -69,8 +69,12 @@ def functions(lines):
 
 def process(lines, first, last):
     body = lines[first:last + 1]
-    decl = next((k for k, l in enumerate(body) if SP_DECL.match(l)), None)
+    decl = next((k for k, l in enumerate(body) if SP_DECL.match(l) and 'space.get()' in l), None)
+    if decl is None: decl = next((k for k, l in enumerate(body) if SP_DECL.match(l)), None)
     if decl is None: return None
+    m0 = SP_DECL.match(body[decl])
+    base_name = m0.group(2) or m0.group(3)
+    PLACE = re.compile(r'\bF\((\d+)\)|\b%s \+ (\d+)\b' % re.escape(base_name))
     places = {}                                     # offset from sp -> {role: votes}
     for k, line in enumerate(body):
         for m in PLACE.finditer(line):
@@ -107,7 +111,7 @@ def process(lines, first, last):
         if re.search(r'\b%s\b' % re.escape(name), text): return None
     def replace(m):
         offset = int(m.group(1)) - 80 if m.group(1) else int(m.group(2))
-        return f'sp + {flat[offset]}'
+        return f'{base_name} + {flat[offset]}'
     out = []
     for k, line in enumerate(body):
         out.append(PLACE.sub(replace, line))
@@ -118,11 +122,47 @@ def process(lines, first, last):
     return out, len(flat)
 
 
+STACK_ARGUMENT_HEADER = '''// Where a call puts the arguments that do not fit in registers.
+//
+// The game's calling convention passes the first eight whole-number arguments in registers; the ninth and later go in the
+// caller's stack, each in an eight-byte word starting 80 bytes above the stack pointer (the caller's frame). A one-byte
+// argument is the last byte of its word (the machine is big-endian), which is why the first boolean sits at 87.
+// Written by tools/rewrite/tidy_frame.py.
+#pragma once
+#include <cstdint>
+
+namespace game::stack_argument {
+constexpr uint32_t ninthByte = 87;
+constexpr uint32_t tenthByte = 95;
+constexpr uint32_t eleventhByte = 103;
+constexpr uint32_t twelfthByte = 111;
+}  // namespace game::stack_argument
+
+namespace stack_argument = game::stack_argument;
+'''
+STACK_BYTES = {'87': 'ninthByte', '95': 'tenthByte', '103': 'eleventhByte', '111': 'twelfthByte'}
+STACK_BYTE = re.compile(r'mcx::g_base\[(\w+) \+ (87|95|103|111)\]')
+
+
+def write_stack_header():
+    path = os.path.join(GAME, 'headers', 'common', 'StackArguments.h')
+    if not os.path.exists(path): open(path, 'w').write(STACK_ARGUMENT_HEADER)
+    game_h = os.path.join(GAME, 'headers', 'game.h')
+    text = open(game_h).read()
+    include = '#include "common/StackArguments.h"\n'
+    if include not in text:
+        open(game_h, 'w').write(text.replace('#include "common/GameData.h"\n', '#include "common/GameData.h"\n' + include, 1))
+
+
 def main(dry=False):
+    write_stack_header()
     total = changed = skipped = 0
     for path in sources():
         if not path.endswith('.cpp'): continue
-        lines = open(path, errors='replace').read().split('\n')
+        text_now = open(path, errors='replace').read()
+        replaced = STACK_BYTE.sub(lambda m: f'mcx::g_base[{m.group(1)} + stack_argument::{STACK_BYTES[m.group(2)]}]', text_now)
+        if replaced != text_now and not dry: open(path, 'w').write(replaced)
+        lines = replaced.split('\n')
         out, cursor, touched = [], 0, False
         for first, last in functions(lines):
             result = process(lines, first, last)

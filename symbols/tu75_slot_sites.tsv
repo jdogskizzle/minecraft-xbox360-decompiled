@@ -357,3 +357,116 @@ it	249	Mob	setLeashedTo
 it	246	Mob	isLeashed
 it	247	Mob	getLeashHolder
 it	244	Mob	dropLeash
+source	0	DamageSource	scalarDeletingDestructor
+this	12	AttributeInstance	removeModifier
+this	1	AttributeMap	getInstanceByName
+this	2	AttributeInstance	getBaseValue
+team	8	Team	getDeathMessageVisibility
+previous	1	SharedPtrControlBlock	destroy
+this	4	PlayerTeam	canSeeFriendlyInvisibles
+old	1	SharedPtrControlBlock	destroy
+wordAt(mcx::toAddress(copy))	326	LivingEntity	getMainHandItem
+address + N	5	DataOutput	writeByte
+type	11	MobEffect	addAttributeModifiers
+type	10	MobEffect	removeAttributeModifiers
+count	1	SharedPtrControlBlock	destroy
+mcx::vcall<uintN_t>(object(state), slot::BlockState::getBlockState)	140	Block	getSoundType
+this	231	Entity	isFlying
+wordAt(mcx::toAddress(b))	15	Container	getFieldCount
+menu	1	MenuProvider	getGuiID
+subObject() + N	3	CommandSource	getDisplayName
+wing	20	Entity	tick
+wordAt(self + field::BaseMobSpawner::nextSpawnData)	0	SpawnData	scalarDeletingDestructor
+data	7	Tag	copy
+spawned	422	Mob	finalizeSpawn
+wordAt(mcx::toAddress(copy))	3	Entity	getDisplayName
+wordAt(arg)	292	LivingEntity	getHealth
+iterator	0	Iterator	scalarDeletingDestructor
+hanging->object	258	HangingEntity	getPos
+mcx::fromAddress<void>(base - PROJECTILE_BASE)	16	Entity	remove
+wordAt(arg)	217	Entity	getRootVehicle
+pinned	220	Entity	hasIndirectPassenger
+weak	1	SharedPtrControlBlock	destroy
+state	74	Block	getExplosionResistance
+pinned	104	Entity	stopRiding
+copy->object	413	Player	isLocalPlayer
+wordAt(F(N))	107	Entity	removePassenger
+wordAt(out)	124	Entity	isPassenger
+wordAt(out)	222	Entity	getVehicle
+objectN	222	Entity	getVehicle
+vehicleObject	106	Entity	addPassenger
+entry	5	Tag	destructor
+passengers), slot::Tag::isEmpty) & NxFF) mcx::vcall<void>(object(passengers	5	Tag	destructor
+copy->object	348	LivingEntity	isSleeping
+this	496	Entity	isPassenger
+cloud	19	Entity	setPos
+held	41	Item	getLayerIcon
+this	433	Player	isSpectator
+wordAt(wordAt(list) + i * N)	124	Entity	isPassenger
+pinnedEntity	66	Entity	push
+credit	72	Entity	awardKillScore
+copy->object	456	TamableAnimal	isTame
+wordAt(self + field::LivingEntity::lastDamageSource)	0	DamageSource	scalarDeletingDestructor
+arrow->object	16	Entity	remove
+this	409	Player	disableShield
+myTeam	5	Team	isAllowFriendlyFire
+viewer->object	433	Player	isSpectator
+viewer->object	143	Entity	getTeam
+wordAt(self + field::Player::inventoryMenu)	18	AbstractContainerMenu	removed
+held	40	Item	hasMultipleSpriteLayers
+heldN	41	Item	getLayerIcon
+wordAt(level + field::Level::dimension)	16	Dimension	getSpawnPos
+menu	2	MenuProvider	getDisplayName
+camera	433	Player	isSpectator
+offersObject	1	Container	getContainerSize
+lockable	3	LockableContainer	isLocked
+lockable	5	LockableContainer	getLockCode
+wordAt(level + field::Level::dimension)	23	Dimension	getType
+copiedObject	397	Player	canHarmPlayer
+temp->object	265	Minecart	getMinecartType
+data	62	LevelData	areCommandsAllowed
+mode	4	GameMode	setGameMode
+below	46	BlockState	getBlockState
+upper	46	BlockState	getBlockState
+boatObject	210	Entity	getControllingPassenger
+info	1	MenuProvider	getGuiID
+blockN	32	BlockState	getCollisionBoundingBox
+blockOver	32	BlockState	getCollisionBoundingBox
+registry()	35	Registry	getStat
+wordAt(F(N))	326	LivingEntity	getMainHandItem
+inventory	329	LivingEntity	setItemInHand
+this	402	Mob	getDropItem
+wordAt(holder)	181	Entity	getStringUUID
+wordAt(shared)	258	HangingEntity	getPos
+wordAt(holder)	16	Entity	remove
+body	20	Entity	tick
+wordAt(self + field::EnderDragon::head)	20	Entity	tick
+wordAt(self + field::EnderDragon::body)	20	Entity	tick
+partPointer	20	Entity	tick
+mcx::toAddress(source)	1	DamageSource	getDirectEntity
+playerObject	402	Player	openTrading
+SharedPtr::copy(copy, moved)->object	227	Entity	setDespawnProtected
+material	1	Material	isLiquid
+aboveState	46	BlockState	getBlockState
+llama	39	Entity	playSound
+wordAt(wordAt(iterator) + N)	68	Entity	hurt
+sit	0	SitGoal	scalarDeletingDestructor
+wolf	456	TamableAnimal	isTame
+wolf	459	TamableAnimal	isSitting
+cat	456	TamableAnimal	isTame
+mcx::vcall<uintN_t>(level.get(), slot::LevelSource::getBlockState, uintN_t(wordAt(self + JUKEBOX)))	46	BlockState	getBlockState
+copy->object	325	LivingEntity	getMobType
+wordAt(sp + N)	149	Entity	getPosition
+spawn	394	Mob	setTarget
+restrict_	7	Goal	setFlags
+thorns	0	DamageSource	scalarDeletingDestructor
+illager	267	LivingEntity	getRandom
+illager	39	Entity	playSound
+levelDataOf(level.get())	56	LevelData	getGeneratorType
+mcx::fromAddress<void>(held->object)	0	BlockEntity	getType
+game	23	Dimension	getType
+state	32	BlockState	getCollisionBoundingBox
+wordAt(self + TILE_BLOCK)	97	Block	entityInside
+wordAt(self + OWNER)	87	Entity	isAlive
+wordAt(hit + field::unclassified::offset_NxN)	87	Entity	isAlive
+sourceAddress	0	DamageSource	scalarDeletingDestructor
