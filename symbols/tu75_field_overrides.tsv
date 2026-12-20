@@ -1,0 +1,16 @@
+# Field names worked out by hand while rewriting (class, offset, name). Read by tools/rewrite/tidy_fields.py after
+# tu75_fields.tsv; each line was checked against how the rewritten method uses the field. Add a line to rename
+# every use of a field at once.
+BaseMobSpawner	0x8	spawnDelay
+BaseMobSpawner	0xC	spawnPotentialsBegin
+BaseMobSpawner	0x10	spawnPotentialsEnd
+BaseMobSpawner	0x1C	nextSpawnData
+BaseMobSpawner	0x20	spin
+BaseMobSpawner	0x28	oSpin
+BaseMobSpawner	0x30	minSpawnDelay
+BaseMobSpawner	0x34	maxSpawnDelay
+BaseMobSpawner	0x38	spawnCount
+BaseMobSpawner	0x44	maxNearbyEntities
+BaseMobSpawner	0x48	requiredPlayerRange
+BaseMobSpawner	0x4C	spawnRange
+PlayerChunkMap	0x7C	viewRadius

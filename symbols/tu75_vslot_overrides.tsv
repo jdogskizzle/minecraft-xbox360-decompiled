@@ -1,0 +1,12 @@
+# Virtual slot names worked out by hand while rewriting (class, slot, name). Read by tools/rewrite/tidy_slots.py after
+# tu75_vslots.tsv; each was checked against how the rewritten code uses the slot.
+BaseMobSpawner	3	isNearPlayer
+BaseMobSpawner	4	tick
+BaseMobSpawner	5	delay
+BaseMobSpawner	6	load
+BaseMobSpawner	7	save
+BaseMobSpawner	9	onEventTriggered
+BaseMobSpawner	10	setNextSpawnData
+BaseMobSpawner	11	broadcastEvent
+BaseMobSpawner	12	getLevel
+BaseMobSpawner	13	getPos

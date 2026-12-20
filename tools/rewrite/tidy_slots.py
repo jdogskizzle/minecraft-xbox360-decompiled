@@ -21,7 +21,41 @@ HEADER = os.path.join(GAME, 'headers', 'common', 'VirtualSlots.h')
 SITE = re.compile(r'(?:mcx::)?vcall(?:ResultFirst)?<[^<>]*(?:<[^<>]*>[^<>]*)*>\(')
 FUNCTION_START = re.compile(r'^[A-Za-z_][\w:<>\*&, ]*?\b(\w+)::(\w+)\(')
 ENTITY_FIRST = ['Entity', 'LivingEntity', 'Mob', 'Player', 'Animal', 'Monster']
-RECEIVER_CLASS = [(re.compile(r'\b(level|world|level\(\))\b'), 'Level')]
+# what an object is, from what the call names it. Anything not listed is not guessed: its slot stays `unnamed`.
+RECEIVER_CLASS = [
+    (re.compile(r'^(level|world|levelObject|lvl)$|field::\w+::level\b'), 'Level'),
+    (re.compile(r'^(state|blockState|oldState|newState)$'), 'BlockState'),
+    (re.compile(r'^(source|damageSource)$'), 'DamageSource'),
+    (re.compile(r'^(block|blockObject)$'), 'Block'),
+    (re.compile(r'^(attribute|attributes|instance|speed)$'), 'Attribute'),
+    (re.compile(r'^(inventory|inventoryOf\(.*\))$'), 'Inventory'),
+    (re.compile(r'^(item|stack|itemStack)$'), 'Item'),
+]
+ENTITYISH = re.compile(r'^(entity|who|them|victim|target|vehicle|child|passenger|living|killer|owner|attacker|rider|other|player|mine|theirs|me|mob|'
+                       r'zombie|skeleton|pigman|cow|pig|again|parent|mate|leader|master|shooter|thrower|boss|dragon|horse|animal|villager|'
+                       r'holder|monster|creature|mount|shooter|self)$')
+
+
+def apply_edits(text, edits):
+    """replace each (start, end) span, whatever order they were found in (calls nest, so an outer call is found first)"""
+    out, last = [], 0
+    for start, end, new in sorted(edits):
+        out.append(text[last:start]); out.append(new); last = end
+    out.append(text[last:])
+    return ''.join(out)
+
+
+def declared_slots(table):
+    """names this source gave virtual methods in its own class declarations (`void tick();   // slot 4`), for slots the table leaves out"""
+    for root, _, files in os.walk(os.path.join(GAME, 'headers')):
+        for f in files:
+            if not f.endswith(('.h',)): continue
+            cls = None
+            for line in open(os.path.join(root, f), errors='replace'):
+                m = re.match(r'class\s+(\w+)', line)
+                if m: cls = m.group(1)
+                m = re.match(r'\s*[\w:<>\*& ]+?\b(\w+)\([^;]*\);\s*//\s*slot (\d+)\b', line)
+                if m and cls and not m.group(1).startswith('vfunc_'): table[cls].setdefault(int(m.group(2)), m.group(1))
 
 
 def load_table():
@@ -30,6 +64,12 @@ def load_table():
         if line.startswith('#') or line.startswith('class\t'): continue
         p = line.rstrip('\n').split('\t')
         if len(p) >= 3 and p[1].isdigit(): table[p[0]][int(p[1])] = p[2]
+    overrides = os.path.join(ROOT, 'symbols', 'tu75_vslot_overrides.tsv')
+    if os.path.exists(overrides):
+        for line in open(overrides):
+            p = line.rstrip('\n').split('\t')
+            if len(p) >= 3 and p[1].isdigit(): table[p[0]][int(p[1])] = p[2]
+    declared_slots(table)
     return table
 
 
@@ -65,6 +105,13 @@ def main(dry=False):
         for n, name in slots.items(): owners[n][name].add(cls)
     chosen = {}          # (group, number) -> name
     taken = collections.defaultdict(dict)
+    if os.path.exists(HEADER):          # names given by earlier runs stay as they are
+        group = None
+        for line in open(HEADER):
+            m = re.match(r'namespace (\w+) \{', line)
+            if m: group = m.group(1)
+            m = re.match(r'constexpr int (\w+) = (\d+);', line)
+            if m and group: chosen[(group, int(m.group(2)))] = m.group(1); taken[group][m.group(1)] = int(m.group(2))
     def name_for(cls_chain, number, receiver):
         for cls in cls_chain:
             if number in table.get(cls, {}):
@@ -90,7 +137,7 @@ def main(dry=False):
                 if start > pos: break
                 cls = name
             return cls
-        out, last, found = [], 0, 0
+        edits, found = [], 0
         for m in SITE.finditer(text):
             receiver, end = split_arguments(text, m.end())
             if end >= len(text) or text[end] != ',': continue
@@ -99,28 +146,28 @@ def main(dry=False):
             number = int(m2.group(1))
             cls = enclosing(m.start())
             r = receiver.strip()
-            if r == 'this' and cls:
-                chain = chain_of(cls, bases)
+            root = r
+            while True:
+                inner = re.sub(r'^(?:mcx::)?(?:object|fromAddress<\w+>)\((.*)\)$', r'\1', root)
+                inner = re.sub(r'(->object|\.get\(\)|\(\))$', '', inner)
+                if inner == root: break
+                root = inner
+            if r == 'this' and cls: chain = chain_of(cls, bases)
+            elif root == 'self' and cls: chain = chain_of(cls, bases)
             else:
                 chain = []
                 for pattern, owner in RECEIVER_CLASS:
-                    if pattern.search(r): chain.append(owner)
-                if cls: chain += chain_of(cls, bases)[::-1][:0]
-                chain += ENTITY_FIRST
-                if cls: chain += chain_of(cls, bases)
-            hit = name_for(chain, number, r)
-            if hit is None:
-                names = owners.get(number, {})
-                if len(names) == 1:
-                    name = next(iter(names)); hit = (sorted(names[name])[0], name)
+                    if pattern.search(root): chain += chain_of(owner, bases)
+                if not chain and ENTITYISH.match(root): chain = (chain_of(cls, bases) if cls else []) + ENTITY_FIRST
+            hit = name_for(chain, number, r) if chain else None
             if hit is None: group, name = 'unnamed', f'slot{number}'
             else: group, name = hit[0], hit[1]
             name = register(group, number, name)
             start = end + 1 + m2.start(1)
-            out.append(text[last:start]); out.append(f'slot::{group}::{name}'); last = start + len(m2.group(1))
+            edits.append((start, start + len(m2.group(1)), f'slot::{group}::{name}'))
             found += 1
         if found:
-            out.append(text[last:]); plan[path] = ''.join(out); total += found
+            plan[path] = apply_edits(text, edits); total += found
     lines = ['// The numbers of the game\'s virtual functions (the position in an object\'s table of them), by name.',
              '//',
              '// Generated by tools/rewrite/tidy_slots.py from symbols/tu75_vslots.tsv. `mcx::vcall<bool>(this, slot::Entity::hurt, ...)`',

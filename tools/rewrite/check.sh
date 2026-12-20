@@ -8,6 +8,8 @@
 set -u
 cd "$(dirname "$0")/../.."
 runs=600
+# the source keeps no bare numbers: name any the generators or a spec left (tools/rewrite/tidy.py), and stop if some remain
+python3 -I tools/rewrite/tidy.py || { echo "BUILD FAILED: bare numbers (see above)"; exit 1; }
 [[ $1 =~ ^[0-9]+$ ]] && { runs=$1; shift; }
 if [[ -n ${MCX_CHECK_FULL:-} ]]; then
     out=$(bash tools/recomp/build_runtime.sh 2>&1) || true

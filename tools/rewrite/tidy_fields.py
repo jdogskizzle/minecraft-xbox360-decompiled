@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Step 3 of the cleanup: no bare field offsets in the rewritten source.
+
+    tidy_fields.py [--dry]
+
+`wordAt(self + 248)` becomes `wordAt(self + field::Entity::level)`. The name of a field comes from, in order:
+symbols/tu75_field_overrides.tsv (names worked out by hand), symbols/tu75_fields.tsv (names read from the save and
+load routines), and the members the class headers already declare at known offsets (`// +0x118`). A field nobody has
+named yet becomes `unknown_0x390` in the class that uses it, so it is still one searchable name, and naming it in
+the override table renames every use at once.
+
+`self` is the object the method belongs to, so its offsets are looked up in that class and its bases. Other
+receivers are handled when their name says what they are (an entity, a level); a stack frame (`sp`) and plain
+buffers are left alone. The offsets are written to work/game/headers/common/FieldOffsets.h; run again after adding code."""
+import collections, os, re, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..', 'analysis')); sys.path.insert(0, HERE)
+from decomp import ROOT, hierarchy
+from tidy_addresses import identifier, sources, GAME
+from tidy_slots import chain_of, apply_edits
+
+HEADER = os.path.join(GAME, 'headers', 'common', 'FieldOffsets.h')
+ACCESS = re.compile(r'((?:wordAt|word|doubleAt|floatWord|halfAt)\(|g_base\[|be<\w+>>\()\s*\(?\s*([A-Za-z_]\w*(?:\(\))?)\s*\+\s*(0x[0-9A-Fa-f]+|\d+)(?=\s*[\)\]])')
+ENTITYISH = re.compile(r'^(entity|target|living|mob|player|owner|victim|source|who|them|other|attacker|rider|vehicle|passenger|mine|theirs|me)$')
+LEVELISH = re.compile(r'^(level|world|level\(\)|lvl)$')
+ENTITY_CHAIN = ['Entity', 'LivingEntity', 'Mob', 'Player']
+# The layouts of the library types the game's code builds objects from. A receiver is taken for one of them
+# when its name says so; any other receiver's offsets go to the group `unclassified`.
+LAYOUTS = {
+    'Vector': ({'list', 'vec', 'vector', 'entries', 'items', 'players', 'passengers', 'found', 'pending'},
+               {0: 'begin', 4: 'end', 8: 'capacityEnd', 12: 'allocator'}),
+    'SharedPtr': ({'arg', 'pair', 'owner'}, {0: 'object', 4: 'count'}),
+    'WString': ({'text', 'name', 'key', 'string'}, {0: 'data', 16: 'length', 20: 'capacity'}),
+    'Box': ({'box', 'bounds'}, {0: 'minX', 8: 'minY', 16: 'minZ', 24: 'maxX', 32: 'maxY', 40: 'maxZ'}),
+}
+FRAME = re.compile(r'^(sp|r1)$')
+FUNCTION = re.compile(r'(?m)^[A-Za-z_][\w:<>\*&, ]*?\b(\w+)::\w+\([^;{]*\)?[^;{]*\{?\s*$')
+SIZES = {'double': 8, 'uint64_t': 8, 'float': 4, 'uint32_t': 4, 'int32_t': 4, 'uint16_t': 2, 'int16_t': 2, 'uint8_t': 1, 'int8_t': 1, 'bool': 1}
+
+
+def declared_members():
+    """(class, offset) -> name from `type a, b;   // +0xOFF` lines in the class headers"""
+    found = {}
+    for root, _, files in os.walk(os.path.join(GAME, 'headers')):
+        for f in files:
+            if not f.endswith('.h'): continue
+            cls = None
+            for line in open(os.path.join(root, f), errors='replace'):
+                m = re.match(r'class\s+(\w+)', line)
+                if m: cls = m.group(1)
+                m = re.match(r'\s*(?:mcx::)?(?:be<(\w+)>|ptr32<\w+>|(\w+))\s+([\w, ]+);\s*//\s*\+0x([0-9A-Fa-f]+)', line)
+                if m and cls:
+                    kind = m.group(1) or m.group(2) or 'uint32_t'
+                    size = SIZES.get(kind, 4)
+                    offset = int(m.group(4), 16)
+                    for name in [n.strip() for n in m.group(3).split(',') if n.strip()]:
+                        found[(cls, offset)] = name; offset += size
+    return found
+
+
+def load_names():
+    names = {}
+    for path in ('tu75_fields.tsv', 'tu75_field_overrides.tsv'):
+        full = os.path.join(ROOT, 'symbols', path)
+        if not os.path.exists(full): continue
+        for line in open(full):
+            if line.startswith('#') or not line.strip(): continue
+            p = line.rstrip('\n').split('\t')
+            if len(p) >= 3: names[(p[0], int(p[1], 0))] = p[2]
+    for key, name in declared_members().items(): names.setdefault(key, name)
+    return names
+
+
+def main(dry=False):
+    names = load_names()
+    bases = hierarchy()
+    by_offset = collections.defaultdict(dict)
+    for (cls, offset), name in names.items(): by_offset[offset][cls] = name
+    chosen = {}      # (group, offset) -> name
+    taken = collections.defaultdict(dict)
+    if os.path.exists(HEADER):          # names given by earlier runs stay as they are
+        group = None
+        for line in open(HEADER):
+            m = re.match(r'namespace (\w+) \{', line)
+            if m: group = m.group(1)
+            m = re.match(r'constexpr uint32_t (\w+) = 0x([0-9A-F]+);', line)
+            if m and group: chosen[(group, int(m.group(2), 16))] = m.group(1); taken[group][m.group(1)] = int(m.group(2), 16)
+    def register(group, offset, name):
+        key = (group, offset)
+        if key in chosen: return chosen[key]
+        name = identifier(name)
+        if name in taken[group] and taken[group][name] != offset: name = f'{name}_0x{offset:X}'
+        taken[group][name] = offset; chosen[key] = name
+        return name
+    def resolve(chain, offset):
+        for cls in chain:
+            if (cls, offset) in names: return cls, names[(cls, offset)]
+        return None
+    plan, total, skipped = {}, 0, collections.Counter()
+    for path in sources():
+        if not path.endswith('.cpp'): continue
+        text = open(path, errors='replace').read()
+        marks = [(m.start(), m.group(1)) for m in FUNCTION.finditer(text)]
+        def enclosing(pos):
+            cls = None
+            for start, name in marks:
+                if start > pos: break
+                cls = name
+            return cls
+        edits, found = [], 0
+        for m in ACCESS.finditer(text):
+            base, number = m.group(2), m.group(3)
+            offset = int(number, 0)
+            cls = enclosing(m.start())
+            if FRAME.match(base):
+                skipped[base] += 1; continue
+            chain = None
+            if base == 'self' and cls: chain, fallback = chain_of(cls, bases), cls
+            elif LEVELISH.match(base): chain, fallback = ['Level'], 'Level'
+            elif ENTITYISH.match(base): chain, fallback = (chain_of(cls, bases) if cls else []) + ENTITY_CHAIN, 'Entity'
+            if chain is not None:
+                hit = resolve(chain, offset)
+                group, name = hit if hit else (fallback, f'unknown_0x{offset:X}')
+            else:
+                group, name = 'unclassified', f'offset_0x{offset:X}'
+                for layout, (members, offsets) in LAYOUTS.items():
+                    if base in members and offset in offsets: group, name = layout, offsets[offset]; break
+            name = register(group, offset, name)
+            start = m.start(3)
+            edits.append((start, m.end(3), f'field::{group}::{name}')); found += 1
+        if found:
+            plan[path] = apply_edits(text, edits); total += found
+    lines = ['// Where each field of the game\'s objects sits, by name (the distance from the start of the object, in bytes).',
+             '//',
+             '// Generated by tools/rewrite/tidy_fields.py. `wordAt(self + field::Entity::level)` reads the level pointer of the',
+             '// entity `self`. Names come from the decompiled program (symbols/tu75_fields.tsv), from the members the class headers',
+             '// declare, and from hand-made names in symbols/tu75_field_overrides.tsv; `unknown_0x..` is a field nobody has named yet.',
+             '#pragma once',
+             '#include <cstdint>',
+             '', 'namespace game::field {']
+    groups = collections.defaultdict(list)
+    for (group, offset), name in chosen.items(): groups[group].append((offset, name))
+    unknown = sum(1 for (_, o), n in chosen.items() if n.startswith('unknown_'))
+    for group in sorted(groups):
+        lines.append(f'namespace {group} {{')
+        for offset, name in sorted(groups[group]): lines.append(f'constexpr uint32_t {name} = 0x{offset:X};')
+        lines.append('}')
+    lines += ['}  // namespace game::field', '', 'namespace field = game::field;', '']
+    summary = f'{total} offsets named in {len(plan)} files; {len(chosen)} names ({unknown} still unknown); left alone: {sum(skipped.values())} sites on {len(skipped)} other receivers'
+    if dry:
+        print(summary); print(skipped.most_common(10)); return
+    open(HEADER, 'w').write('\n'.join(lines))
+    for path, text in plan.items(): open(path, 'w').write(text)
+    game_h = os.path.join(GAME, 'headers', 'game.h')
+    text = open(game_h).read()
+    include = '#include "common/FieldOffsets.h"\n'
+    if include not in text:
+        open(game_h, 'w').write(text.replace('#include "common/VirtualSlots.h"\n', '#include "common/VirtualSlots.h"\n' + include, 1))
+    print(summary)
+
+
+if __name__ == '__main__':
+    main('--dry' in sys.argv)
