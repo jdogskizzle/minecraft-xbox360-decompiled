@@ -417,9 +417,34 @@ def apply_choice():
     print(f'{accepted} names added to symbols/tu75_field_overrides.tsv, {rejected} answers not used')
 
 
+def promote():
+    """A field that two or more subclasses name the same at the same offset, below the end of the base class's own fields, is the
+    base class's field: record it for the base (Entity ends near 0x2C0, LivingEntity near 0x5F8)."""
+    overrides = os.path.join(ROOT, 'symbols', 'tu75_field_overrides.tsv')
+    bases = hierarchy()
+    names = tidy_fields.load_names()
+    votes = collections.defaultdict(set)
+    for (cls, offset), name in names.items(): votes[(offset, name)].add(cls)
+    added = 0
+    with open(overrides, 'a') as out:
+        for (offset, name), classes in sorted(votes.items()):
+            if len(classes) < 2: continue
+            for base, limit in (('Entity', 0x2C0), ('LivingEntity', 0x5F8)):
+                family = [c for c in classes if base in chain_of(c, bases) and c != base]
+                if len(family) < 2 or offset >= limit or (base == 'LivingEntity' and offset < 0x2C0): continue
+                if (base, offset) in names: continue
+                related = chain_of(base, bases)
+                if any(names.get((c, o)) == name and o != offset for c in related for o in range(0, 0x1000, 1) if (c, o) in names): continue
+                out.write(f'{base}\t0x{offset:X}\t{name}\n'); names[(base, offset)] = name; added += 1
+                break
+    print(f'{added} names promoted to their base class')
+
+
 if __name__ == '__main__':
     args = sys.argv[1:]
-    if args[:1] == ['make-choice']:
+    if args[:1] == ['promote']:
+        promote()
+    elif args[:1] == ['make-choice']:
         make_choice(int(args[args.index('--size') + 1]) if '--size' in args else 8, (args[args.index('--variant') + 1] if '--variant' in args else 'A'))
     elif args[:1] == ['apply-choice']:
         apply_choice()

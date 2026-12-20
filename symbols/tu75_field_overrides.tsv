@@ -50,7 +50,6 @@ ModifiableAttributeInstance	0xC8	dirty
 MultiplayerLocalPlayer	0xA14	waterVisionTime
 Player	0x6BC	isSleeping
 Player	0x6C0	bedPos
-Player	0x6F4	experienceProgress
 Player	0x71C	experienceLevel
 Player	0x7D0	teamId
 Player	0x818	isSpectator
@@ -591,3 +590,18 @@ WitherBoss	0x7E4	headSpinAngle
 WitherBoss	0x7F0	idleHeadUpdates1
 WitherBoss	0x7F4	idleHeadUpdates2
 Zombie	0x190	entityFlagBits
+Entity	0x100	startX
+Entity	0x108	startY
+Entity	0x110	startZ
+Entity	0x150	yRotO
+Entity	0x190	entityFlagBits
+Entity	0x234	changingDimensionDelay
+LivingEntity	0x4A8	jumping
+Player	0x720	experienceProgress
+Entity	0x100	xo
+Entity	0x108	yo
+Entity	0x110	zo
+Entity	0x150	yRotO
+Entity	0x154	xRotO
+Entity	0x1D8	maxUpStep
+Entity	0x1F4	firstTick
