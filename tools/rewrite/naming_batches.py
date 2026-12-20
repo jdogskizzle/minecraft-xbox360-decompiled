@@ -21,6 +21,7 @@ from tidy_slots import chain_of
 import tidy_fields
 
 OUT = os.path.join(WORK, 'naming')
+SINGLE = '--single' in sys.argv      # apply one run's answers (Claude's) instead of requiring two agreeing local-model runs
 OUT_B = os.path.join(WORK, 'naming_b')      # the same questions asked in another order and wording
 UNKNOWN = re.compile(r'field::(\w+)::unknown_0x([0-9A-Fa-f]+)')
 GENERIC = {'value', 'data', 'field', 'unknown', 'temp', 'tmp', 'flag', 'flags', 'count', 'number', 'object', 'thing', 'item',
@@ -71,7 +72,7 @@ def collect():
 
 
 def make(size, variant='A'):
-    out_dir = OUT if variant == 'A' else OUT_B
+    out_dir = {'A': OUT, 'B': OUT_B, 'X': os.path.join(WORK, 'naming_x')}[variant]
     bases = hierarchy()
     names = tidy_fields.load_names()
     items = collect()
@@ -130,6 +131,7 @@ def apply():
             existing.add((p[0], int(p[1], 0))); taken[p[0]][p[2]] = int(p[1], 0)
     for (c, o), nm in tidy_fields.load_names().items(): taken[c].setdefault(nm, o)
     first, second = read_answers(OUT), read_answers(OUT_B)
+    if SINGLE: first = second = read_answers(os.path.join(WORK, 'naming_x'))
     bases = hierarchy()
     accepted = rejected = 0
     with open(overrides, 'a') as out:
@@ -168,7 +170,7 @@ Write answers to `answers_NNN.tsv`, one line per address you are reasonably sure
 
 def make_data(size, variant='A'):
     import asm
-    out_dir = os.path.join(WORK, 'naming_g' if variant == 'A' else 'naming_gb')
+    out_dir = os.path.join(WORK, {'A': 'naming_g', 'B': 'naming_gb', 'X': 'naming_gx'}[variant])
     items = collections.defaultdict(list)
     for root, _, files in os.walk(os.path.join(GAME, 'src')):
         for f in files:
@@ -229,6 +231,7 @@ def apply_data():
                     if len(p) >= 3: answers[p[0].strip().upper().replace('0X', '')] = (p[1].strip(), p[2].strip().lower())
         return answers
     first, second = read(os.path.join(WORK, 'naming_g')), read(os.path.join(WORK, 'naming_gb'))
+    if SINGLE: first = second = read(os.path.join(WORK, 'naming_gx'))
     accepted = rejected = 0
     new = not os.path.exists(overrides)
     with open(overrides, 'a') as out:
@@ -269,7 +272,7 @@ def slot_key(receiver):
 
 
 def make_slots(size, variant='A'):
-    out_dir = os.path.join(WORK, 'naming_s' if variant == 'A' else 'naming_sb')
+    out_dir = os.path.join(WORK, {'A': 'naming_s', 'B': 'naming_sb', 'X': 'naming_sx'}[variant])
     groups = collections.defaultdict(list)
     for root, _, files in os.walk(os.path.join(GAME, 'src')):
         for f in files:
@@ -315,6 +318,7 @@ def apply_slots():
                     if len(p) >= 4 and p[0].strip().isdigit(): answers[p[0].strip()] = (p[1].strip(), p[2].strip(), p[3].strip().lower())
         return answers
     first, second = read(os.path.join(WORK, 'naming_s')), read(os.path.join(WORK, 'naming_sb'))
+    if SINGLE: first = second = read(os.path.join(WORK, 'naming_sx'))
     known = set()
     if os.path.exists(SITES):
         for line in open(SITES):
@@ -415,19 +419,19 @@ def apply_choice():
 if __name__ == '__main__':
     args = sys.argv[1:]
     if args[:1] == ['make-choice']:
-        make_choice(int(args[args.index('--size') + 1]) if '--size' in args else 8, 'B' if '--variant' in args and args[args.index('--variant') + 1] == 'B' else 'A')
+        make_choice(int(args[args.index('--size') + 1]) if '--size' in args else 8, (args[args.index('--variant') + 1] if '--variant' in args else 'A'))
     elif args[:1] == ['apply-choice']:
         apply_choice()
     elif args[:1] == ['make-slots']:
-        make_slots(int(args[args.index('--size') + 1]) if '--size' in args else 8, 'B' if '--variant' in args and args[args.index('--variant') + 1] == 'B' else 'A')
+        make_slots(int(args[args.index('--size') + 1]) if '--size' in args else 8, (args[args.index('--variant') + 1] if '--variant' in args else 'A'))
     elif args[:1] == ['apply-slots']:
         apply_slots()
     elif args[:1] == ['make-data']:
-        make_data(int(args[args.index('--size') + 1]) if '--size' in args else 8, 'B' if '--variant' in args and args[args.index('--variant') + 1] == 'B' else 'A')
+        make_data(int(args[args.index('--size') + 1]) if '--size' in args else 8, (args[args.index('--variant') + 1] if '--variant' in args else 'A'))
     elif args[:1] == ['apply-data']:
         apply_data()
     elif args[:1] == ['make']:
-        make(int(args[args.index('--size') + 1]) if '--size' in args else 10, 'B' if '--variant' in args and args[args.index('--variant') + 1] == 'B' else 'A')
+        make(int(args[args.index('--size') + 1]) if '--size' in args else 10, (args[args.index('--variant') + 1] if '--variant' in args else 'A'))
     elif args[:1] == ['apply']:
         apply()
     else:

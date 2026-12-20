@@ -114,8 +114,9 @@ def main(dry=False):
         if old_name.startswith('unknown_') and group in bases or old_name.startswith('unknown_'):
             hit = resolve(chain_of(group, bases)[1:], offset)
             if hit and hit[0] != group:
-                renames[f'field::{group}::{old_name}'] = f'field::{hit[0]}::{identifier(hit[1])}'
-                register(hit[0], offset, hit[1]); del taken[group][old_name]; del chosen[(group, offset)]
+                shared = register(hit[0], offset, hit[1])          # the name the base class's constant really has (made unique if need be)
+                renames[f'field::{group}::{old_name}'] = f'field::{hit[0]}::{shared}'
+                del taken[group][old_name]; del chosen[(group, offset)]
                 continue
         better = names.get((group, offset))
         if better and identifier(better) != old_name and (old_name.startswith('unknown_') or (group, offset) in overrides_only):
