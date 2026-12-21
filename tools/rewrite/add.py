@@ -37,8 +37,10 @@ for block in re.split(r'(?m)^@@ ', sys.stdin.read())[1:]:
         index = layout.header_index()
     if not h: sys.exit(f'{cls}: no header in {layout.HEADERS}')
     s = open(h).read()
+    source_only = ''        # includes of helpers that every header must not see (their names would clash with a source's own)
     for line in sections.get('include', '').splitlines(True):
         line = include_line(line)
+        if 'common/Memory.h' in line: source_only += line; continue
         if line not in s: s = s.replace('#pragma once\n', '#pragma once\n' + line, 1)
     if 'members' in sections:
         m = re.search(rf'class {cls}\b[^;{{]*\{{[^\n]*\n\s*public:\n', s)
@@ -51,7 +53,7 @@ for block in re.split(r'(?m)^@@ ', sys.stdin.read())[1:]:
         fresh = not os.path.exists(source)
         os.makedirs(os.path.dirname(source), exist_ok=True)
         head = '#include "game.h"\n' if builtin else '#include "%s"\n' % os.path.relpath(h, layout.HEADERS).replace(os.sep, '/')
-        with open(source, 'a') as f: f.write(('// Written from the game'"'"'s code.\n' + head if fresh else '') + '\n' + sections['body'])
+        with open(source, 'a') as f: f.write(('// Written from the game'"'"'s code.\n' + head if fresh else '') + '\n' + source_only + sections['body'])
 
 # the new code keeps no bare numbers: name its function addresses, virtual slots, field offsets and data addresses now
 # (see tidy.py); `tidy.py --check` and check.sh stop anything left
