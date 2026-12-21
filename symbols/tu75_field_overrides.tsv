@@ -613,3 +613,14 @@ MeleeAttackGoal	0x14	ticksUntilNextAttack
 ZombieAttackGoal	0x48	zombie
 ZombieAttackGoal	0x4C	raiseArmTicks
 NonTameRandomTargetGoal	0x48	tameMob
+BreathAirGoal	0x8	minAirSupply
+BreathAirGoal	0xC	dolphin
+FleeSunGoal	0x10	wantedX
+FleeSunGoal	0x18	wantedY
+FleeSunGoal	0x20	wantedZ
+FleeSunGoal	0x28	speed
+FleeSunGoal	0x30	level
+PanicGoal	0x10	speed
+PanicGoal	0x18	posX
+PanicGoal	0x20	posY
+PanicGoal	0x28	posZ
