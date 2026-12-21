@@ -41,7 +41,7 @@ for block in re.split(r'(?m)^@@ ', sys.stdin.read())[1:]:
         line = include_line(line)
         if line not in s: s = s.replace('#pragma once\n', '#pragma once\n' + line, 1)
     if 'members' in sections:
-        m = re.search(rf'class {cls}\b[^;{{]*\{{\s*public:\n', s)
+        m = re.search(rf'class {cls}\b[^;{{]*\{{[^\n]*\n\s*public:\n', s)
         if not m: sys.exit(f'{h}: no public: section for {cls}')
         s = s[:m.end()] + sections['members'] + s[m.end():]
     open(h, 'w').write(s)

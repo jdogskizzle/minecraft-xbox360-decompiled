@@ -85,8 +85,9 @@ def relayout(verbose=True):
     def move(src, dst):
         if os.path.abspath(src) == os.path.abspath(dst): return
         os.makedirs(os.path.dirname(dst), exist_ok=True)
-        if git: subprocess.run(['git', '-C', GAME, 'mv', os.path.relpath(src, GAME), os.path.relpath(dst, GAME)], check=True)
-        else: os.rename(src, dst)
+        # a file git does not know yet (just written) is moved plainly
+        if git and subprocess.run(['git', '-C', GAME, 'mv', os.path.relpath(src, GAME), os.path.relpath(dst, GAME)], capture_output=True).returncode == 0: return
+        os.rename(src, dst)
     # the first time: the flat layout (game.h, ai/, entity/) becomes headers/ and src/
     if os.path.isfile(os.path.join(GAME, 'game.h')): move(os.path.join(GAME, 'game.h'), os.path.join(HEADERS, 'game.h'))
     if os.path.isdir(os.path.join(GAME, 'ai')):
