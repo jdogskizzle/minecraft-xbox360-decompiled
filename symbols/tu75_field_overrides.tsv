@@ -605,3 +605,11 @@ Entity	0x150	yRotO
 Entity	0x154	xRotO
 Entity	0x1D8	maxUpStep
 Entity	0x1F4	firstTick
+DoorInteractGoal	0x18	doorBlock
+OpenDoorGoal	0x28	closeDoor
+OpenDoorGoal	0x2C	forgetTime
+MeleeAttackGoal	0x10	attackInterval
+MeleeAttackGoal	0x14	ticksUntilNextAttack
+ZombieAttackGoal	0x48	zombie
+ZombieAttackGoal	0x4C	raiseArmTicks
+NonTameRandomTargetGoal	0x48	tameMob
