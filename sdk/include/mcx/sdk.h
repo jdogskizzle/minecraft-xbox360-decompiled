@@ -232,6 +232,9 @@ public:
     // A rewritten game method is first only compared with the game's own code (which still
     // decides); with MCX_MOD_<NAME>_LIVE=1 the rewrite decides.
     bool live() const;
+    // With MCX_MOD_ALONE=1 a live rewrite is not compared: the game's own code does not run at all. Needed where running
+    // both does something twice, such as giving up an argument's reference.
+    bool alone() const;
     // A setting from MCX_MOD_<NAME>_<KEY> (upper case), or the given default.
     double option(const char* key, double fallback) const;
     void log(const char* format, ...) const __attribute__((format(printf, 2, 3)));
@@ -305,8 +308,8 @@ struct Original { Original(PPCFunc*& slot, PPCFunc* function) { slot = function;
     }                                                                                                  \
     static decltype(function)::Return mcx_override_##at parameters
 
-// MCX_CHECK(mod, game's result, rewritten result): see Mod::live. Both are evaluated.
-#define MCX_CHECK(mod, original, rewritten) ::mcx::abi::check(mod, #rewritten, original, rewritten)
+// MCX_CHECK(mod, game's result, rewritten result): see Mod::live. Both are evaluated, unless the rewrite runs alone.
+#define MCX_CHECK(mod, original, rewritten) ((mod).alone() ? (rewritten) : ::mcx::abi::check(mod, #rewritten, original, rewritten))
 
 // Logs the first time a rewritten method that changes state runs live.
 #define MCX_RAN(mod, what) do { static bool once_; if (!once_) { once_ = true; (mod).log("running the rewrite of %s", what); } } while (0)

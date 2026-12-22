@@ -68,6 +68,10 @@ bool Mod::live() const {
     if (it == cache.end()) it = cache.emplace(name, option("live", 0) != 0).first;
     return it->second;
 }
+bool Mod::alone() const {
+    static const bool wanted = getenv("MCX_MOD_ALONE") && atoi(getenv("MCX_MOD_ALONE"));
+    return wanted && live();
+}
 void reportCheck(const Mod& mod, const char* what, bool same, const std::string& detail) {
     static std::map<std::string, std::pair<uint64_t, uint64_t>> counts;     // calls, mismatches
     static std::mutex lock;
