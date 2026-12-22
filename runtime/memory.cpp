@@ -69,10 +69,14 @@ struct Heap {
 Heap virtualHeap, physicalHeap, gameHeap;
 } // namespace
 
+static constexpr size_t ADDRESS_SPACE = 0x100000000ull, BEYOND_END = 0x10000;      // the guest's 4 GB, and a gap after them
+static int physicalMemory = -1;      // the memory object behind the three mirrors
+
 void memoryInit() {
-    void* p = mmap(nullptr, 0x100000000ull, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    void* p = mmap(nullptr, ADDRESS_SPACE + BEYOND_END, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     if (p == MAP_FAILED) fatal("cannot reserve the 4 GB guest address space");
     g_base = static_cast<uint8_t*>(p);
+    mprotect(g_base + ADDRESS_SPACE, BEYOND_END, PROT_NONE);
     // physical memory (512 MB) is visible at three mirrors on the console: 0xA0000000 (64 KB
     // pages), 0xC0000000 (16 MB pages) and 0xE0000000 (4 KB pages). Code converts between them
     // (MmGetPhysicalAddress and back), so all three map one shared memory object.
@@ -81,12 +85,24 @@ void memoryInit() {
     for (uint32_t mirror : {0xA0000000u, 0xC0000000u, 0xE0000000u})
         if (mmap(g_base + mirror, PHYSICAL_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0) == MAP_FAILED)
             fatal("cannot map physical memory at 0x%08X", mirror);
-    close(fd);
+    physicalMemory = fd;
     // first 64 KB stays unused so null-pointer bugs are visible; image is at 0x82000000,
     // the function table follows it (PPC_LOOKUP_FUNC)
     virtualHeap.init(0x40000000, 0x60000000);      // NtAllocateVirtualMemory, stacks, kernel objects
     gameHeap.init(0x60000000, 0x80000000);         // the game's heaps (heap.cpp)
     physicalHeap.init(0xA0000000, 0xA0000000 + PHYSICAL_SIZE);
+}
+
+// The console's addresses wrap around after the last one to address 0, where the harness keeps zeros: gives code that
+// reads a field of an object at the very end of memory the same zeros.
+void openBeyondEnd() { mprotect(g_base + ADDRESS_SPACE, BEYOND_END, PROT_READ | PROT_WRITE); }
+
+// From here on, a copy of the process (fork) has its own physical memory instead of sharing it, so that what a test
+// run writes there does not reach the next one. The mirrors no longer show each other's changes.
+void separatePhysicalMemory() {
+    for (uint32_t mirror : {0xA0000000u, 0xC0000000u, 0xE0000000u})
+        if (mmap(g_base + mirror, PHYSICAL_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, physicalMemory, 0) == MAP_FAILED)
+            fatal("cannot map physical memory at 0x%08X", mirror);
 }
 
 uint32_t alloc(uint32_t size, uint32_t align, bool physical) {

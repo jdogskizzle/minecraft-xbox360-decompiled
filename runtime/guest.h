@@ -26,6 +26,8 @@ inline void store64(uint32_t a, uint64_t v) { *ptr<uint64_t>(a) = __builtin_bswa
 // Guest heaps: "virtual" for ordinary allocations, "physical" for memory the game hands to
 // the GPU or audio hardware (MmAllocatePhysicalMemory). Returned blocks are zeroed.
 void memoryInit();
+void openBeyondEnd();                             // for the harness: zeros after the last address
+void separatePhysicalMemory();                    // for the harness: copies of the process stop sharing physical memory
 uint32_t alloc(uint32_t size, uint32_t align = 16, bool physical = false);
 void free(uint32_t a);
 uint32_t allocSize(uint32_t a);
@@ -56,6 +58,9 @@ namespace harness {
 // While the test harness runs a function, a fault there jumps back to it instead of ending the program.
 extern thread_local struct __jmp_buf_tag* guard;
 extern thread_local uint32_t faultAddress;   // where the last guarded fault happened (guest address, or 0)
+extern thread_local bool faultWasNull;           // whether it was through a null pointer of the host
+extern bool nullPageClosed;                      // page 0 of the game's memory is inaccessible just now
+extern thread_local char fatalText[200];       // what fatal() said, when that is what ended the guarded run
 int runAll();
 void unknownCall(PPCContext& ctx, uint32_t target);   // a call to something that is not a function (the test harness answers it)
 bool demandPage(uint32_t guestAddress);                // gives the harness's fault handler a zero page to read and write

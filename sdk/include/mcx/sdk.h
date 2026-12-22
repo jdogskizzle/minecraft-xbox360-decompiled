@@ -47,6 +47,7 @@ template <class T> struct be {
 
 // Game address <-> host pointer (null stays null).
 template <class T> T* fromAddress(uint32_t a) { return a ? reinterpret_cast<T*>(g_base + a) : nullptr; }
+template <class T> T& at(uint32_t a) { return *reinterpret_cast<T*>(g_base + a); }       // what is at an address; 0 is the game's page 0, not a null reference
 inline uint32_t toAddress(const void* p) { return p ? uint32_t(static_cast<const uint8_t*>(p) - g_base) : 0; }
 
 // A pointer as the game stores it (32-bit, big-endian).
@@ -168,15 +169,15 @@ template <uint32_t Address, class R, class... A> struct Function<Address, R(A...
 
 // A virtual call through the object's vtable (slot numbers as in symbols/tu75_vslots.tsv).
 template <class R, class T, class... A> R vcall(T* object, int slot, A... args) {
-    uint32_t vtable = *reinterpret_cast<be<uint32_t>*>(object);
-    uint32_t function = *reinterpret_cast<be<uint32_t>*>(g_base + vtable + slot * 4);   // not fromAddress: address 0 reads the game's page 0, as the game would
+    uint32_t vtable = *reinterpret_cast<be<uint32_t>*>(g_base + toAddress(object));      // a null object reads page 0 too
+    uint32_t function = *reinterpret_cast<be<uint32_t>*>(g_base + uint32_t(vtable + slot * 4));   // a guest address, which wraps around at 32 bits
     return abi::invoke<R>(gameFunction(function), object, args...);
 }
 
 // The same for a method that returns a structure: the game passes the address of the result before the object.
 template <class R, class T, class First, class... A> R vcallResultFirst(T* object, int slot, First first, A... args) {
-    uint32_t vtable = *reinterpret_cast<be<uint32_t>*>(object);
-    uint32_t function = *reinterpret_cast<be<uint32_t>*>(g_base + vtable + slot * 4);   // not fromAddress: address 0 reads the game's page 0, as the game would
+    uint32_t vtable = *reinterpret_cast<be<uint32_t>*>(g_base + toAddress(object));      // a null object reads page 0 too
+    uint32_t function = *reinterpret_cast<be<uint32_t>*>(g_base + uint32_t(vtable + slot * 4));   // a guest address, which wraps around at 32 bits
     return abi::invoke<R>(gameFunction(function), first, object, args...);
 }
 

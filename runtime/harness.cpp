@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <csetjmp>
 #include <csignal>
+#include <execinfo.h>
 #include "thread.h"
 #include <mcx/gen/symbols.h>
 #include <chrono>
@@ -24,12 +25,15 @@ namespace mcx::harness {
 
 thread_local __jmp_buf_tag* guard = nullptr;
 thread_local uint32_t faultAddress = 0;
+thread_local bool faultWasNull = false;
+bool nullPageClosed = false;
+thread_local char fatalText[200] = "";       // what fatal() said, when that is what ended the guarded run
 thread_local int demandPages = 0;      // set while guarded() runs; the fault handler jumps to it
 
 namespace {
 std::vector<uint32_t> mappedOnDemand;      // pages demandPage() has handed out
 // memory the arguments point at when that is outside the sandbox: saved before the game's code runs, put back after
-constexpr uint32_t POINTED_AT = 0x800;
+constexpr uint32_t POINTED_AT = 0x1000;
 struct Outside { uint32_t address; uint8_t bytes[POINTED_AT]; };
 std::vector<Outside> pointedAt;
 constexpr uint32_t BELOW = 0x1000;       // how far under the block a second base's methods may reach (their `this` is the block)
@@ -412,14 +416,53 @@ void start() {
     }, false);
 }
 
+namespace {
+int reportTo = -1;
+// where a run hangs, for addr2line (MCX_HARNESS_DEBUG=1)
+void printHang(int) {
+    void* frames[40];
+    backtrace_symbols_fd(frames, backtrace(frames, 40), 2);
+}
+}
+void gameFinished() {
+    if (reportTo >= 0 && write(reportTo, "#\n", 2) < 0) _exit(1);
+}
+void gameRepeats() {
+    if (reportTo >= 0 && write(reportTo, "%\n", 2) < 0) _exit(1);
+}
+
 int runAll() {
     int runs = std::max(1, atoi(getenv("MCX_HARNESS")));
     uint64_t seed = getenv("MCX_HARNESS_SEED") ? strtoull(getenv("MCX_HARNESS_SEED"), nullptr, 0) : 1;
     const char* only = getenv("MCX_HARNESS_ONLY");
     bool verbose = getenv("MCX_HARNESS_VERBOSE") && *getenv("MCX_HARNESS_VERBOSE") == '1';
     log("harness: %zu rewritten methods, %d runs each, seed %llu", cases().size(), runs, (unsigned long long)seed);
+    separatePhysicalMemory();
+    openBeyondEnd();
+    constexpr int hangMilliseconds = 2000;     // a run that reports nothing for this long hangs
     int tested = 0, clean = 0, different = 0, untestable = 0, totalRuns = 0;
     struct Stats { int same = 0, diff = 0, fault = 0; std::string first, faulted; };
+    // Whether the game's code, with real callees, gets through the same start a second time (in a copy of the process).
+    // The runs before it are done again first, because what they leave in memory is part of the start.
+    auto getsThroughTwice = [&](Case& c, auto& seedFor, int firstRun, int run) {
+        std::fflush(stderr);
+        pid_t child = fork();
+        if (child == 0) {
+            signal(SIGALRM, SIG_DFL);
+            std::string detail;
+            for (int i = firstRun; i <= run; i++) {
+                alarm(3);                        // a hang ends the process
+                gameTwice = i == run;
+                Rng rng = seedFor(i);
+                Verdict v = c.run(rng, detail, false);
+                if (gameTwice) _exit(v == Verdict::Same ? 0 : 1);
+            }
+            _exit(1);
+        }
+        int status;
+        waitpid(child, &status, 0);
+        return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    };
     auto runPass = [&](Case& c, bool mocked) {
         int same = 0, diff = 0, fault = 0;
         std::string first, faulted;
@@ -434,6 +477,8 @@ int runAll() {
             pid_t child = fork();
             if (child == 0) {
                 close(fds[0]);
+                signal(SIGUSR1, printHang);
+                reportTo = fds[1];
                 for (int i = start; i < runs; i++) {
                     Rng rng = seedFor(i);
                     std::string detail;
@@ -446,14 +491,23 @@ int runAll() {
             close(fds[1]);
             std::string pending;
             int last = start - 1;
+            bool hung = false, gameRepeating = false, gameDone = false;      // the game's code got through the run after the last report
             for (;;) {
                 struct pollfd p{fds[0], POLLIN, 0};
-                if (poll(&p, 1, 5000) <= 0) { kill(child, SIGKILL); break; }        // a hang
+                if (poll(&p, 1, hangMilliseconds) <= 0) {
+                    hung = true;
+                    if (getenv("MCX_HARNESS_DEBUG")) { kill(child, SIGUSR1); usleep(300000); }
+                    kill(child, SIGKILL);
+                    break;
+                }        // a hang
                 char buf[4096];
                 ssize_t n = read(fds[0], buf, sizeof buf);
                 if (n <= 0) break;
                 pending.append(buf, size_t(n));
                 for (size_t nl; (nl = pending.find('\n')) != std::string::npos; pending.erase(0, nl + 1)) {
+                    if (pending[0] == '#') { gameDone = true; continue; }
+                    if (pending[0] == '%') { gameRepeating = true; continue; }
+                    gameDone = gameRepeating = false;
                     int run = atoi(pending.c_str());
                     char kind = pending[pending.find(' ') + 1];
                     std::string detail = pending.substr(pending.find(' ') + 3, nl - pending.find(' ') - 3);
@@ -469,7 +523,11 @@ int runAll() {
             close(fds[0]);
             int status; waitpid(child, &status, 0);
             if (last < runs - 1 && !(WIFEXITED(status) && WEXITSTATUS(status) == 0)) {   // the run after the last report ended the process
-                if (!fault++) faulted = "the game's code hung or stopped the process";
+                if (gameDone && !mocked && (gameRepeating || !getsThroughTwice(c, seedFor, start, last + 1))) {
+                    if (!fault++) faulted = "not comparable for real: the game's own code does not get through the same start twice";
+                } else if (gameDone) {
+                    if (!diff++) first = hung ? "only the rewrite hung" : "only the rewrite stopped the process (signal " + std::to_string(WIFSIGNALED(status) ? WTERMSIG(status) : 0) + ")";
+                } else if (!fault++) faulted = "the game's code hung or stopped the process";
                 last++;
                 if (same + diff == 0 && ++stopped >= 3) break;      // it never gets anywhere: give up on this pass
             }
@@ -518,7 +576,11 @@ int runAll() {
 } // namespace mcx::harness
 
 namespace mcx::harness {
-std::string where() { char t[32]; std::snprintf(t, sizeof t, "guest address 0x%08X", faultAddress); return t; }
+bool gameTwice = false;
+bool faultedAtNull() { return faultWasNull; }
+NullPageClosed::NullPageClosed() { nullPageClosed = true; mprotect(g_base, 0x1000, PROT_NONE); }
+NullPageClosed::~NullPageClosed() { mprotect(g_base, 0x1000, PROT_READ | PROT_WRITE); nullPageClosed = false; }
+std::string where() { if (fatalText[0]) return fatalText; char t[32]; std::snprintf(t, sizeof t, "guest address 0x%08X", faultAddress); return t; }
 }
 
 namespace mcx::harness {

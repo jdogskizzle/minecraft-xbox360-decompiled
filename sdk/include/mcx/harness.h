@@ -45,6 +45,11 @@ std::string differences(const Sandbox& sandbox);
 bool guarded(const std::function<void()>& f);
 std::string where();                       // the address of the last fault
 
+bool faultedAtNull();                      // whether the last fault was a read or write through a null pointer of the host
+void gameRepeats();                        // the rewrite is through: what follows is the game's own code again
+extern bool gameTwice;                      // run the game's code again in place of the rewrite, to see whether it gets through a second time
+struct NullPageClosed { NullPageClosed(); ~NullPageClosed(); };      // makes page 0 of the game's memory inaccessible for a while
+
 enum class Verdict { Same, Different, Fault };
 // mocked: calls out of the method are recorded and answered with canned values instead of running
 // (needs the harness build, MCX_HARNESS_BUILD=1); otherwise the game's code runs for real.
@@ -98,6 +103,9 @@ template <class R> std::string show(const R& v) {
     else return "a value";
 }
 
+// Tells the parent process that the game's code got through this run, so that a hang or crash after it is the rewrite's.
+void gameFinished();
+
 // The core of a registered method: gameCall and rewriteCall each take (sandbox, object, arguments...) and run the
 // game's code or the rewrite on that object. `first` is the index of the first ordinary argument among the pointer
 // arguments (a hidden result pointer takes index 0 when there is one), so that each pointer gets its own object.
@@ -127,17 +135,59 @@ void addCase(const char* name, uint32_t vtable, int slot, int first, bool hasPoi
         std::conditional_t<std::is_void_v<R>, int, R> a{}, b{};
         if constexpr (std::is_void_v<R>) {
             ok = guarded([&] { clearStack(); Switch s(gameCalls, mocked); std::apply([&](A... x) { gameCall(sandbox, original, x...); }, gameArgs); });
-            if (!ok) { detail = "the game's code faulted at " + where(); return Verdict::Fault; }
+            if (!ok) { detail = "the game's code faulted: " + where(); return Verdict::Fault; }
             between(sandbox);
+            gameFinished();
+            if (gameTwice) {
+                std::memcpy(g_base + sandbox.block[0], sandbox.initial.data(), sandbox.initial.size());
+                abi::require().r1.u32 -= 0x400;
+                bool through = guarded([&] { clearStack(); std::apply([&](A... x) { (void)gameCall(sandbox, original, x...); }, gameArgs); });
+                abi::require().r1.u32 += 0x400;
+                return through ? Verdict::Same : Verdict::Fault;
+            }
             ok = guarded([&] { clearStack(); Switch s(rewriteCalls, mocked); abi::OverrideScope scope(slot >= 0 ? rewritten : nullptr, slot); std::apply([&](A... x) { rewriteCall(sandbox, rewritten, x...); }, rewriteArgs); });
         } else {
             ok = guarded([&] { clearStack(); Switch s(gameCalls, mocked); a = std::apply([&](A... x) { return gameCall(sandbox, original, x...); }, gameArgs); });
-            if (!ok) { detail = "the game's code faulted at " + where(); return Verdict::Fault; }
+            if (!ok) { detail = "the game's code faulted: " + where(); return Verdict::Fault; }
             between(sandbox);
+            gameFinished();
+            if (gameTwice) {
+                std::memcpy(g_base + sandbox.block[0], sandbox.initial.data(), sandbox.initial.size());
+                abi::require().r1.u32 -= 0x400;
+                bool through = guarded([&] { clearStack(); std::apply([&](A... x) { (void)gameCall(sandbox, original, x...); }, gameArgs); });
+                abi::require().r1.u32 += 0x400;
+                return through ? Verdict::Same : Verdict::Fault;
+            }
             ok = guarded([&] { clearStack(); Switch s(rewriteCalls, mocked); abi::OverrideScope scope(slot >= 0 ? rewritten : nullptr, slot); b = std::apply([&](A... x) { return rewriteCall(sandbox, rewritten, x...); }, rewriteArgs); });
             if (ok && !same(a, b)) returned = "returned " + show(a) + " in the game, " + show(b) + " in the rewrite";
         }
-        if (!ok) { detail = "the rewrite faulted at " + where(); return Verdict::Fault; }
+        if (!ok) {
+            // The game's code got through this run and the rewrite did not: that is a difference, unless (with real
+            // callees) the game's code itself does not get through it a second time.
+            detail = "only the rewrite faulted: " + where();
+            if (faultedAtNull()) {
+                // The rewrite followed a null pointer, which the game's code can do in the test because page 0 is
+                // mapped. With that page closed it stops too, if it follows the same null: then there is nothing to compare.
+                std::memcpy(g_base + sandbox.block[0], sandbox.initial.data(), sandbox.initial.size());
+                MockRun calls(Address, false, sandbox, 0, mockSeed);
+                NullPageClosed closed;
+                bool through = guarded([&] { clearStack(); Switch s(calls, mocked); std::apply([&](A... x) { (void)gameCall(sandbox, original, x...); }, gameArgs); });
+                if (!through) { detail = "both follow a null pointer"; return Verdict::Fault; }
+            }
+            if (mocked) return Verdict::Different;
+            std::memcpy(g_base + sandbox.block[0], sandbox.initial.data(), sandbox.initial.size());
+            uint32_t stackTop = abi::require().r1.u32;
+            gameRepeats();
+            bool repeated = guarded([&] {
+                clearStack();
+                abi::require().r1.u32 = stackTop - 0x400;
+                std::apply([&](A... x) { (void)gameCall(sandbox, original, x...); }, gameArgs);
+            });
+            abi::require().r1.u32 = stackTop;
+            if (repeated) return Verdict::Different;
+            detail = "not comparable for real: the game's own code does not get through the same start twice";
+            return Verdict::Fault;
+        }
         std::string memory = differences(sandbox);
         std::string calls = mocked ? compareCalls(gameCalls, rewriteCalls) : "";
         if (returned.empty() && memory.empty() && calls.empty()) return Verdict::Same;
@@ -150,6 +200,7 @@ void addCase(const char* name, uint32_t vtable, int slot, int first, bool hasPoi
             // The second time, the stack is somewhere else, as it is for the rewrite: code that reads through a
             // garbage pointer into the stack gives a different answer then, and can't be compared for real.
             uint32_t stackTop = abi::require().r1.u32;
+            gameRepeats();
             bool repeated = guarded([&] {
                 clearStack();
                 abi::require().r1.u32 = stackTop - 0x400;

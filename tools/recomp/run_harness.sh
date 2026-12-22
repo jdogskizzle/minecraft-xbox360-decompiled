@@ -11,5 +11,5 @@ work="${MCX_WORK:-$root/work}"
 scratch="$(mktemp -d "$work/trace/user_harness.XXXXXX")"          # a throwaway copy: the harness must never touch real saves
 trap 'rm -rf "$scratch"' EXIT
 [ -d "$work/userdata" ] && cp -a "$work/userdata/." "$scratch/"
-MCX_BINARY="${MCX_BINARY:-mcx_harness}" MCX_USERDATA="$scratch" MCX_HARNESS="${1:-200}" bash "$root/tools/recomp/run_game.sh" "${2:-600}" 2>&1 | grep -a "harness:" | sed 's/^\[mcx\] harness: //'
+MCX_BINARY="${MCX_BINARY:-mcx_harness}" MCX_USERDATA="$scratch" MCX_HARNESS="${1:-200}" bash "$root/tools/recomp/run_game.sh" "${2:-600}" 2>&1 | grep -a --line-buffered "harness:" | sed -u 's/^\[mcx\] harness: //'
 exit "${PIPESTATUS[0]}"
