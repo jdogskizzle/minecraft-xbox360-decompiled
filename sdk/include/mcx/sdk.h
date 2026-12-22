@@ -67,7 +67,8 @@ template <class T> struct ptr32 {
 
 // ---- calling convention ----
 // Every argument takes an integer register slot (r3..r10); floating-point arguments are passed
-// in f1, f2, ... and leave their integer slot unused. Stack arguments are not supported.
+// in f1, f2, ... and leave their integer slot unused. An integer or pointer after the eighth slot
+// is passed on the stack: slot i is the 8 bytes at r1 + 16 + 8 * i of the caller's frame.
 namespace abi {
 
 PPCContext*& current();                    // the running thread's context inside an override
@@ -86,6 +87,8 @@ inline PPCRegister& fpr(PPCContext& c, int i) {
     }
 }
 
+inline be<uint64_t>& stackSlot(PPCContext& c, int i) { return *reinterpret_cast<be<uint64_t>*>(g_base + c.r1.u32 + 16 + 8 * i); }
+
 struct Slots { int integer = 0, floating = 0, integerSlots = 0; uint8_t width[8] = {}; };   // integerSlots: bit i set when register slot i holds an integer or pointer
 // Which integer registers (a bit mask) and how many floating-point registers the last SDK call to the game passed (the test harness compares those).
 extern thread_local int lastCallIntegers, lastCallFloats;
@@ -99,6 +102,10 @@ template <class T> void put(PPCContext& c, Slots& s, T v) {
         s.width[s.integer] = 8;
         uint64_t raw; std::memcpy(&raw, &v, 8);
         gpr(c, s.integer).u64 = __builtin_bswap64(raw);
+    } else if (s.integer >= 8) {
+        if constexpr (std::is_pointer_v<T>) stackSlot(c, s.integer) = toAddress(v);
+        else if constexpr (std::is_signed_v<T>) stackSlot(c, s.integer) = uint64_t(int64_t(v));
+        else stackSlot(c, s.integer) = uint64_t(v);
     } else {
         s.integerSlots |= 1 << s.integer;
         s.width[s.integer] = std::is_pointer_v<T> ? 4 : sizeof(T) > 4 ? 4 : sizeof(T);
@@ -111,6 +118,12 @@ template <class T> void put(PPCContext& c, Slots& s, T v) {
 template <class T> T take(PPCContext& c, Slots& s) {
     T v;
     if constexpr (std::is_floating_point_v<T>) v = T(fpr(c, s.floating++).f64);
+    else if (s.integer >= 8) {
+        uint64_t raw = stackSlot(c, s.integer);
+        if constexpr (std::is_pointer_v<T>) v = fromAddress<std::remove_pointer_t<T>>(uint32_t(raw));
+        else if constexpr (std::is_same_v<T, bool>) v = uint8_t(raw) != 0;
+        else v = T(raw);
+    }
     else if constexpr (std::is_pointer_v<T>) v = fromAddress<std::remove_pointer_t<T>>(gpr(c, s.integer).u32);
     else if constexpr (std::is_same_v<T, bool>) v = gpr(c, s.integer).u8 != 0;
     else v = T(gpr(c, s.integer).u64);
@@ -123,8 +136,13 @@ template <class R> R result(PPCContext& c) {
 }
 
 template <class R, class... A> R invoke(PPCFunc* function, A... args) {
-    static_assert(sizeof...(A) <= 8 + (std::is_floating_point_v<A> + ... + 0), "arguments that need the stack are not supported (floating-point ones have registers of their own)");
+    static_assert(sizeof...(A) <= 16, "more arguments than any game function takes");
     PPCContext c = require();              // a copy: the caller's registers stay as they are
+    if constexpr (sizeof...(A) > 8) {      // a frame for the arguments that go on the stack
+        uint32_t frame = (c.r1.u32 - 0x100) & ~15u;
+        *reinterpret_cast<be<uint32_t>*>(g_base + frame) = c.r1.u32;
+        c.r1.u64 = frame;
+    }
     [[maybe_unused]] Slots s;
     (put(c, s, args), ...);
     lastCallIntegers = s.integerSlots; lastCallFloats = s.floating; std::memcpy(lastCallWidth, s.width, 8);
