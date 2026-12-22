@@ -4,7 +4,7 @@
 work/game has two trees with the same folders:  headers/ (the .h files, and what #include names are relative to)
 and src/ (the .cpp files). Under entity/, a class that has subclasses gets a folder named after it, holding its own
 files and those of its subclasses; so every Zombie variant sits in zombie/, which sits in monster/, and so on along
-the inheritance chain. Everything that is not an entity class (shared types and helpers) is in common/.
+the inheritance chain; block/ does the same for the blocks. Everything else (shared types and helpers) is in common/.
 
     python3 tools/rewrite/layout.py        moves every file to where the rule puts it and fixes the includes
 
@@ -19,6 +19,7 @@ GAME = os.path.join(WORK, 'game')
 HEADERS, SRC = os.path.join(GAME, 'headers'), os.path.join(GAME, 'src')
 # classes the shared game.h declares: their .cpp files are placed by the same rule
 BUILT_IN_BASE = {'LivingEntity': 'Entity', 'Mob': 'LivingEntity'}
+ROOTS = {'Entity', 'Block'}       # the classes at the top of a tree of folders
 SHARED_SOURCES = {'Level', 'SynchedEntityData'}       # sources of classes in game.h that are not entities
 CLASS = re.compile(r'^class\s+(\w+)\s*(?::\s*public\s+(\w+))?\s*\{', re.M)
 
@@ -51,16 +52,15 @@ def plan():
     kids = {}
     for c, b in base.items(): kids.setdefault(b, []).append(c)
     def folder_of_family(cls):                  # the folder a class with subclasses owns
-        if cls == 'Entity': return 'entity'
+        if cls in ROOTS: return cls.lower()
         return folder_of_family(base[cls]) + '/' + cls.lower()
     out = {}
     for name in names:
-        if name in SHARED_SOURCES or 'Entity' not in chain(name) and name != 'Entity':
-            if name in ('Entity',): pass
+        if name in SHARED_SOURCES or not ROOTS & set(chain(name)):
             out[name] = 'common'
             continue
-        if name in base or name == 'Entity':
-            out[name] = folder_of_family(name) if name in kids or name == 'Entity' else folder_of_family(base[name])
+        if name in base or name in ROOTS:
+            out[name] = folder_of_family(name) if name in kids or name in ROOTS else folder_of_family(base[name])
         else:
             out[name] = 'common'
     return out

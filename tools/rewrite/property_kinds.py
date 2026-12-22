@@ -90,6 +90,9 @@ def main():
     for game, v in tables.items():
         if 'EnumProperty' in v: constructors[game] = (users[v['EnumProperty']] - {code(entry(v['EnumProperty'], 'destroyAndDelete'))[2][0]}).pop()
     called = callers(set(constructors.values()))
+    creators = {game: next(iter(called[a])) for game, a in constructors.items() if len(called[a]) == 1}
+    makes_set = callers({0x8259A8D0})[0x8259A8D0]
+    wrappers = {game: [f for f in fs if f in makes_set] for game, a in creators.items() for fs in [callers({a})[a]]}
     for game in sorted(tables, key=kind_name):
         a, e = tables[game]['AbstractProperty'], tables[game].get('EnumProperty')
         built = code(entry(a, 'getBoxedValue'))[0]
@@ -106,6 +109,12 @@ def main():
                      ('hashValues', hashing), ('hasherMade', code(hashing)[1][0])]
             made = called[constructors[game]]
             if len(made) == 1: rows.append(('createFromArray' if game == 'DyeColor_const*' else 'create', made.pop()))      # a direction property has functions of its own
+            counted = []
+            for wrapper in wrappers.get(game, []):
+                count = [word(pc) & 0xFFFF for pc in range(wrapper, wrapper + 0x80, 4) if word(pc) >> 16 == 0x3BE0]          # li r31
+                counted.append((count[0] if count else 1, wrapper))                             # no loop for one value
+            for prefix, (count, wrapper) in zip(('', 'some'), sorted(counted, reverse=True)):
+                rows += [('createFromSomeValues' if prefix else 'createFromValues', wrapper), ('someValueCount' if prefix else 'valueCount', count)]
         else:
             own = {'bool': 0x82246590, 'int': 0x823C67F0}[game]           # BooleanProperty's and IntegerProperty's hashCode
             hashing = code(own)[2][1]

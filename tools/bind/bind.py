@@ -31,7 +31,7 @@ KIND = re.compile(r'^struct (\w+) \{ *// instance ([^\n]+)\n(.*?)^\};', re.M | r
 METHOD = re.compile(r'^\s*([\w:*&<> ]+?)\s+(\w+)\(([^)]*)\)\s*;(?:[ \t]*//[ \t]*(.*))?', re.M)
 
 
-FIXTURE = re.compile(r'\b(list|table|image|ring|definition) at 0x([0-9A-Fa-f]+)(?: of argument (\d))?')
+FIXTURE = re.compile(r'\b(list|table|image|ring|definition|number|lists|combinations) at 0x([0-9A-Fa-f]+)(?: of argument (\d))?')
 
 
 def fixtures(key, *notes):
@@ -250,6 +250,7 @@ def main():
 
     shaped = {}                                    # name -> the data its tests need
     classes = {}                                   # name -> (base, [(ret, name, params, slot comment)])
+    mocked = []                                     # addresses of the methods marked `test mocked`
     for header in headers:
         text = re.sub(r'/\*.*?\*/', '', open(header).read(), flags=re.S)
         for m in CLASS.finditer(text):
@@ -263,6 +264,7 @@ def main():
                 second = re.search(r'\bbase 0x([0-9A-Fa-f]+)', note)          # a method of a second base class, at this offset in the object
                 result_first = 'result first' in note                          # the first parameter is the address the game writes a returned structure to
                 if re.match(r'new\b', note.strip()): continue        # new code, not the game's: no binding
+                if 'test mocked' in note: mocked.append(hint.group(1))
                 if r.group(1).strip().endswith(':') or r.group(2).startswith('GAME_'): continue   # an access label or a layout macro
                 methods.append((r.group(1).strip(), r.group(2), parse_params(r.group(3)), slot.group(1) if slot else None, hint.group(1).upper() if hint else None, result_first, int(ctor.group(1)) if ctor else None, int(second.group(1), 16) if second else 0))
             classes[m.group(1)] = (m.group(2), methods, os.path.relpath(header, root))
@@ -326,15 +328,17 @@ def main():
                 hooks.append(f'MCX_OVERRIDE(mod_{cls}, {address}, {fn}, ({sig})) {{')
                 if ret == 'void': hooks += [f'    if (!mod_{cls}.live()) return {orig};', f'    MCX_RAN(mod_{cls}, "{cls}::{name}");', f'    {call};', '}']
                 else: hooks += [f'    return MCX_CHECK(mod_{cls}, {orig}, {call});', '}']
-                vt = binder.vtable.get(cls)
-                if vt and params and params[0][0].endswith('*'):
-                    first, rest = params[0][0], params[1:]
-                    member = f'{ret} call({", ".join(f"{t} {n}" for t, n in rest)}) {{ return {cls}::{name}({", ".join([f"fromAddress<{first[:-1]}>(toAddress(this))"] + [n for _, n in rest])}); }}'
+                vt = binder.vtable.get(cls) or (int(address, 16) if shaped[cls] else None)
+                if vt and shaped[cls]: hooks += [h for h in fixtures(f'{vt:08X}', shaped[cls]) if h not in hooks]
+                if vt and (not params or params[0][0].endswith('*')):
+                    first, rest = params[0][0] if params else None, params[1:]
+                    member = f'{ret} call({", ".join(f"{t} {n}" for t, n in rest)}) {{ return {cls}::{name}({", ".join(([f"fromAddress<{first[:-1]}>(toAddress(this))"] if first else []) + [n for _, n in rest])}); }}'
                     hooks.append(f'struct {fn}_as_method : {cls} {{ {member} }};')
                     hooks.append(f'constexpr Function<0x{address}, {ret}({cls}*{"".join(f", {t}" for t, _ in rest)})> {fn}_method{{}};')
                     hooks.append(f'static const int harness_{address} = (::mcx::harness::addMethod("{cls}::{name}", 0x{vt:08X}, -1, {fn}_method, static_cast<{ret} ({cls}::*)({", ".join(t for t, _ in rest)})>(&{fn}_as_method::call)), 0);')
                 elif vt and len(params) == 1 and params[0][0] in ('int32_t', 'uint32_t') and ret in ('int32_t', 'uint32_t', 'bool'):
                     hooks.append(f'static const int harness_{address} = (::mcx::harness::addStatic("{cls}::{name}", {fn}, &{cls}::{name}), 0);')
+                else: hooks.append(f'static const int harness_{address} = (::mcx::harness::addUntested("{cls}::{name}"), 0);')
                 hooks.append('')
                 continue
             direct = f'constexpr Function<0x{address}, {ret}({cls}*{types})> f{{}}; return f(this{args});'
@@ -399,6 +403,11 @@ def main():
             if kind and binder.vtable.get(kind):
                 flag = 'true' if '(byte flag' in line else 'false'      # a flag only ever holds 0 or 1
                 shared.append(f'static const int harness_data_{p[0]} = (::mcx::harness::declareData(0x{p[0]}, 0x{binder.vtable[kind]:08X}, {flag}), 0);')
+    lists = {}                                      # lists the game fills once (BlockProperties.h): made -> its first and last address
+    for text in (open(path).read() for path in headers):
+        for entries, made in re.findall(r'constexpr List \w+\{0x(\w+), 0x(\w+), \d+\};', text): lists[made] = min(lists.get(made, 'F' * 8), entries)
+    for made, entries in lists.items(): shared.append(f'static const int harness_once_{made} = (::mcx::harness::declareFilledOnce(0x{entries}, {int(made, 16) + 4 - int(entries, 16)}), 0);')
+    for address in mocked: shared.append(f'static const int harness_mocked_{address} = (::mcx::harness::mockWhenCalled(0x{address}), 0);')
     noop = binder.by_name.get('Chicken::causeFallDamage', [None])[0]      # a game function that returns at once
     if noop: shared.append(f'static const int harness_noop = (::mcx::harness::noopFunction(0x{noop}), 0);')
     top = ['// Generated by tools/bind/bind.py from the class headers in work/game/headers. Do not edit.', '#include <mcx/sdk.h>', '#include <mcx/game/String.h>', '#include <mcx/harness.h>']

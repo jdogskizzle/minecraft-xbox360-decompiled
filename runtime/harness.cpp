@@ -94,13 +94,34 @@ void shape(uint32_t block, uint32_t key, Rng& r) {
         for (uint32_t i = 0; i < 0x40; i += 4) store32(numbers + i, r.next() & 0x0F0F0F0F);
         store32(at, numbers);
     };
+    auto lists = [&](uint32_t at) {                       // returns how many
+        uint32_t pointers = room(16), count = r.next() % 4;
+        for (uint32_t i = 0; i < count; i++) {
+            uint32_t one = room(16), numbers = room(16), size = r.next() % 8 ? 1 + r.next() % 3 : 0;
+            for (uint32_t n = 0; n < 4; n++) store32(numbers + 4 * n, r.next());
+            store32(one, numbers); store32(one + 4, numbers + 4 * size); store32(pointers + 4 * i, one);
+        }
+        store32(at, pointers); store32(at + 4, pointers + 4 * count);
+        return count;
+    };
     for (const Shape& s : shapes()) {
         if (s.key != key) continue;
         uint32_t at = (s.argument < 0 ? block + OBJECT : block + ARGUMENT + 0x40 * uint32_t(s.argument & 3)) + s.offset;
         if (s.kind == Fixture::List) list(at);
         else if (s.kind == Fixture::Table) table(at);
         else if (s.kind == Fixture::Image) store32(at, CONSTANTS);
-        else if (s.kind == Fixture::Definition) {
+        else if (s.kind == Fixture::Number) store32(at, r.next() % 32);
+        else if (s.kind == Fixture::Lists) lists(at);
+        else if (s.kind == Fixture::Combinations) {
+            uint32_t all = room(16), count = lists(all), places = room(16), values = room(16), pointers = load32(all);
+            for (uint32_t i = 0; i < count; i++) {
+                uint32_t one = load32(pointers + 4 * i), size = (load32(one + 4) - load32(one)) / 4;
+                store32(places + 4 * i, load32(one) + 4 * (r.next() % 2 ? size : r.next() % (size + 1)));
+            }
+            static const int before[] = {-2, -1, 0};
+            store32(at - 4, r.next() % 2 ? count : before[r.next() % 3]);
+            store32(at, all); store32(at + 4, places); store32(at + 8, count); store32(at + 12, values); store32(at + 16, count);
+        } else if (s.kind == Fixture::Definition) {
             uint32_t definition = room(0x40);
             store32(at, definition); store32(definition, block + MOCK);
             list(definition + 4); store32(definition + 0x14, CONSTANTS); table(definition + 0x1C); table(definition + 0x20);
@@ -115,6 +136,9 @@ void shape(uint32_t block, uint32_t key, Rng& r) {
         }
     }
 }
+struct FilledOnce { uint32_t address, bytes; };
+std::vector<FilledOnce>& filledOnce() { static std::vector<FilledOnce> v; return v; }
+void declareFilledOnce(uint32_t address, uint32_t bytes) { filledOnce().push_back({address, bytes}); }
 void requireInitialised(uint32_t address) { needed().push_back(address); }
 void declareData(uint32_t accessorGlobal, uint32_t itemVtable, bool flag) { items().push_back({accessorGlobal, itemVtable, flag}); if (!defaultItemVtable) defaultItemVtable = itemVtable; }
 void add(Case c) { cases().push_back(std::move(c)); }
@@ -139,7 +163,10 @@ std::vector<uint8_t> globalsAtStart;
 std::map<uint32_t, std::vector<uint8_t>> globalsAfterGame;      // the pages the game's run changed, as it left them
 
 void resetGlobals(bool keepGameResult) {
-    if (globalsAtStart.empty()) globalsAtStart.assign(ptr(GLOBALS), ptr(GLOBALS_END));
+    if (globalsAtStart.empty()) {
+        globalsAtStart.assign(ptr(GLOBALS), ptr(GLOBALS_END));
+        for (const FilledOnce& f : filledOnce()) std::memset(globalsAtStart.data() + (f.address - GLOBALS), 0, f.bytes);
+    }
     globalsAfterGame.clear();
     for (uint32_t page = GLOBALS; page < GLOBALS_END; page += PAGE) {
         const uint8_t* start = globalsAtStart.data() + (page - GLOBALS);
@@ -284,7 +311,10 @@ std::string differences(const Sandbox& sandbox) {
         if (!std::memcmp(ptr(page), expected, PAGE)) continue;
         for (uint32_t o = 0; o < PAGE; o += 4) {
             uint32_t a = word(expected + o), b = word(ptr(page) + o);
-            if (alike(a, b)) continue;
+            // the pointers in a list the game fills once were there before the test: they have to be the same ones
+            bool exact = false;
+            for (const FilledOnce& f : filledOnce()) exact |= page + o >= f.address && page + o < f.address + f.bytes;
+            if (exact ? a == b : alike(a, b)) continue;
             // the first-time flags are cleared for each run after the copy is put back
             bool firstTimeFlag = false;
             for (uint32_t flag : firstTimeFlags) firstTimeFlag |= flag == page + o;
@@ -343,6 +373,8 @@ bool mockingAvailable() {
 #endif
 }
 void registerTransparent(uint32_t address) { transparent().insert(address); }
+std::set<uint32_t>& answeredFor() { static std::set<uint32_t> s; return s; }
+void mockWhenCalled(uint32_t address) { answeredFor().insert(address); }
 
 bool answer(PPCContext& ctx, uint32_t address);
 
@@ -354,7 +386,9 @@ bool mockCall(const char* function, PPCContext& ctx, uint8_t*) {
     // the fixtures' do-nothing virtual function returns nothing, so a caller expecting a number would read whatever
     // the last call left behind, which is not the same on the two sides
     if (address == noop) ctx.f1.f64 = 0;
-    if (transparent().count(address)) { abi::lastCallIntegers = abi::lastCallFloats = -1; return false; }
+    bool isEntry = !m.entered && address == m.entry;
+    if (transparent().count(address) && (isEntry || !answeredFor().count(address))) {
+        if (isEntry) m.entered = true; abi::lastCallIntegers = abi::lastCallFloats = -1; return false; }
     if (!m.entered && address == m.entry) { m.entered = true; abi::lastCallIntegers = abi::lastCallFloats = -1; return false; }
     return answer(ctx, address);
 }

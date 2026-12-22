@@ -69,6 +69,7 @@ public:
     Impl* impl;
 };
 bool mockingAvailable();
+void mockWhenCalled(uint32_t address);                       // a rewritten method that another one's test answers for, like the game's own functions
 void registerTransparent(uint32_t address);                  // a rewritten method: runs for real even when mocking
 std::string compareCalls(const MockRun& game, const MockRun& rewrite);
 void add(Case c);
@@ -86,7 +87,12 @@ enum class Fixture {
     Image,          // a pointer to a big table that is only read, in which every place holds something else (the game's own constants)
     Ring,           // the head of a linked list with up to three nodes, each with an object at +8
     Definition,     // a pointer to an object with a List at +4 and Tables at +0x1C and +0x20 and an Image at +0x14 (a BlockStateDefinition)
+    Number,         // a small number, for what is used as an index
+    Lists,          // a begin and an end: up to three pointers to Lists of a few numbers
+    Combinations,   // a pointer to Lists, then a place in each of them, how many, room for the numbers there, how many (a Cartesian product's iterator)
 };
+// Global data that the game fills in the first time it is asked for: empty at the start of every run.
+void declareFilledOnce(uint32_t address, uint32_t bytes);
 void declareFixture(uint32_t key, int argument, uint32_t offset, Fixture kind);
 
 // A method whose parameters this file cannot make up: listed, so that nobody takes it for tested.

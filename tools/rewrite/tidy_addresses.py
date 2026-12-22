@@ -30,7 +30,7 @@ RESERVED = set(keyword.kwlist) | {'true', 'false', 'nullptr', 'delete', 'new', '
 def sources():
     for root, _, files in os.walk(GAME):
         for f in files:
-            if f.endswith(('.cpp', '.h')) and f not in ('GameAddresses.h', 'PropertyKinds.h'):       # tables of addresses the tools write
+            if f.endswith(('.cpp', '.h')) and f not in ('GameAddresses.h', 'PropertyKinds.h', 'BlockProperties.h'):       # tables of addresses the tools write
                 yield os.path.join(root, f)
 
 
