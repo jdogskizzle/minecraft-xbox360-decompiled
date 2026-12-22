@@ -116,6 +116,8 @@ template <class T> void put(PPCContext& c, Slots& s, T v) {
     }
     s.integer++;
 }
+// a number still in the game's byte order, as a field access gives it: the number itself is passed
+template <class T> void put(PPCContext& c, Slots& s, be<T> v) { put(c, s, T(v)); }
 template <class T> T take(PPCContext& c, Slots& s) {
     T v;
     if constexpr (std::is_floating_point_v<T>) v = T(fpr(c, s.floating++).f64);
