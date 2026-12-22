@@ -26,7 +26,22 @@ from decomp import ROOT, WORK, functions
 from match import Hierarchy
 
 CLASS = re.compile(r'^class\s+(\w+)\s*(?::\s*public\s+(\w+))?\s*\{(.*?)^\};', re.M | re.S)
+TEMPLATE = re.compile(r'^template <class (\w+)>\s*class\s+(\w+)[^;{]*\{(.*?)^\};', re.M | re.S)
+KIND = re.compile(r'^struct (\w+) \{ *// instance ([^\n]+)\n(.*?)^\};', re.M | re.S)
 METHOD = re.compile(r'^\s*([\w:*&<> ]+?)\s+(\w+)\(([^)]*)\)\s*;(?:[ \t]*//[ \t]*(.*))?', re.M)
+
+
+FIXTURE = re.compile(r'\b(list|table|image|ring|definition) at 0x([0-9A-Fa-f]+)(?: of argument (\d))?')
+
+
+def fixtures(key, *notes):
+    """The harness's data for one method, from the `test fixture:` comments of its class and of itself (see Fixture in harness.h)"""
+    out = []
+    for note in notes:
+        for part in re.findall(r'test fixture: *([^\n]*)', note):
+            for kind, offset, argument in FIXTURE.findall(part):
+                out.append(f'static const int fixture_{key}_{argument or "self"}_{offset} = (::mcx::harness::declareFixture(0x{key}, {argument or -1}, 0x{offset}, ::mcx::harness::Fixture::{kind.capitalize()}), 0);')
+    return out
 
 
 def parse_params(text):
@@ -52,7 +67,9 @@ class Binder:
             if p[3] == '0': self.vtable[p[0]] = int(p[2], 16)
             else: self.secondary[p[0], int(p[3], 16)] = int(p[2], 16)
         for name in [n for n in self.vtable if '::' in n]:        # a class inside another is declared by its own name
-            self.vtable.setdefault(name.split('::')[-1], self.vtable[name])
+            self.vtable.setdefault(re.sub(r'^(?:\w+::)+', '', name), self.vtable[name])
+        for name, offset in [k for k in self.secondary if '::' in k[0]]:
+            self.secondary.setdefault((name.split('::')[-1], offset), self.secondary[name, offset])
         self.slot_rows = {}                            # (class, name) -> slot
         for line in open(os.path.join(ROOT, 'symbols', 'tu75_vslots.tsv')):
             p = line.rstrip('\n').split('\t')
@@ -137,6 +154,69 @@ def stage(game, staged, virtual):
     sync_tree(staged, final)
 
 
+def template_glue(binder, headers, sources, root):
+    """Binds the classes the game has once for every type (`template <class Kind> class X`): {class: (header, stubs, hooks)}.
+
+    An instance is a `struct Kind { // instance <the game's type>` of any header, when the game has a table for X<that type>.
+    A method's address is that of its slot in the instance's table, or a constant of the kind (`// address Kind::destroy`).
+    Instances that share a function (the linker merged them) are hooked once, for the first of them."""
+    texts = {h: open(h).read() for h in headers}
+    kinds = []
+    for text in texts.values():
+        space = re.search(r'^namespace (\w+) \{', text, re.M)
+        for m in KIND.finditer(text):
+            constants = dict(re.findall(r'constexpr uint32_t (\w+) = 0x([0-9A-Fa-f]{8});', m.group(3)))
+            kinds.append((m.group(1), (space.group(1) + '::' if space else '') + m.group(1), m.group(2).strip(), constants))
+    out, hooked = {}, {binder.by_name['Function_82B8F2E0'][0]} if 'Function_82B8F2E0' in binder.by_name else set()      # the function of every pure virtual method
+    everything = ''.join(sources.values())
+    for header, text in texts.items():
+        for m in TEMPLATE.finditer(text):
+            parameter, cls = m.group(1), m.group(2)
+            hooks = out.setdefault(cls, (os.path.relpath(header, root), []))[1]
+            for r in METHOD.finditer(m.group(3)):
+                ret, name, note = r.group(1).strip(), r.group(2), r.group(4) or ''
+                if re.match(r'new\b', note.strip()) or name.startswith('GAME_') or ret.endswith(':'): continue
+                params = parse_params(r.group(3))
+                static = ret.startswith('static ')
+                ret = ret[7:].strip() if static else ret
+                slot, constant = re.search(r'\bslot (\d+)', note), re.search(rf'\baddress {parameter}::(\w+)', note)
+                if not slot and not constant: raise SystemExit(f'{cls}<>::{name}: needs // slot N or // address {parameter}::name')
+                if not re.search(rf'\b{cls}<{parameter}>::{name}\(', everything): raise SystemExit(f'{cls}<>::{name} is declared but has no body')
+                for kind, qualified, game, constants in kinds:
+                    table = binder.vtable.get(f'{cls}<{game}>')
+                    if not table: continue
+                    if constant and constant.group(1) not in constants: continue
+                    address = constants[constant.group(1)].upper() if constant else binder.entry(f'{cls}<{game}>', int(slot.group(1)))
+                    if address in hooked: continue
+                    hooked.add(address)
+                    self_t, fn = f'{cls}<{qualified}>', f'{cls}_{kind}_{name}'
+                    title = f'{cls}::{name}<{kind}>'
+                    first = params[:1] if 'result first' in note else []
+                    rest = params[1:] if first else params
+                    if static: before, call = params, f'{self_t}::{name}({", ".join(n for _, n in params)})'
+                    else:
+                        before = first + [(self_t + '*', 'self')] + rest
+                        call = f'self->{name}({", ".join(n for _, n in params)})'
+                    names = ', '.join(n for _, n in before)
+                    hooks.append(f'constexpr Function<0x{address}, {ret}({", ".join(t for t, _ in before)})> {fn}{{}};')
+                    hooks.append(f'MCX_OVERRIDE(mod_{cls}, {address}, {fn}, ({", ".join(f"{t} {n}" for t, n in before)})) {{')
+                    if ret == 'void': hooks += [f'    if (!mod_{cls}.live()) return {fn}.original({names});', f'    MCX_RAN(mod_{cls}, "{title}");', f'    {call};', '}']
+                    else: hooks += [f'    return MCX_CHECK(mod_{cls}, {fn}.original({names}), {call});', '}']
+                    target, original = f'&{self_t}::{name}', fn
+                    if static:                                  # the harness sees it as a method whose object is the first argument
+                        others = params[1:]
+                        first_argument = f'fromAddress<{params[0][0][:-1]}>(toAddress(this))' if params[0][0].endswith('*') else 'toAddress(this)'
+                        hooks.append(f'struct {fn}_as_method : {self_t} {{ {ret} call({", ".join(f"{t} {n}" for t, n in others)}) {{ return {self_t}::{name}({", ".join([first_argument] + [n for _, n in others])}); }} }};')
+                        hooks.append(f'constexpr Function<0x{address}, {ret}({", ".join([self_t + "*"] + [t for t, _ in others])})> {fn}_method{{}};')
+                        original, target = f'{fn}_method', f'static_cast<{ret} ({self_t}::*)({", ".join(t for t, _ in others)})>(&{fn}_as_method::call)'
+                    key = address if 'test fixture' in note else f'{table:08X}'
+                    made = fixtures(key, re.sub(METHOD, '', m.group(3)), note)
+                    hooks += [h for h in made if h not in hooks]
+                    hooks.append(f'static const int harness_{address} = (::mcx::harness::addMethod("{title}", 0x{key}, -1, {original}, {target}), 0);')
+                    hooks.append('')
+    return out
+
+
 def sync_tree(source, target):
     """Makes `target` match `source`, touching only the files whose text differs, so that the compiler's
     dependency check sees what really changed. `source` is removed afterwards."""
@@ -168,10 +248,12 @@ def main():
         for m in re.finditer(r'^[\w:*&<> ]+?\s+(\w+)::(\w+)\([^)]*\)\s*(?:const\s*)?\{', text, re.M):
             defined.add((m.group(1), m.group(2)))
 
+    shaped = {}                                    # name -> the data its tests need
     classes = {}                                   # name -> (base, [(ret, name, params, slot comment)])
     for header in headers:
         text = re.sub(r'/\*.*?\*/', '', open(header).read(), flags=re.S)
         for m in CLASS.finditer(text):
+            if re.match(r' *// new\b', m.group(3)): continue             # a helper class of this source, not one of the game's
             methods = []
             for r in METHOD.finditer(m.group(3)):
                 note = r.group(4) or ''
@@ -184,6 +266,7 @@ def main():
                 if r.group(1).strip().endswith(':') or r.group(2).startswith('GAME_'): continue   # an access label or a layout macro
                 methods.append((r.group(1).strip(), r.group(2), parse_params(r.group(3)), slot.group(1) if slot else None, hint.group(1).upper() if hint else None, result_first, int(ctor.group(1)) if ctor else None, int(second.group(1), 16) if second else 0))
             classes[m.group(1)] = (m.group(2), methods, os.path.relpath(header, root))
+            shaped[m.group(1)] = '\n'.join(re.findall(r'^ *// (test fixture:[^\n]*)', m.group(3), re.M))
 
     binder = Binder({c: v[0] for c, v in classes.items()})
     resolve = binder.resolve
@@ -300,6 +383,8 @@ def main():
                 vt = binder.vtable.get(cls)
                 if vt and offset:
                     hooks.append(f'static const int harness_base_{address} = (::mcx::harness::declareSecondBase(0x{vt:08X}, {offset}, 0x{binder.secondary[cls, offset]:08X}), 0);')
+                if not vt and shaped[cls]: vt = int(address, 16)      # a class without virtual methods: the harness knows each method by its address
+                if vt and shaped[cls]: hooks += [h for h in fixtures(f'{vt:08X}', shaped[cls]) if h not in hooks]
                 if vt and 'const char*' not in sig.replace(' *', '*'):
                     hooks.append(f'static const int harness_{address} = (::mcx::harness::addMethod("{cls}::{name}", 0x{vt:08X}, {scope_key if slot is not None else -1}, {fn}, &{cls}::{body_name}{", " + str(offset) if offset else ""}), 0);')
                 hooks.append('')
@@ -325,6 +410,9 @@ def main():
         if cls in switches: lines += ['// ---- rewritten methods replace the game\'s ----', f'static const Mod mod_{cls}("rewrite_{cls}", "rewritten {cls} class");', '']
         lines += hooks
         files[f'glue_{cls}.cpp'] = '\n'.join(lines) + '\n'
+    for cls, (header, hooks) in template_glue(binder, headers, sources, root).items():
+        files[f'glue_{cls}.cpp'] = '\n'.join(top + [f'#include "{header}"', '', 'using namespace mcx;', '',
+            f'static const Mod mod_{cls}("rewrite_{cls}", "rewritten {cls} class");', ''] + hooks) + '\n'
     os.makedirs(output, exist_ok=True)
     for name in os.listdir(output):
         if name.startswith('glue_') and name.endswith('.cpp') and name not in files: os.remove(os.path.join(output, name))

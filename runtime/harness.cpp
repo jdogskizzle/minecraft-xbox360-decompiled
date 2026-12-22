@@ -38,7 +38,7 @@ struct Outside { uint32_t address; uint8_t bytes[POINTED_AT]; };
 std::vector<Outside> pointedAt;
 constexpr uint32_t BELOW = 0x1000;       // how far under the block a second base's methods may reach (their `this` is the block)
 constexpr uint32_t BLOCK = 0x5800, RANDOM = 0x5700, ARGUMENT = 0x5600, MOCK = 0x5000, MOCK_VTABLE = 0x5100, OBJECT = 0x0, OBJECT_SIZE = 0x2000, LEVEL = 0x2000, LEVEL_SIZE = 0x800,
-                   SYNCHED = 0x2800, VTABLE = 0x2C00, ITEMS = 0x3000, ITEM_COUNT = 64;
+                   SYNCHED = 0x2800, VTABLE = 0x2C00, ITEMS = 0x3000, ITEM_COUNT = 64, SHAPES = 0x4600, CONSTANTS = 0x82010000;
 uint32_t noop = 0;
 #define MCX_HEX_(x) 0x##x
 #define MCX_HEX(x) MCX_HEX_(x)
@@ -75,6 +75,46 @@ std::vector<SecondBase>& secondBases() { static std::vector<SecondBase> v; retur
 uint32_t argumentObject(const Sandbox& sandbox, int copy, int index) { return sandbox.block[copy] + ARGUMENT + 0x40 * uint32_t(index & 3); }
 void noopFunction(uint32_t address) { noop = address; }
 void declareSecondBase(uint32_t primary, uint32_t offset, uint32_t vtable) { secondBases().push_back({primary, offset, vtable}); }
+struct Shape { uint32_t key; int argument; uint32_t offset; Fixture kind; };
+std::vector<Shape>& shapes() { static std::vector<Shape> v; return v; }
+void declareFixture(uint32_t key, int argument, uint32_t offset, Fixture kind) { shapes().push_back({key, argument, offset, kind}); }
+
+// Puts the declared data of a class into its sandbox (SHAPES is a part of the block nothing else uses).
+void shape(uint32_t block, uint32_t key, Rng& r) {
+    uint32_t next = block + SHAPES;
+    auto room = [&](uint32_t bytes) { uint32_t at = next; next += bytes; return at; };
+    auto object = [&] { uint32_t pick = r.next() % 6; return pick < 4 ? block + ARGUMENT + 0x40 * pick : block + MOCK; };
+    auto list = [&](uint32_t at) {
+        uint32_t entries = room(16), count = r.next() % 5;
+        for (uint32_t i = 0; i < 4; i++) store32(entries + 4 * i, object());
+        store32(at, entries); store32(at + 4, entries + 4 * count);
+    };
+    auto table = [&](uint32_t at) {
+        uint32_t numbers = room(0x40);
+        for (uint32_t i = 0; i < 0x40; i += 4) store32(numbers + i, r.next() & 0x0F0F0F0F);
+        store32(at, numbers);
+    };
+    for (const Shape& s : shapes()) {
+        if (s.key != key) continue;
+        uint32_t at = (s.argument < 0 ? block + OBJECT : block + ARGUMENT + 0x40 * uint32_t(s.argument & 3)) + s.offset;
+        if (s.kind == Fixture::List) list(at);
+        else if (s.kind == Fixture::Table) table(at);
+        else if (s.kind == Fixture::Image) store32(at, CONSTANTS);
+        else if (s.kind == Fixture::Definition) {
+            uint32_t definition = room(0x40);
+            store32(at, definition); store32(definition, block + MOCK);
+            list(definition + 4); store32(definition + 0x14, CONSTANTS); table(definition + 0x1C); table(definition + 0x20);
+        } else {
+            uint32_t head = room(16), last = head;
+            for (uint32_t i = r.next() % 4; i; i--) {
+                uint32_t node = room(16);
+                store32(last, node); store32(node + 4, last); store32(node + 8, object());
+                last = node;
+            }
+            store32(last, head); store32(head + 4, last); store32(at, head);
+        }
+    }
+}
 void requireInitialised(uint32_t address) { needed().push_back(address); }
 void declareData(uint32_t accessorGlobal, uint32_t itemVtable, bool flag) { items().push_back({accessorGlobal, itemVtable, flag}); if (!defaultItemVtable) defaultItemVtable = itemVtable; }
 void add(Case c) { cases().push_back(std::move(c)); }
@@ -172,6 +212,7 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
         // works as both: as the pointed-to object it has the mock vtable, and as a vtable its entries do nothing.
         for (uint32_t i = 1; i < 0x40; i++) store32(block + MOCK + 4 * i, noop);
         for (uint32_t i = 0; i < 4; i++) store32(block + ARGUMENT + 0x40 * i, block + MOCK);
+        shape(block, vtable, r);
         sandbox.object[0] = sandbox.object[1] = block + OBJECT;
         sandbox.block[1] = block;
         { uint32_t mock = block + MOCK; guarded([&] { g_base[block + (mock >> 3) + 2524] = 0; }); }

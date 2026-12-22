@@ -22,7 +22,7 @@ HEADER = os.path.join(GAME, 'headers', 'common', 'GameAddresses.h')
 DECL = re.compile(r'mcx::Function<\s*0x([0-9A-Fa-f]{8})\s*,')
 LOCAL = re.compile(r'constexpr\s+mcx::Function<\s*(?:0x([0-9A-Fa-f]{8})|[\w:]+)\s*,.*?>\s+(\w+)\s*\{\s*\}\s*;')
 UNNAMED = re.compile(r'^(FUN_|Function_|sub_|thunk_|LAB_)')
-RESERVED = set(keyword.kwlist) | {'delete', 'new', 'register', 'union', 'class', 'struct', 'template', 'default', 'switch',
+RESERVED = set(keyword.kwlist) | {'true', 'false', 'nullptr', 'delete', 'new', 'register', 'union', 'class', 'struct', 'template', 'default', 'switch',
                                   'and', 'or', 'not', 'xor', 'this', 'operator', 'typename', 'namespace', 'virtual', 'int',
                                   'long', 'short', 'char', 'float', 'double', 'void', 'bool', 'signed', 'unsigned', 'auto'}
 
@@ -30,7 +30,7 @@ RESERVED = set(keyword.kwlist) | {'delete', 'new', 'register', 'union', 'class',
 def sources():
     for root, _, files in os.walk(GAME):
         for f in files:
-            if f.endswith(('.cpp', '.h')) and f != 'GameAddresses.h':
+            if f.endswith(('.cpp', '.h')) and f not in ('GameAddresses.h', 'PropertyKinds.h'):       # tables of addresses the tools write
                 yield os.path.join(root, f)
 
 

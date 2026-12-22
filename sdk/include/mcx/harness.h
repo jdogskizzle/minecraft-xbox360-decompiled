@@ -77,6 +77,23 @@ void declareData(uint32_t accessorGlobal, uint32_t itemVtable, bool flag);   // 
 void noopFunction(uint32_t address);
 void declareSecondBase(uint32_t primary, uint32_t offset, uint32_t vtable);   // fixtures give the object this vtable at this offset too       // a game function that does nothing (the fixtures' notification slot)
 
+// Data with a shape for a class whose code walks it (random words would be an endless list). `key` is what the harness knows
+// the method by: its class's vtable, or the function's address. The word at `offset` of the object (argument -1) or of a
+// pointer argument leads to it.
+enum class Fixture {
+    List,           // a begin and an end: up to four objects, among them the ones the arguments point at
+    Table,          // a pointer to small numbers
+    Image,          // a pointer to a big table that is only read, in which every place holds something else (the game's own constants)
+    Ring,           // the head of a linked list with up to three nodes, each with an object at +8
+    Definition,     // a pointer to an object with a List at +4 and Tables at +0x1C and +0x20 and an Image at +0x14 (a BlockStateDefinition)
+};
+void declareFixture(uint32_t key, int argument, uint32_t offset, Fixture kind);
+
+// A method whose parameters this file cannot make up: listed, so that nobody takes it for tested.
+inline void addUntested(const char* name) {
+    add({name, [](Rng&, std::string& detail, bool) { detail = "not tested: the harness cannot make its arguments (is a pointer declared as a number?)"; return Verdict::Fault; }});
+}
+
 template <class T> T generate(Rng& rng, const Sandbox& sandbox, int copy, int index) {
     if constexpr (std::is_pointer_v<T>) return fromAddress<std::remove_pointer_t<T>>(argumentObject(sandbox, copy, index));
     else if constexpr (std::is_same_v<T, bool>) return rng.next() & 1;
@@ -240,7 +257,7 @@ void addStatic(const char* name, Function<Address, R(A)> game, R (*rewrite)(A)) 
 // Registers a rewritten method. Parameters can be numbers or pointers (an artificial object).
 template <uint32_t Address, class R, class C, class... A>
 void addMethod(const char* name, uint32_t vtable, int slot, Function<Address, R(C*, A...)> game, R (C::*rewrite)(A...), int base = 0) {
-    if constexpr (!((std::is_arithmetic_v<A> || std::is_pointer_v<A>) && ...)) return;
+    if constexpr (!((std::is_arithmetic_v<A> || std::is_pointer_v<A>) && ...)) addUntested(name);
     else addCase<Address, R, C, A...>(name, vtable, slot, 0, (std::is_pointer_v<A> || ...),
         // a method of a second base class gets a pointer to that base, `base` bytes into the object
         [=](Sandbox&, C* object, A... x) { return game.original(reinterpret_cast<C*>(reinterpret_cast<uint8_t*>(object) + base), x...); },
@@ -250,7 +267,7 @@ void addMethod(const char* name, uint32_t vtable, int slot, Function<Address, R(
 // The same for a method that returns a structure through a pointer the game passes before the object.
 template <uint32_t Address, class R, class P0, class C, class... A>
 void addMethod(const char* name, uint32_t vtable, int slot, Function<Address, R(P0, C*, A...)> game, R (C::*rewrite)(P0, A...)) {
-    if constexpr (!std::is_pointer_v<P0> || !((std::is_arithmetic_v<A> || std::is_pointer_v<A>) && ...)) return;
+    if constexpr (!std::is_pointer_v<P0> || !((std::is_arithmetic_v<A> || std::is_pointer_v<A>) && ...)) addUntested(name);
     else addCase<Address, R, C, A...>(name, vtable, slot, 1, true,
         [=](Sandbox& s, C* object, A... x) { return game.original(fromAddress<std::remove_pointer_t<P0>>(argumentObject(s, 0, 0)), object, x...); },
         [=](Sandbox& s, C* object, A... x) { return (object->*rewrite)(fromAddress<std::remove_pointer_t<P0>>(argumentObject(s, 1, 0)), x...); });
