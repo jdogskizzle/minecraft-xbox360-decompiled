@@ -149,6 +149,7 @@ def distribute(kind, text, legacy=None):
         if not os.path.exists(path) and path not in by_file: continue
         old = open(path, errors='replace').read() if os.path.exists(path) else '// Constants that belong to no class with a header of its own.\n#pragma once\n#include <cstdint>\n'
         stripped = BLOCK.sub(lambda m: '' if m.group('what') == what else m.group(0), old).rstrip('\n') + '\n'
+        stripped = re.sub(r'\n{3,}', '\n\n', stripped)        # the gap a removed block leaves
         blocks = ''
         for group in sorted(by_file.get(path, {})):
             ns = f'game::{kind}::{group}'
