@@ -32,7 +32,7 @@ KNOWN = {
     0x8238C850: ('newPathFinder', 'uint32_t', ['uint32_t']),
     0x825CDBB0: ('newTurtlePathFinder', 'uint32_t', ['uint32_t']),
     0x825DA3D8: ('newPermanentVec3', 'uint32_t', ['double', 'double', 'double']),
-    0x821F3208: ('initAvoidEntityGoal', 'void', ['uint32_t', 'uint32_t', 'float', 'uint32_t', 'double', 'double']),
+    0x821F3208: ('initAvoidEntityGoal', 'void', ['uint32_t', 'uint32_t', 'uint32_t', 'float', 'double', 'double']),
     0x82B8F5D0: ('typeOf', 'uint32_t', ['uint32_t']),
     0x82490E50: ('constructNodeEvaluator', 'uint32_t', ['uint32_t']),
     0x82488480: ('destroyMoveThroughVillageGoal', 'void', ['uint32_t']),
@@ -44,7 +44,7 @@ VTABLES = {0x820032D4: 'goalVtable', 0x82050D88: 'targetSelectorVtable', 0x82050
 DATA, group = {}, ''
 # a class's further constructors, which need names of their own
 ALTERNATIVES = {0x824FE218: 'WithDefaultInterval', 0x824FEA10: 'WithDefaultInterval', 0x82416FA0: 'WithChance', 0x8246A3E8: 'WithDefaults',
-                0x8250E8F0: 'WithIntervals', 0x825AE610: 'WithDefaults', 0x823C3F30: 'WithChance'}
+                0x8250E8F0: 'WithIntervals', 0x825AE610: 'WithDefaults', 0x823C3F30: 'WithChance', 0x825D52F8: 'WithChance', 0x82240838: 'WithPartners', 0x821F32C0: 'WithDefaultPredicate'}
 for line in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'work', 'game', 'headers', 'common', 'GameData.h')):
     space = re.match(r'namespace (?:game::data::)?(\w+) \{', line)
     if space: group = space.group(1)

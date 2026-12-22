@@ -83,14 +83,30 @@ Sandbox::~Sandbox() { if (block[0]) mcx::free(block[0]); }
 
 // "Already set up" flags of values that a game function fills in the first time it runs. Cleared before both
 // runs, or the rewrite would find the work already done by the game's code.
-void resetFirstTimeFlags() {
-    for (uint32_t flag : {0x82C7F050u,      // Turtle::registerGoals
-                          0x82C7CE94u,      // Ocelot::registerGoals
-                          0x82C7F058u,      // ZombieVillager::getInteractionTooltip
-                          0x82C7D238u,      // Rabbit::registerGoals
-                          0x82CCF59Cu,      // LocalPlayer::awardStat (which item ids it has looked up)
-                          0x82C1FF18u})     // Entity::_init (the next entity id, which it counts up)
-        store32(flag, 0);
+constexpr uint32_t firstTimeFlags[] = {
+    0x82C7F050,      // Turtle::registerGoals
+    0x82C7CE94,      // Ocelot::registerGoals
+    0x82C7F058,      // ZombieVillager::getInteractionTooltip
+    0x82C7D238,      // Rabbit::registerGoals
+    0x82CCF59C,      // LocalPlayer::awardStat (which item ids it has looked up)
+    0x82C1FF18};     // Entity::_init (the next entity id, which it counts up)
+void resetFirstTimeFlags() { for (uint32_t flag : firstTimeFlags) store32(flag, 0); }
+
+// The game's own global data (the .data section of its executable). Every run starts from the same copy of it, and what
+// the rewrite leaves there has to be what the game's code left.
+constexpr uint32_t GLOBALS = 0x82C10000, GLOBALS_END = 0x82D18000, PAGE = 0x1000;
+std::vector<uint8_t> globalsAtStart;
+std::map<uint32_t, std::vector<uint8_t>> globalsAfterGame;      // the pages the game's run changed, as it left them
+
+void resetGlobals(bool keepGameResult) {
+    if (globalsAtStart.empty()) globalsAtStart.assign(ptr(GLOBALS), ptr(GLOBALS_END));
+    globalsAfterGame.clear();
+    for (uint32_t page = GLOBALS; page < GLOBALS_END; page += PAGE) {
+        const uint8_t* start = globalsAtStart.data() + (page - GLOBALS);
+        if (!std::memcmp(ptr(page), start, PAGE)) continue;
+        if (keepGameResult) globalsAfterGame[page].assign(ptr(page), ptr(page) + PAGE);
+        std::memcpy(ptr(page), start, PAGE);
+    }
 }
 
 bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
@@ -98,6 +114,7 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
     demandPages = 0;
     // memory outside the sandbox that earlier runs may have written through null or garbage pointers
     guarded([] { std::memset(g_base, 0, 0x2000); });
+    resetGlobals(false);
     resetFirstTimeFlags();
     for (uint32_t page : mappedOnDemand) madvise(ptr(page), 0x1000, MADV_DONTNEED);
     uint64_t seed = rng.next();
@@ -190,6 +207,7 @@ void between(Sandbox& sandbox) {
     guarded([] { std::memset(g_base, 0, 0x2000); });
     // a bit set in a table at an offset computed from the mock object's address (LocalPlayer::awardStat)
     { uint32_t mock = sandbox.block[0] + MOCK; guarded([&] { g_base[sandbox.block[0] + (mock >> 3) + 2524] = 0; }); }
+    resetGlobals(true);
     resetFirstTimeFlags();
     for (uint32_t page : mappedOnDemand) madvise(ptr(page), 0x1000, MADV_DONTNEED);
     for (const Outside& saved : pointedAt)
@@ -201,20 +219,39 @@ std::string differences(const Sandbox& sandbox) {
     const uint8_t* game = sandbox.afterGame.data();
     const uint8_t* rewrite = ptr(sandbox.block[0]);
     auto word = [](const uint8_t* at) { uint32_t v; std::memcpy(&v, at, 4); return __builtin_bswap32(v); };
-    for (uint32_t o = 0; o < BLOCK; o += 4) {
-        uint32_t a = word(game + o), b = word(rewrite + o);
-        if (a == b) continue;
+    auto alike = [](uint32_t a, uint32_t b) {
+        if (a == b) return true;
         // two allocations the code made for itself can't have the same address: the same size will do
         // (an address in the game's heap region, 0x60000000 up: the object may be live or freed by now, so only the region is compared)
-        if (a >= 0x40000000 && a < 0x80000000 && b >= 0x40000000 && b < 0x80000000) continue;
+        if (a >= 0x40000000 && a < 0x80000000 && b >= 0x40000000 && b < 0x80000000) return true;
         // the high word of a double that is not a number: which NaN comes out depends on operand order
-        if ((a & 0x7FF80000) == 0x7FF80000 && (b & 0x7FF80000) == 0x7FF80000) continue;
+        return (a & 0x7FF80000) == 0x7FF80000 && (b & 0x7FF80000) == 0x7FF80000;
+    };
+    for (uint32_t o = 0; o < BLOCK; o += 4) {
+        uint32_t a = word(game + o), b = word(rewrite + o);
+        if (alike(a, b)) continue;
         char text[160];
         const char* where = o < OBJECT_SIZE ? "object" : o < SYNCHED ? "level" : o < ITEMS ? "synched table" : o < MOCK ? "synched value" : o < ARGUMENT ? "mock object" : "argument object";
         uint32_t at = o < OBJECT_SIZE ? o : o < SYNCHED ? o - LEVEL : o < ITEMS ? o - SYNCHED : o < MOCK ? o - ITEMS : o < ARGUMENT ? o - MOCK : o - ARGUMENT;
         std::snprintf(text, sizeof text, "%s +0x%X differs: 0x%08X in the game, 0x%08X in the rewrite", where, at, a, b);
         if (getenv("MCX_HARNESS_DEBUG") && o < sandbox.initial.size()) log("harness: block +0x%X started as 0x%08X", o, word(sandbox.initial.data() + o));
         return text;
+    }
+    for (uint32_t page = GLOBALS; page < GLOBALS_END; page += PAGE) {
+        auto changed = globalsAfterGame.find(page);
+        const uint8_t* expected = changed == globalsAfterGame.end() ? globalsAtStart.data() + (page - GLOBALS) : changed->second.data();
+        if (!std::memcmp(ptr(page), expected, PAGE)) continue;
+        for (uint32_t o = 0; o < PAGE; o += 4) {
+            uint32_t a = word(expected + o), b = word(ptr(page) + o);
+            if (alike(a, b)) continue;
+            // the first-time flags are cleared for each run after the copy is put back
+            bool firstTimeFlag = false;
+            for (uint32_t flag : firstTimeFlags) firstTimeFlag |= flag == page + o;
+            if (firstTimeFlag && changed == globalsAfterGame.end()) continue;
+            char text[160];
+            std::snprintf(text, sizeof text, "the game's global 0x%08X differs: 0x%08X in the game, 0x%08X in the rewrite", page + o, a, b);
+            return text;
+        }
     }
     return "";
 }

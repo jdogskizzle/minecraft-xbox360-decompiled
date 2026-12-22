@@ -51,6 +51,8 @@ class Binder:
             if p[0] == 'class': continue
             if p[3] == '0': self.vtable[p[0]] = int(p[2], 16)
             else: self.secondary[p[0], int(p[3], 16)] = int(p[2], 16)
+        for name in [n for n in self.vtable if '::' in n]:        # a class inside another is declared by its own name
+            self.vtable.setdefault(name.split('::')[-1], self.vtable[name])
         self.slot_rows = {}                            # (class, name) -> slot
         for line in open(os.path.join(ROOT, 'symbols', 'tu75_vslots.tsv')):
             p = line.rstrip('\n').split('\t')
