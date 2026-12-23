@@ -96,8 +96,12 @@ void memoryInit() {
 // The console's addresses wrap around after the last one to address 0, where the harness keeps zeros: gives code that
 // reads a field of an object at the very end of memory the same zeros.
 void openBeyondEnd() { mprotect(g_base + ADDRESS_SPACE, BEYOND_END, PROT_READ | PROT_WRITE); }
-// what a test wrote through a small negative pointer
-void clearTopOfMemory() { constexpr size_t PAGE = 0x1000; std::memset(g_base + ADDRESS_SPACE - PAGE, 0, PAGE + BEYOND_END); }
+// what a test wrote through a small number that was meant to be a pointer, a negative or a positive one
+void clearEndsOfMemory() {
+    constexpr size_t PAGE = 0x1000;
+    std::memset(g_base + ADDRESS_SPACE - PAGE, 0, PAGE + BEYOND_END);
+    std::memset(g_base, 0, PAGE);
+}
 
 // The table with the address of every function lies in the guest's address space, behind the game's image. A copy of a
 // random, enormous length would overwrite it and the memory of the test with it: writing there ends the run instead.

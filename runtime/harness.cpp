@@ -247,7 +247,7 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
     for (BigArgument& big : bigArguments) big.afterGame.clear();
     // memory outside the sandbox that earlier runs may have written through null or garbage pointers
     guarded([] { std::memset(g_base, 0, 0x2000); });
-    guarded(clearTopOfMemory);
+    guarded(clearEndsOfMemory);
     resetGlobals(false);
     resetFirstTimeFlags();
     for (uint32_t page : mappedOnDemand) madvise(ptr(page), 0x1000, MADV_DONTNEED);
@@ -346,11 +346,11 @@ void between(Sandbox& sandbox) {
     // what the game's code wrote through a null or garbage pointer goes too: the bottom of memory, and every page
     // that was only mapped because it was touched
     guarded([] { std::memset(g_base, 0, 0x2000); });
-    guarded(clearTopOfMemory);
+    guarded(clearEndsOfMemory);
     // a bit set in a table at an offset computed from the mock object's address (LocalPlayer::awardStat)
     { uint32_t mock = sandbox.block[0] + MOCK; guarded([&] { g_base[sandbox.block[0] + (mock >> 3) + 2524] = 0; }); }
     guarded([] { std::memset(g_base, 0, 0x2000); });          // a null pointer led there
-    guarded(clearTopOfMemory);   // and a small negative one here
+    guarded(clearEndsOfMemory);   // and a small negative one here
     resetGlobals(true);
     resetFirstTimeFlags();
     for (uint32_t page : mappedOnDemand) madvise(ptr(page), 0x1000, MADV_DONTNEED);

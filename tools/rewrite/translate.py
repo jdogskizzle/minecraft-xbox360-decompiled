@@ -1313,7 +1313,10 @@ class Translator:
     # ---- calls
     def arguments(self, takes, state, first='r3', stack={}):
         """the values of a call's arguments, in the order of its signature (stack: place -> value of those that are not in registers)"""
-        def half(r): return state.regs.get(r, ('',))[0] in ('fctiw', 'fctid', 'bits')
+        def half(r):
+            x = state.regs.get(r, ('',))
+            if x[0] == 'bits' and (self.floating(x[1]) if r[0] == 'r' else wide(x[1])): return False           # all the bits of a number, handed over as they are
+            return x[0] in ('fctiw', 'fctid', 'bits')
         if any(half(r) for r in takes if r[0] == 'f'): takes = {r for r in takes if r[0] != 'f'}          # half a conversion is nobody's argument: these numbers are left over
         takes = {r for r in takes if not half(r)}
         for r in sorted(takes):
@@ -1554,6 +1557,7 @@ class Translator:
         first = self.origin(state.regs.get('r3', C(0))) != object_
         if first and self.origin(state.regs.get('r4', C(0))) != object_: self.through_pointer(raw, state, out, live, tail); return
         owner = self.types.object(object_)
+        self.site_slot = slot
         written = self.guess(state, first) | {r for r in self.machine.passed.get(self.f.address, ()) if state.regs.get(r) == ('arg', r)}
         takes = self.types.virtual(owner, slot, written) if owner else None
         if takes is None: takes = written
@@ -1622,16 +1626,24 @@ class Translator:
         self.choice = first
         return choice
 
+    # Calls of unknown objects whose argument was also kept elsewhere, (function, slot) -> registers. Found by the order in which
+    # the compiler hands out registers: r11, r10 ... r4 and round again. One out of this order was chosen for the call.
+    ALSO_GIVEN = {(0x822CEA40, 16): ('r4',),           # the saved game: how large a buffer has to be
+                  (0x82A2C1F8, 4): ('r4',)}
+    site_slot = None
     def guess(self, state, first):
         """an argument register that was written and never read again was written for this call"""
         whole = [int(r[1:]) for r in self.unread if r[0] == 'r' and r in state.regs]
         known = next((n for n in range(1, 14) if f'f{n}' not in state.regs and f'f{n}' not in state.given), 14)       # numbers are passed in f1, f2 ... without a gap: one further on is left over
         floats = [n for n in range(1, known) if f'f{n}' in self.unread]
         takes = {f'f{n}' for n in range(1, max(floats, default=0) + 1)}
+        for r in self.ALSO_GIVEN.get((self.f.address, self.site_slot), ()):
+            if r in state.regs: whole.append(int(r[1:]))
+            elif r in state.given and r not in self.wanted: raise Forgotten(r)
         top = max(whole, default=3)
         gaps = 0
         for n in range(4, top + 1):
-            if f'r{n}' in self.unread or gaps >= len(takes) : takes.add(f'r{n}')
+            if f'r{n}' in self.unread or n in whole or gaps >= len(takes) : takes.add(f'r{n}')
             else: gaps += 1
         return takes
 
