@@ -37,6 +37,7 @@ class Call:
 
 
 class Var:
+    truth = False                      # kept so that its calls happen in time: never anything but true or false
     around = None                      # the conversion its value is in the middle of
     def __init__(self, init=None, floating=False, loop=None, why=''):
         self.wide = init is not None and wide(init)
@@ -92,7 +93,7 @@ def add(a, b):
 
 
 BOOLEAN = {'cmp', 'and2', 'or2', 'not1'}
-def boolean(e): return e[0] in BOOLEAN or is_c(e, 0) or is_c(e, 1) or e[0] == 'call' and e[1].boolean or e[0] == 'sel' and boolean(e[2]) and boolean(e[3])
+def boolean(e): return e[0] in BOOLEAN or e[0] == 'var' and e[1].truth or is_c(e, 0) or is_c(e, 1) or e[0] == 'call' and e[1].boolean or e[0] == 'sel' and boolean(e[2]) and boolean(e[3])
 def truth(e): return boolean(e) and e[0] != 'c'
 WIDE_RESULTS = {0x82458F10, 0x82400300}              # Mth::getSeed, Level::getGameTime
 
@@ -206,6 +207,28 @@ class LongResult(Exception):
     def __init__(self, site): self.site = site
 
 
+def floating_results(statements, floating):
+    """a call leaves something in r3 and f1; where its result goes to a floating point variable or place, f1 is meant"""
+    def all_of(body):
+        for s in body:
+            yield s
+            for b in ([s.then, s.other] if isinstance(s, If) else [s.body] if isinstance(s, Loop) else []): yield from all_of(b)
+    def is_number(e): return is_number(e[2]) or is_number(e[3]) if e[0] == 'sel' else floating(e)
+    changed = True
+    def mark(e):
+        nonlocal changed
+        if e[0] == 'call' and e[1].result != 'f1': e[1].result = 'f1'; changed = True
+        elif e[0] == 'sel': mark(e[2]); mark(e[3])
+        elif e[0] == 'var' and not e[1].floating: e[1].floating = changed = True
+    while changed:
+        changed = False
+        for s in all_of(statements):
+            if isinstance(s, (Let, Assign)) and s.value is not None and (s.var.floating or is_number(s.value)):
+                if not s.var.floating: s.var.floating = changed = True
+                mark(s.value)
+            elif isinstance(s, Store) and s.size[0] == 'f': mark(s.value)
+
+
 def numeric_uses(statements):
     """where the calls are whose result was taken for true or false, although some of the code uses it as a number"""
     found, kept = set(), {}
@@ -261,6 +284,7 @@ class Translator:
                     self.settled_test(f.blocks[f.address])
                 else: raise
                 continue
+            floating_results(out, self.floating)
             more = numeric_uses(out) - self.numbers
             if not more: return out
             self.numbers |= more
@@ -282,7 +306,11 @@ class Translator:
         state.regs['r1'], state.regs['r13'] = ('sp', f.frame), ('arg', 'r13')
         state.regs.update(start)
         for o, size in self.unset.items(): state.stack[o] = (size, ('fc', 0.0, size) if size[0] == 'f' else ('c64', 0) if size == 'u64' else C(0))
-        self.unread, self.fresh, self.site = {}, True, None
+        self.unread, self.fresh, self.site, self.outgoing = {}, True, None, set()
+        # an argument on the stack that the function changes where it stands
+        for i in [i for b in f.blocks.values() for i in b.code if i.op in self.STORE and i.args[-1].endswith('(r1)')]:
+            o, size = i.memory(i.args[-1])[0], self.STORE[i.op]
+            if o >= f.frame + 0x50 and o not in state.stack: state.stack[o] = (size, self.load(state, size, ('sp', o), []))
         out, end = self.run(address, None, state)
         if end is not None: raise Unsupported('falls off the end')
         while out and isinstance(out[-1], Return) and out[-1].value is None: out.pop()
@@ -468,7 +496,7 @@ class Translator:
     def merge(self, condition, then, a, other, b, meet, out):
         live = self.live[meet] if meet in self.live else set()
         state, made = State(), {}
-        pairs = [(('r', r), a.regs.get(r), b.regs.get(r)) for r in sorted(live | {'r1'} | (set(a.regs) & set(b.regs) & set(self.unread)))]
+        pairs = [(('r', r), a.regs.get(r), b.regs.get(r)) for r in sorted(live | {'r1'} | (set(a.regs) & set(b.regs) & (set(self.unread) | {r for r, e in a.regs.items() if e == ('arg', r) == b.regs.get(r)})))]          # and what the caller gave, which a virtual method may look at
         pairs += [(('s', o), a.stack.get(o), b.stack.get(o)) for o in sorted(set(a.stack) & set(b.stack))]
         lets = []
         for (kind, key), x, y in pairs:
@@ -482,7 +510,11 @@ class Translator:
                 if x[0] == y[0] == 'compared' and {x[1], y[1]} == {'u', 's'}: return ('compared', 'same', one(x[2], y[2]), one(x[3], y[3]))          # good for a test of equality only
                 if x[0] == y[0] and x[0] in ('bits', 's64', 'u64', 'fctiw', 'fctid') and (x[0] != 'bits' or self.floating(x[1]) == self.floating(y[1])): return (x[0], one(x[1], y[1]))
                 if x[0] == y[0] == 'compared': return ('compared', x[1], one(x[2], y[2]), one(x[3], y[3])) if x[1] == y[1] else ('compared', None, x, y)
-                if not then and not other: return select(condition, x, y)
+                if not then and not other:
+                    nonlocal condition
+                    if condition[0] != 'var' and self.has_calls(condition):          # its calls happen here, not where the value is used
+                        var = Var(condition, loop=self.here()); var.truth = boolean(condition); out.append(Let(var, condition)); condition = ('var', var)
+                    return select(condition, x, y)
                 if (x, y) not in made:
                     var = Var(floating=self.floating(x) or self.floating(y), loop=self.here())
                     lets.append(Let(var, None)); then_, other_ = Assign(var, x), Assign(var, y)
@@ -506,7 +538,7 @@ class Translator:
         if k == 'call': return e[1].result == 'f1'
         if k == 'var': return e[1].floating
         if k == 'ld': return e[1] in ('f32', 'f64')
-        if k == 'sel': return self.floating(e[2])
+        if k == 'sel': return self.floating(e[2]) or self.floating(e[3])
         return k in ('fc', 'fop', 'i2d', 'single', 'fneg', 'fabs', 'fma', 'fsel', 'fsqrt', 'bitsf', 'bitsd', 'fctid', 'fctiw')
 
     def short_circuit(self, condition, yes, no, state, out):
@@ -698,7 +730,7 @@ class Translator:
             return ('var', made[e])
         for r, e in list(state.regs.items()):
             if r in live or r[:2] == 'cr' or r == 'ca': state.regs[r] = fix(e)
-            elif self.loads(e): del state.regs[r]
+            elif self.loads(e) and (not only_stack or any(x[0] == 'ld' and x[2][0] == 'sp' for x in walk(e))): del state.regs[r]
         for o, (size, e) in list(state.stack.items()): state.stack[o] = (size, fix(e))
 
     def private(self, offset):
@@ -786,12 +818,12 @@ class Translator:
 
     def store(self, state, size, address, value, out, live):
         if address[0] == 'sp':
-            o = address[1]
+            o = address[1]; self.outgoing.add(o)
             width = {'u8': 1, 'u16': 2, 'u32': 4, 'f32': 4}.get(size, 8)
             for k in [k for k, (s, _) in state.stack.items() if k < o + width and o < k + {'u8': 1, 'u16': 2, 'u32': 4, 'f32': 4}.get(s, 8)]: del state.stack[k]
             if value[0] == 'arg' and re.fullmatch(r'[rf](1[4-9]|2\d|3[01])', value[1]) and size in ('u64', 'f64'): state.stack[o] = (size, value); return
             if size in ('u8', 'u16'): value = narrow(value, int(size[1:]))
-            if self.private(o) or o >= self.f.frame and o not in self.escaped or o < 0: state.stack[o] = (size, value); return
+            if self.private(o) or o >= self.f.frame and not any(self.f.frame <= b <= o for b in self.escaped) or o < 0: state.stack[o] = (size, value); return
             if size in ('u64', 'f64') and value[0] in ('s64', 'u64', 'fctiw', 'fctid'): state.stack[o] = (size, value); return      # a number on its way between the two kinds of register
             self.settle(state, out, set(live) | set(self.unread), only_stack=True)
             if self.simple(value): state.stack[o] = (size, value)
@@ -800,6 +832,12 @@ class Translator:
         out.append(Store(size, address, value))
 
     def simple(self, e): return all(x[0] != 'ld' or self.stable(x) for x in walk(e))
+
+    def second_is_set(self, code, k):
+        for i in reversed(code[:k]):
+            if i.op in ('bl', 'bctrl'): return False
+            if 'r4' in i.writes: return True
+        return False
 
     # ---- one block
     def block(self, label, state, out):
@@ -813,6 +851,7 @@ class Translator:
         if not b.next: now = {self.returns} if self.returns else set()
         for k in range(len(b.code) - 1, -1, -1):
             after[k] = now
+            if b.code[k].op == 'bctrl' and self.second_is_set(b.code, k): now = now | {'r4'}          # the object, when the result's place comes first
             now = self.machine.before(b.code[k], now, self.f, {self.returns} if self.returns else set())
         for k, i in enumerate(b.code):
             op, a = i.op, i.args
@@ -1111,6 +1150,9 @@ class Translator:
 
     def long_step(self, op, a, R, put):
         """arithmetic on numbers of 64 bits"""
+        plain = R
+        if op in ('divd', 'mulld') or op in ('add', 'subf', 'and', 'or', 'xor', 'andc') and any(plain(r)[0] == 'op64' for r in a[1:]):
+            def R(r): x = plain(r); return ('op64', '>>', x[1], x[2]) if x[0] == 'shr64' else x         # a shift whose result is used whole
         if op in ('add', 'subf', 'and', 'or', 'xor', 'andc'):
             x, y = R(a[1]), R(a[2])
             if not (wide(x) or wide(y) or x[0] == y[0] == 's64') or x[0] in ('shl64',) or y[0] in ('shl64',): return False
@@ -1231,8 +1273,8 @@ class Translator:
         return a & b if mb <= me else a | b
 
     # ---- calls
-    def arguments(self, takes, state, first='r3'):
-        """the values of a call's arguments, in the order of its signature"""
+    def arguments(self, takes, state, first='r3', stack={}):
+        """the values of a call's arguments, in the order of its signature (stack: place -> value of those that are not in registers)"""
         def half(r): return state.regs.get(r, ('',))[0] in ('fctiw', 'fctid', 'bits')
         if any(half(r) for r in takes if r[0] == 'f'): takes = {r for r in takes if r[0] != 'f'}          # half a conversion is nobody's argument: these numbers are left over
         takes = {r for r in takes if not half(r)}
@@ -1243,8 +1285,10 @@ class Translator:
         whole = {int(r[1:]) - 3 for r in takes if r[0] == 'r'}
         floats = sorted((int(r[1:]) for r in takes if r[0] == 'f'))
         if floats: floats = list(range(1, floats[-1] + 1))
-        count, out, position = max(whole, default=-1) + 1, [], 0
+        count, out, position = max([*whole, *stack], default=-1) + 1, [], 0
         while position < count or floats:
+            if position in stack: out.append(stack[position]); position += 1; continue
+            if position >= 8 and not floats: out.append(C(0)); position += 1; continue
             if position in whole: r = f'r{position + 3}'
             elif floats: r = f'f{floats.pop(0)}'
             else: r = f'r{position + 3}'
@@ -1252,9 +1296,18 @@ class Translator:
             if r not in state.regs and r[0] == 'f':                  # the callee looks at more than it is given here: this one and those after it are left out
                 floats = []; count = min(count, position); continue
             value = state.regs.get(r, C(0))
-            if r == 'f1' and value[0] == 'call' and value[1].result != 'f1': value[1].result = 'f1'          # the number that call gave, not what it left in r3
+            if r[0] == 'f': self.as_number(value)
             out.append(value); position += 1
         return out
+
+    def as_number(self, e):
+        """what goes into a floating point register is the number a call gave, not what it left in r3"""
+        if e[0] == 'call': e[1].result = 'f1'
+        elif e[0] == 'sel': self.as_number(e[2]); self.as_number(e[3])
+        elif e[0] == 'var' and not e[1].floating:
+            e[1].floating = True
+            if e[1].init is not None: self.as_number(e[1].init)
+            for arm in getattr(e[1], 'arms', ()): self.as_number(arm.value)
 
     def as_bits(self, e):
         """a number whose bits went from one kind of register to the other as they are"""
@@ -1280,7 +1333,7 @@ class Translator:
         out.append(Eval(call))
         for r in list(state.regs):
             if r in changed: del state.regs[r]
-        self.unread = {}
+        self.unread, self.outgoing = {}, set()
         self.idioms_after_call(call, state, out)
         if tail:
             if self.returns and self.returns not in changed and self.returns in state.regs: out.append(Return(self.as_bits(state.regs[self.returns])))          # the function leaves it alone
@@ -1304,9 +1357,7 @@ class Translator:
         open_from = self.machine.variadic(target)
         if open_from:
             self.finish_call(Call('direct', target, self.open_arguments(takes, open_from, state)), state, out, live, tail); return
-        # the ninth argument and those after it
-        args = self.arguments(takes, state)
-        args = self.on_stack(args, self.stack_count(target), state, target)
+        args = self.with_stack(takes, state, target)
         self.finish_call(Call('direct', target, args), state, out, live, tail)
 
     def open_arguments(self, takes, first, state):
@@ -1333,9 +1384,11 @@ class Translator:
             f = self.machine.function(target)
             places = [i.memory(i.args[-1])[0] - f.frame for b in f.blocks.values() for i in b.code if i.op in self.LOADS and i.args[-1].endswith('(r1)')]
             top = max((p for p in places if 0x50 <= p < 0x50 + 8 * 16), default=None)
+            self.places_on_stack[target] = sorted({(p - 0x50) // 8 + 8 for p in places if 0x50 <= p < 0x50 + 8 * 16})
             self.lines_on_stack[target] = (top - 0x50) // 8 + 9 if top is not None else 0
+            self.long_on_stack[target] = {(p - 0x50) // 8 + 8 for b in f.blocks.values() for i in b.code if i.op == 'ld' and i.args[-1].endswith('(r1)') for p in [i.memory(i.args[-1])[0] - f.frame] if 0x50 <= p < 0x50 + 8 * 16}
         return self.lines_on_stack[target]
-    lines_on_stack = {}
+    lines_on_stack, places_on_stack, long_on_stack = {}, {}, {}          # long: read as 64 bits
 
     def pairs(self, target):
         """which arguments on the stack are structures of two words"""
@@ -1348,6 +1401,25 @@ class Translator:
         return self.pairs_on_stack[target]
     pairs_on_stack = {}
     DROPPED = {}                # (function, class, slot) -> registers written before the call that its signature does not name: left over, or the signature is wrong
+
+    def with_stack(self, takes, state, target, extra=()):
+        """all arguments of a call of a known function; a floating point number uses up the place of a whole one, on the stack as well"""
+        count = self.stack_count(target)
+        places = self.places_on_stack[target] if count else ()
+        values = {i: self.stacked(i, state, target) for i in places}
+        if any(v is None for v in values.values()) or not any(r[0] == 'f' for r in takes): return self.on_stack(self.arguments(takes, state), count, state, target)
+        return self.arguments(takes, state, stack=values)
+
+    def stacked(self, i, state, target):
+        """what stands at the place of argument i, or None"""
+        at = state.regs['r1'][1] + 0x50 + 8 * (i - 8)
+        if i in self.pairs(target):
+            size, value = state.stack.get(at, ('', None))
+            if size == 'u32':
+                if state.stack.get(at + 4, ('',))[0] != 'u32': raise Unsupported('half a structure as an argument')
+                value = ('pair', value, state.stack[at + 4][1])
+            return value
+        return next((state.stack[at + k][1] for k in (4, 7, 6, 0) if at + k in state.stack), None)
 
     def on_stack(self, args, count, state, target=None):
         """the arguments with those that go on the stack: each has eight bytes, from 80 above the stack pointer on"""
@@ -1393,15 +1465,25 @@ class Translator:
         takes = self.types.virtual(owner, slot, written) if owner else None
         if takes is None: takes = written
         elif first: takes = set(takes) | {'r3', 'r4'}
-        given = [r for r in takes if r in state.regs]               # some version of the method may look at more than this caller knows it has
+        way = {raw, holder} if raw else {holder}                    # what the call itself was found with
+        given = [r for r in takes if r in state.regs and (state.regs[r] not in way or r in self.unread)]               # some version of the method may look at more than this caller knows it has
         for kind in 'rf':
             top = max([int(r[1:]) for r in given if r[0] == kind], default=0)
             takes = {r for r in takes if r[0] != kind or int(r[1:]) <= top}
         top = {kind: max([int(r[1:]) for r in set(takes) | {'r3'} if r[0] == kind], default=0) for kind in 'rf'}
         # an argument that the method does not take: the object is not what its name says (a method's own object always is)
         if owner and [r for r in self.unread if r[0] == 'r' and r in written and r in state.regs and int(r[1:]) == top['r'] + 1] and self.types.doubt(self.f.address, self.origin(object_)): owner, takes = None, written
-        args = self.arguments(set(takes) | {'r3'} | ({'r4'} if first else set()), state)
-        args = self.on_stack(args, self.types.arity(owner, slot), state)
+        needed = set(takes) | {'r3'} | ({'r4'} if first else set())
+        args = self.arguments(needed, state)
+        count, version = self.types.arity(owner, slot), None
+        if not count:                                               # as many as the versions of the method read from the stack
+            known = [v for v in self.types.implementations(owner, slot) if v in self.machine.takes and v not in IMPORTS]
+            version = max(known, key=self.stack_count, default=None)
+            if version is not None: count = self.stack_count(version)
+            elif len(args) >= 8:                                     # nothing is known of the object: what was put there for this call
+                base, count = state.regs['r1'][1], 8
+                while any(base + 0x50 + 8 * (count - 8) + k in self.outgoing for k in (0, 4, 6, 7)): count += 1
+        args = self.with_stack(needed, state, version) if version is not None and self.stack_count(version) else self.on_stack(args, count, state, version)
         given = {'r': len(args) + 2, 'f': sum(self.floating(x) for x in args)}
         more = [r for r in self.unread if r in state.regs and int(r[1:]) > given[r[0]]]
         if more: self.DROPPED[self.f.address, owner, slot] = sorted(more)

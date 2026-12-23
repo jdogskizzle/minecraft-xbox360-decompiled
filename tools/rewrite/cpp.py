@@ -276,7 +276,7 @@ class Writer:
         if k == 'call': return e[1].result == 'f1'
         if k == 'var': return e[1].floating
         if k == 'ld': return e[1] in ('f32', 'f64')
-        if k == 'sel': return self.floating(e[2])
+        if k == 'sel': return self.floating(e[2]) or self.floating(e[3])
         return k in ('fc', 'fop', 'i2d', 'single', 'fneg', 'fabs', 'fma', 'fsqrt', 'bitsf', 'bitsd')
 
     def block(self, statements, depth):
@@ -392,7 +392,11 @@ class Writer:
         if k in ('shl', 'shr') and e[2][0] == 'c': return f'{self.text(e[1], 5)} {"<<" if k == "shl" else ">>"} {e[2][1]}', 7
         if k == 'sar' and e[2][0] == 'c': return f'uint32_t({integer(e[1])} >> {e[2][1]})', 0
         if k in ('shl', 'shr', 'sar'): return f'shift::{ {"shl": "left", "shr": "right", "sar": "rightSigned"}[k] }({self.text(e[1])}, {self.text(e[2])})', 0
-        if k == 'rotl': return f'std::rotl({self.text(e[1])}, {e[2][1]})', 0
+        if k == 'rotl':
+            x, n = e[1], e[2][1]
+            most = x[2][1] if x[0] == 'and' and x[2][0] == 'c' else {'u8': 0xFF, 'u16': 0xFFFF}.get(x[1] if x[0] == 'ld' else x[0], 0xFFFFFFFF)
+            if most << n < 1 << 32: return f'{self.text(x, 5)} << {n}', 7          # nothing comes round
+            return f'std::rotl(uint32_t({self.text(x)}), {n})', 0
         if k == 'clz': return f'uint32_t(std::countl_zero(uint32_t({self.text(e[1])})))', 0
         if k in ('u8', 'u16'):
             if e[1][0] == 'arg' and self.parameters.get(e[1][1], ('',))[0] == 'bool': return self.text(e[1]), 0
@@ -440,20 +444,35 @@ class Writer:
         if k == 'fop' and e[1] in '+-' and any(x[0] == 'fop' and x[1] == '*' for x in e[2:4]):
             return binary(*[f if isinstance(f, str) else ('product', f) if f[0] == 'fop' and f[1] == '*' else f for f in (e[2], e[1], e[3])])
         if k == 'product': return f'product({self.text(e[1][2])}, {self.text(e[1][3])})', 0
-        if k == 'fop': return binary(e[2], e[1], e[3])
-        if k == 'single': return f'float({self.text(e[1])})', 0
+        if k == 'fop':
+            if self.short(e[2]) and self.short(e[3]): return f'double({self.text(e[2])}) {e[1]} {self.text(e[3], PRECEDENCE[e[1]] - 1)}', PRECEDENCE[e[1]]         # the processor works with doubles
+            return binary(e[2], e[1], e[3])
+        if k == 'single':
+            x = e[1]
+            if x[0] == 'fop' and self.short(x[2]) and self.short(x[3]): return f'float({self.text(x[2], PRECEDENCE[x[1]])} {x[1]} {self.text(x[3], PRECEDENCE[x[1]] - 1)})', 0         # one step on two floats gives the same either way
+            return f'float({self.text(x)})', 0
         if k == 'i2d' and e[1] == 'wide' and two_draws(e[2]): return f'double({self.text(e[2])})', 0
         if k == 'i2d' and e[1] == 'wide': return f'double(int64_t({self.text(e[2])}))', 0
         if k == 'i2d': return f'double({integer(e[2]) if e[1] == "s64" else "uint32_t(" + self.text(e[2]) + ")"})', 0
         if k == 'd2i': return f'uint32_t(truncated({self.text(e[1])}))', 0
         if k == 'fneg': return f'-{self.text(e[1], 3)}', 3
         if k == 'fabs': return f'std::fabs({self.text(e[1])})', 0
-        if k == 'fsqrt': return f'std::sqrt({self.text(e[1])})', 0
+        if k == 'fsqrt': return f'std::sqrt({"double(" + self.text(e[1]) + ")" if self.short(e[1]) else self.text(e[1])})', 0
         if k == 'fma':
             op, a, b, c = e[1:]
-            t = f'{self.text(a, 5)} * {self.text(b, 4)} {"-" if "sub" in op else "+"} {self.text(c, 5)}'       # one step for the processor, and for the compiler
+            first = f'double({self.text(a)})' if self.short(a) and self.short(b) else self.text(a, 5)
+            t = f'{first} * {self.text(b, 4)} {"-" if "sub" in op else "+"} {self.text(c, 5)}'       # one step for the processor, and for the compiler
             return (f'-({t})', 3) if op.startswith('fn') else (t, 6)
         raise Unsupported(f'cannot write {k}')
+
+    def short(self, e):
+        """is what is written for a floating point number a float in C++? Two of those would be worked with as floats, which rounds once more"""
+        k = e[0]
+        if k == 'single' or k == 'ld' and e[1] == 'f32': return True
+        if k == 'fc': return e[2] == 'f32' and self.text(e).endswith(('f', ')', 'infinity()'))
+        if k in ('fneg', 'fabs'): return self.short(e[1])
+        if k == 'sel': return self.short(e[2]) and self.short(e[3])
+        return False
 
     def long(self, e):
         """arithmetic on numbers of 64 bits; a shorter operand is made as long first"""

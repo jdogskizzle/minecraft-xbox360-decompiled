@@ -423,6 +423,7 @@ class System(Family):
         takes |= self.forced[a]
         whole = max((int(r[1:]) for r in takes if r[0] == 'r'), default=3)
         floats = max((int(r[1:]) for r in takes if r[0] == 'f'), default=0)
+        for v in [a] + versions: self.stack_arguments(v)
         merged = collections.defaultdict(set)
         for v in [a] + versions:
             for r, u in self.usage.get(v, {}).items(): merged[r] |= u
@@ -472,7 +473,9 @@ class System(Family):
 
     def stack_arguments(self, a):
         if not hasattr(self, 'counter'): self.counter = Translator(self.machine, self.known)
-        return self.counter.stack_count(a)
+        count = self.counter.stack_count(a)
+        for i in self.counter.long_on_stack.get(a, ()): self.usage[a][f's{i}'].add('wide')
+        return count
 
     def parameter(self, register, usage, named, i, doubted=False):
         """(type, name)"""
@@ -489,7 +492,8 @@ class System(Family):
             write_blocks.POINTED.setdefault(name, cls)
             return 'SharedPtr*', name
         if cls in ('BlockPos', 'AABB', 'WideString', 'CompoundTag', 'Level', 'Random', 'BlockState', 'Entity', 'Player', 'LivingEntity') or cls and cls in self.known.vtable and re.fullmatch(r'\w+', cls):
-            return cls + '*', NAMES.get(cls, cls[0].lower() + cls[1:])
+            name = NAMES.get(cls, cls[0].lower() + cls[1:])
+            return cls + '*', 'node' if name == cls else name
         if 'wide' in usage or any(u == ('kept', 'u64') for u in usage): return 'uint64_t', 'value'
         if self.pointed(usage):
             loads = {u[1:] for u in usage if isinstance(u, tuple) and u[0] in ('loaded', 'stored')}
@@ -515,6 +519,8 @@ class System(Family):
         if not taken:
             path = layout.locate_header(identifier(cls))
             if path: taken |= set(re.findall(r'(\w+)\([^)]*\);', open(path).read()))
+            source = layout.locate_source(identifier(cls))          # and what the class's own code calls: a method of that name would hide it
+            if source: taken |= set(re.findall(r'(?<![\w:.>])(\w+)(?:<[\w:*, ]+>)?\(', open(source).read()))
         if name in taken and offset: name += 'Of' + self.where_base(a)
         base, n = name, 2
         while name in taken: name = f'{base}{n}'; n += 1
@@ -580,7 +586,7 @@ class SystemFiles(Files):
         if not methods: return
         path = self.header(cls)
         text = open(path).read()
-        used = {t[:-1] for d, _, _ in methods for t in re.findall(r'\b([A-Z]\w*\*)', d)}
+        used = {t[:-1] for d, _, _ in methods for t in re.findall(r'\b([A-Z]\w*\*|fui\w+\*)', d)}
         known = set(re.findall(r'^class (\w+);', text, re.M)) | {cls}
         new = sorted(used - known - {'SharedPtr'})
         if new: text = re.sub(r'((?:#include [^\n]*\n)+)', lambda m: m[1] + '\n' + ''.join(f'class {n};\n' for n in new), text, count=1)

@@ -243,6 +243,7 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
     for (BigArgument& big : bigArguments) big.afterGame.clear();
     // memory outside the sandbox that earlier runs may have written through null or garbage pointers
     guarded([] { std::memset(g_base, 0, 0x2000); });
+    guarded([] { std::memset(g_base + 0xFFFFF000u, 0, 0x1000); });
     resetGlobals(false);
     resetFirstTimeFlags();
     for (uint32_t page : mappedOnDemand) madvise(ptr(page), 0x1000, MADV_DONTNEED);
@@ -340,9 +341,11 @@ void between(Sandbox& sandbox) {
     // what the game's code wrote through a null or garbage pointer goes too: the bottom of memory, and every page
     // that was only mapped because it was touched
     guarded([] { std::memset(g_base, 0, 0x2000); });
+    guarded([] { std::memset(g_base + 0xFFFFF000u, 0, 0x1000); });
     // a bit set in a table at an offset computed from the mock object's address (LocalPlayer::awardStat)
     { uint32_t mock = sandbox.block[0] + MOCK; guarded([&] { g_base[sandbox.block[0] + (mock >> 3) + 2524] = 0; }); }
     guarded([] { std::memset(g_base, 0, 0x2000); });          // a null pointer led there
+    guarded([] { std::memset(g_base + 0xFFFFF000u, 0, 0x1000); });   // and a small negative one here
     resetGlobals(true);
     resetFirstTimeFlags();
     for (uint32_t page : mappedOnDemand) madvise(ptr(page), 0x1000, MADV_DONTNEED);
@@ -661,6 +664,7 @@ int runAll() {
     log("harness: %zu rewritten methods, %d runs each, seed %llu", cases().size(), runs, (unsigned long long)seed);
     separatePhysicalMemory();
     openBeyondEnd();
+    protectFunctionTable();
     constexpr int hangMilliseconds = 2000;     // a run that reports nothing for this long hangs
     int tested = 0, clean = 0, different = 0, untestable = 0, totalRuns = 0;
     struct Stats { int same = 0, diff = 0, fault = 0; std::string first, faulted; };
@@ -823,6 +827,7 @@ namespace mcx::harness {
 // An artificial object's garbage pointers lead to memory nobody mapped: give each page touched zeros (this only ever
 // runs in the forked copy), up to a limit, and let the faulting instruction run again.
 bool demandPage(uint32_t guestAddress) {
+    if (inFunctionTable(guestAddress)) return false;
     if (++demandPages > 4000) return false;
     void* page = mmap(g_base + (guestAddress & ~0xFFFu), 0x1000, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (page != MAP_FAILED) mappedOnDemand.push_back(guestAddress & ~0xFFFu);

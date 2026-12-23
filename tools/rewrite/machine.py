@@ -241,6 +241,7 @@ class Machine:
             for b in f.blocks.values():
                 for i in b.code:
                     if i.op in ('bl', 'b') and i.target and i.target != a: callers[i.target].add(a)
+        self.outside(functions, callers)
         self.spoil(functions, callers)
         self.last = self.endless(functions)
         self.disprove(functions)
@@ -271,6 +272,32 @@ class Machine:
                 if self.gives[a] == {'f1'} and 'r3' in self.takes[a]:
                     takes = self.liveness(f)[0]
                     if 'r3' not in takes: self.takes[a] = takes; more = True
+
+    def outside(self, functions, callers):
+        """what the console's own functions take: their code is not in the game, but whoever calls one sets registers for it that nothing else reads"""
+        def given(target, seen):
+            found = set()
+            for a in callers[target] & functions.keys():
+                f, kept, own = functions[a], {}, set()
+                todo = [(a, frozenset(), True)]
+                done = set()
+                while todo:
+                    label, unread, fresh = todo.pop()
+                    if (label, unread, fresh) in done or label not in f.blocks: continue
+                    done.add((label, unread, fresh)); unread, ended = set(unread), False
+                    for i in f.blocks[label].code:
+                        if i.op in ('bl', 'b') and i.target == target:
+                            found |= unread
+                            if fresh: own.add(frozenset(ARGUMENTS) - unread)
+                        if i.op == 'bl' and not save_helper(i.target or 0) or i.op == 'bctrl': unread, fresh = set(), False
+                        else: unread = unread - i.reads | {r for r in i.writes if r in ARGUMENTS and r[0] == 'r'}
+                    todo += [(n, frozenset(unread), fresh) for n in f.blocks[label].next if n != 'return' and not isinstance(n, tuple)]
+                if own and a not in seen: found |= given(a, seen | {a}) & set().union(*own)       # what the function was given and hands on
+            return found
+        for t in [t for t in callers if t not in functions and t not in IMPORTS and not save_helper(t)]:
+            last = max((int(r[1:]) for r in given(t, {t})), default=2)
+            self.takes[t], self.gives[t] = frozenset(f'r{k}' for k in range(3, last + 1)), frozenset({'r3'})
+        for t, (_, count, gives) in IMPORTS.items(): self.takes[t], self.gives[t] = frozenset(f'r{3 + i}' for i in range(count)), frozenset({'r3'} if gives else ())
 
     def spoil(self, functions, callers):
         """which of the registers a call may change each function really changes (the compiler looked, and keeps values in the others)"""
@@ -364,7 +391,7 @@ class Machine:
                 for c in callers[a]:
                     if c in functions and c not in queued: waiting.append(c); queued.add(c)
             for callee, regs in gives.items():
-                if callee in self.gives and not regs <= self.gives[callee]:
+                if callee in functions and not regs <= self.gives[callee]:
                     self.gives[callee] |= regs
                     if callee not in queued: waiting.append(callee); queued.add(callee)
 

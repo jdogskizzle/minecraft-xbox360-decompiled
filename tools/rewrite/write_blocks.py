@@ -70,9 +70,16 @@ class Known(Types):
     def kinds(self): return self.kind_of
 
     def arity(self, owner, slot):
-        method = self.method_of(owner, slot) if owner else None
+        method = self.method_of(owner, slot) if owner and self.is_block(owner) else None
         if method: return len(method[2]) + 1
         return 0
+
+    def implementations(self, owner, slot):
+        """the functions that stand at a place of the tables of a class and those under it"""
+        if not owner or owner not in self.vtable: return []
+        if (owner, slot) not in self.made_by: self.made_by[owner, slot] = sorted({self.word(self.vtable[c] + 4 * slot) for c in self.family(owner) if slot < self.count[c]} - {PURE_CALL})
+        return self.made_by[owner, slot]
+    made_by = {}
 
     def family(self, cls):
         out, more = {cls}, True
@@ -321,6 +328,9 @@ class Frame:
                             if kind in STAND: hint(a[1], STAND[kind])
         for i, o in enumerate(starts):
             end = min([starts[i + 1]] if i + 1 < len(starts) else [frame - 8]) if o < frame else o + 4
+            if o >= frame:                                          # arguments put where the caller left room for them: all of them, one after the other
+                own = [u + max(int(re.sub(r'\D', '', s)) // 8 for s in sizes[u]) for u in list(sizes) if u >= o and sizes[u] and (i + 1 == len(starts) or u < starts[i + 1])]
+                end = max([end] + own)
             r = Region(o, max(end - o, 8))
             inside = {u - o: sizes[u] for u in used if o <= u < o + r.size}
             r.kind = hints.get(o)
@@ -628,6 +638,7 @@ class Names:
 
     def call(self, call, writer):
         args = [self.operand(a, writer) for a in call.args]
+        if call.kind == 'atomic': args = [writer.text(a) for a in call.args]
         if call.kind == 'atomic': return {'add': 'addAtomically', 'swap': 'swapAtomically', 'compare': 'replaceAtomically'}[call.target] + f'({", ".join(args)})'
         if call.kind == 'pointer': return f'callAt<{self.returned(call) if self.is_used(call, writer) else "void"}>({", ".join(args)})'
         if call.kind == 'text': return f'nameText({", ".join(args)})'

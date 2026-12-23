@@ -58,6 +58,40 @@ def texts():
     return out
 
 
+def slot_numbers():
+    """slot::Class::name -> number"""
+    out = {}
+    for path in glob.glob(os.path.join(GAME, 'headers', '**', '*.h'), recursive=True):
+        space = []
+        for line in open(path):
+            m = re.match(r'\s*namespace ([\w:]+) \{', line)
+            if m:
+                parts = m[1].split('::'); space = parts if parts[0] == 'game' or 'slot' in parts else space[:2] + parts; continue
+            m = re.match(r'\s*constexpr int (\w+) = (\d+);', line)
+            if m and 'slot' in space: out['::'.join(space[space.index('slot') + 1:] + [m[1]])] = int(m[2])
+    return out
+
+
+def virtual_calls(machine):
+    """virtual calls that leave out arguments the methods read from the stack"""
+    from write_blocks import Known
+    from translate import IMPORTS, Translator
+    known, numbers, found, needed = Known(machine), slot_numbers(), 0, {}
+    counter = Translator(machine, known)
+    for path in sorted(glob.glob(os.path.join(GAME, 'src', '**', '*.cpp'), recursive=True)):
+        text = open(path).read()
+        for m in re.finditer(r'\bvcall(ResultFirst)?<[^()]*?>\(', text):
+            name = re.search(r'slot::(\w+)::(\w+)', text[m.end():m.end() + 300])
+            if not name or f'{name[1]}::{name[2]}' not in numbers: continue
+            key = name[1], numbers[f'{name[1]}::{name[2]}']
+            if key not in needed: needed[key] = max((counter.stack_count(v) for v in known.implementations(*key) if v in machine.takes and v not in IMPORTS), default=0)
+            got = arguments(text, m.end() - 1) - 1
+            if got < needed[key]:
+                found += 1
+                print(f'{os.path.relpath(path, GAME)}:{text.count(chr(10), 0, m.start()) + 1}: {name[1]}::{name[2]} takes {needed[key]}, given {got}')
+    return found
+
+
 def main():
     machine, known, found, text_at = Machine(), addresses(), 0, texts()
     folders = sys.argv[1:] or ['']
@@ -67,6 +101,8 @@ def main():
             address = known.get(m[1]) if m[1].startswith('addr') else int(m[1], 16)
             takes = machine.takes.get(address)
             if takes is None: continue
+            if re.search(r', (?:u?int\d+_t|bool)>', m[0]) and machine.gives.get(address) == {'f1'} and re.search(rf'(?:=|\?|:|return|\(|,) {m[2]}\(', text):
+                print(f'{os.path.relpath(path, GAME)}: {m[2]} ({address:08X}) gives a floating point number'); found += 1
             for call in re.finditer(rf'(?<![\w:.>]){m[2]}\(', text):
                 got = arguments(text, call.end() - 1)
                 first = machine.variadic(address)
@@ -80,6 +116,7 @@ def main():
                 if got < len(takes):
                     found += 1
                     print(f'{os.path.relpath(path, GAME)}:{text.count(chr(10), 0, call.start()) + 1}: {m[2]} ({address:08X}) takes {" ".join(sorted(takes, key=lambda r: (r[0] == "f", int(r[1:]))))}, given {got}')
+    if not sys.argv[1:]: found += virtual_calls(machine)
     print(f'{found} calls leave out an argument')
 
 

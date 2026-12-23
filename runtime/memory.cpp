@@ -97,6 +97,16 @@ void memoryInit() {
 // reads a field of an object at the very end of memory the same zeros.
 void openBeyondEnd() { mprotect(g_base + ADDRESS_SPACE, BEYOND_END, PROT_READ | PROT_WRITE); }
 
+// The table with the address of every function lies in the guest's address space, behind the game's image. A copy of a
+// random, enormous length would overwrite it and the memory of the test with it: writing there ends the run instead.
+constexpr uint32_t FUNCTION_TABLE = PPC_IMAGE_BASE + PPC_IMAGE_SIZE, FUNCTION_TABLE_SIZE = PPC_CODE_SIZE * 2;
+bool inFunctionTable(uint32_t address) { return address >= FUNCTION_TABLE && address - FUNCTION_TABLE < FUNCTION_TABLE_SIZE; }
+void protectFunctionTable() {
+    constexpr uint32_t PAGE = 0x1000;
+    uint32_t first = (FUNCTION_TABLE + PAGE - 1) & ~(PAGE - 1), end = (FUNCTION_TABLE + FUNCTION_TABLE_SIZE) & ~(PAGE - 1);
+    mprotect(g_base + first, end - first, PROT_READ);
+}
+
 // From here on, a copy of the process (fork) has its own physical memory instead of sharing it, so that what a test
 // run writes there does not reach the next one. The mirrors no longer show each other's changes.
 void separatePhysicalMemory() {
