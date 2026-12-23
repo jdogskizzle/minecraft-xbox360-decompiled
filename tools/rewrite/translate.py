@@ -306,13 +306,15 @@ class Translator:
         if self.cut: f = self.f = self.cut
         self.returns = returns
         self.live = self.machine.liveness(f, returns={returns} if returns else set())[2]
-        if self.wanted: self.live = {l: set(s) | self.wanted for l, s in self.live.items()}
+        if self.wanted: self.live = {l: set(s) | self.wanted - {'r3', 'f1'} for l, s in self.live.items()}
         self.escaped = sorted({self.offset(i) for b in f.blocks.values() for i in b.code if i.op == 'addi' and i.args[1] == 'r1' and i.args[0] != 'r1' and int(i.args[2]) >= 0})
         self.takes, self.smallness = self.machine.takes[address], {}
         self.predecessors = collections.Counter(n for b in f.blocks.values() for n in b.next)
         self.find_loops()
         self.loops, self.budget = [], (120 + 16 * len(f.order)) * self.patience
         state = State({r: ('arg', r) for r in [f'r{n}' for n in range(3, 11)] + [f'f{n}' for n in range(1, 14)]})
+        if address in self.poses():                              # the places of r4 to r9 are taken by the six numbers
+            for n in range(4, 10): del state.regs[f'r{n}']
         for n in range(14, 32): state.regs[f'r{n}'], state.regs[f'f{n}'] = ('arg', f'r{n}'), ('arg', f'f{n}')
         state.regs['r1'], state.regs['r13'] = ('sp', f.frame), ('arg', 'r13')
         state.regs.update(start)
@@ -507,7 +509,7 @@ class Translator:
     def merge(self, condition, then, a, other, b, meet, out):
         live = self.live[meet] if meet in self.live else set()
         state, made = State(given=a.given & b.given), {}
-        pairs = [(('r', r), a.regs.get(r), b.regs.get(r)) for r in sorted(live | {'r1'} | (set(a.regs) & set(b.regs) & (set(self.unread) | {r for r, e in a.regs.items() if e == ('arg', r) == b.regs.get(r)})))]          # and what the caller gave, which a virtual method may look at
+        pairs = [(('r', r), a.regs.get(r), b.regs.get(r)) for r in sorted(live | {'r1'} | self.wanted & state.given | (set(a.regs) & set(b.regs) & (set(self.unread) | {r for r, e in a.regs.items() if e == ('arg', r) == b.regs.get(r)})))]          # and what the caller gave, which a virtual method may look at
         pairs += [(('s', o), a.stack.get(o), b.stack.get(o)) for o in sorted(set(a.stack) & set(b.stack))]
         lets = []
         for (kind, key), x, y in pairs:
@@ -1459,7 +1461,7 @@ class Translator:
             self.places_on_stack[target] = sorted({(p - 0x50) // 8 + 8 for p in places if 0x50 <= p < 0x50 + 8 * 16 and p not in kept})
             self.lines_on_stack[target] = (top - 0x50) // 8 + 9 if top is not None else 0
             for i in (b.code[-1] for b in f.blocks.values() if b.code and f.frame == 0):            # one that only goes on to another leaves them where they are
-                if i.op == 'b' and i.target not in f.blocks and i.target in self.machine.takes and i.target != target:
+                if i.op == 'b' and i.target not in f.blocks and i.target in self.machine.lines and i.target != target:
                     self.lines_on_stack[target] = max(self.lines_on_stack[target], self.stack_count(i.target))
                     self.places_on_stack[target] = sorted({*self.places_on_stack[target], *self.places_on_stack.get(i.target, ())})
             self.long_on_stack[target] = {(p - 0x50) // 8 + 8 for b in f.blocks.values() for i in b.code if i.op == 'ld' and i.args[-1].endswith('(r1)') for p in [i.memory(i.args[-1])[0] - f.frame] if 0x50 <= p < 0x50 + 8 * 16}
