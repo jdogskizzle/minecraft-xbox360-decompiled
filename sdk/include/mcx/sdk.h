@@ -95,8 +95,15 @@ struct Slots { int integer = 0, floating = 0, integerSlots = 0; uint8_t width[8]
 extern thread_local int lastCallIntegers, lastCallFloats;
 extern thread_local uint8_t lastCallWidth[8];     // bytes the call passed in each integer register (1, 2 or 4)
 
+// a structure in game layout that the game passes by value and that does not fit in one register
+template <class T> constexpr bool byValue = std::is_class_v<T> && sizeof(T) > 8 && sizeof(T) % 8 == 0;
 template <class T> void put(PPCContext& c, Slots& s, T v) {
     if constexpr (std::is_floating_point_v<T>) fpr(c, s.floating++).f64 = v;
+    else if constexpr (byValue<T>) {              // its words follow each other in the places of the arguments
+        be<uint64_t> part[sizeof(T) / 8]; std::memcpy(part, &v, sizeof(T));
+        for (const be<uint64_t>& p : part) { if (s.integer >= 8) stackSlot(c, s.integer) = uint64_t(p); else gpr(c, s.integer).u64 = uint64_t(p); s.integer++; }
+        return;
+    }
     else if constexpr (std::is_class_v<T>) {      // a structure of 8 bytes in game layout (big-endian words), passed by value in one register
         static_assert(sizeof(T) == 8, "only 8-byte structures can be passed by value");
         s.integerSlots |= 1 << s.integer;
@@ -121,6 +128,12 @@ template <class T> void put(PPCContext& c, Slots& s, be<T> v) { put(c, s, T(v));
 template <class T> T take(PPCContext& c, Slots& s) {
     T v;
     if constexpr (std::is_floating_point_v<T>) v = T(fpr(c, s.floating++).f64);
+    else if constexpr (byValue<T>) {
+        be<uint64_t> part[sizeof(T) / 8];
+        for (be<uint64_t>& p : part) { p = s.integer >= 8 ? uint64_t(stackSlot(c, s.integer)) : gpr(c, s.integer).u64; s.integer++; }
+        std::memcpy(&v, part, sizeof(T));
+        return v;
+    }
     else if (s.integer >= 8) {
         uint64_t raw = stackSlot(c, s.integer);
         if constexpr (std::is_pointer_v<T>) v = fromAddress<std::remove_pointer_t<T>>(uint32_t(raw));

@@ -108,6 +108,8 @@ def wide(e):
     return k in ('seeds', 'pair', 'shl64', 'sum64', 'sub64', 'op64', 'c64', 'd2l', 'bits64')
 
 
+MEMORY_COPY = 0x82B8E8B0
+SETUP_ANIM, POSE_SIZE = 2, 80         # the place of Model::setupAnim in its table; the structure of parameters it is given by value
 SHORT = {'cmpwi', 'cmplwi', 'cmpw', 'cmplw', 'rlwinm', 'rlwimi', 'clrlwi', 'rotlwi', 'slw', 'srw', 'sraw', 'srawi', 'mullw', 'mulhw', 'mulhwu', 'divw', 'divwu', 'extsw', 'extsh', 'extsb', 'cntlzw'}          # these look at the lower half of a register only
 def long(e): return wide(e) or e[0] in ('s64', 'u64')
 def c64(n): return ('c64', n & (1 << 64) - 1)
@@ -173,6 +175,7 @@ class Types:
     """What the translator asks about classes; a family of classes brings its own."""
     def object(self, expression): return None                     # the class of the object at an address
     def virtual(self, owner, slot, written): return None           # registers a virtual method takes, or None; `written` are those that seem to be given
+    def implementations(self, owner, slot): return []
     def arity(self, owner, slot): return 0                          # how many arguments a virtual method takes, when they are more than fit in registers
     def doubt(self, function, expression): return False          # an object did not take what a caller gave it: is its class only a guess?
     def long(self, call): return False                         # does it give a number of 64 bits?
@@ -316,7 +319,7 @@ class Translator:
         while out and isinstance(out[-1], Return) and out[-1].value is None: out.pop()
         return out
 
-    cut, unset, patience, wanted = None, {}, 1, set()
+    cut, unset, patience, wanted, pose = None, {}, 1, set(), None
 
     def settled_test(self, first):
         """a test at the end of the first block between two numbers that are known is no test"""
@@ -537,7 +540,7 @@ class Translator:
         if k == 'arg': return e[1][0] == 'f'
         if k == 'call': return e[1].result == 'f1'
         if k == 'var': return e[1].floating
-        if k == 'ld': return e[1] in ('f32', 'f64')
+        if k in ('ld', 'posed'): return e[1] in ('f32', 'f64')
         if k == 'sel': return self.floating(e[2]) or self.floating(e[3])
         return k in ('fc', 'fop', 'i2d', 'single', 'fneg', 'fabs', 'fma', 'fsel', 'fsqrt', 'bitsf', 'bitsd', 'fctid', 'fctiw')
 
@@ -758,6 +761,7 @@ class Translator:
                 if size == 'u32' and o - d in state.stack and state.stack[o - d][0] == 'f64' and state.stack[o - d][1][0] == 'fctiw': return ('d2i', state.stack[o - d][1][1])
                 if size == 'u32' and o - d in state.stack and state.stack[o - d][0] == 'f64' and state.stack[o - d][1][0] == 'fctid': return ('low32', ('d2l', state.stack[o - d][1][1]))
                 if size == 'u32' and o - d in state.stack and state.stack[o - d][0] == 'u64': return self.low(state.stack[o - d][1])
+            if o >= self.f.frame + 0x50 and self.f.address in self.poses(): return ('posed', size, o - self.f.frame - 0x50)
             if o >= self.f.frame:                                   # an argument that did not fit in the registers
                 at = o - self.f.frame - 0x10
                 index, inside = divmod(at, 8)
@@ -1357,7 +1361,12 @@ class Translator:
         open_from = self.machine.variadic(target)
         if open_from:
             self.finish_call(Call('direct', target, self.open_arguments(takes, open_from, state)), state, out, live, tail); return
-        args = self.with_stack(takes, state, target)
+        base = state.regs['r1'][1]
+        if target == MEMORY_COPY and state.regs.get('r3') == ('sp', base + 0x50) and state.regs.get('r5') == C(POSE_SIZE) and self.poses():
+            source = state.regs['r4']; self.pose = C(0) if source == ('sp', self.f.frame + 0x50) and self.f.address in self.poses() else source         # 0: the one this function was given
+            for r in ('r4', 'r5'): self.unread.pop(r, None)
+            return
+        args = self.posed(takes, state) if target in self.poses() else self.with_stack(takes, state, target)
         self.finish_call(Call('direct', target, args), state, out, live, tail)
 
     def open_arguments(self, takes, first, state):
@@ -1379,7 +1388,7 @@ class Translator:
 
     def stack_count(self, target):
         """how many arguments the callee takes, when it reads some its caller put on the stack (else 0)"""
-        if target in IMPORTS: return 0
+        if target in IMPORTS or target in self.poses(): return 0
         if target not in self.lines_on_stack:
             f = self.machine.function(target)
             places = [i.memory(i.args[-1])[0] - f.frame for b in f.blocks.values() for i in b.code if i.op in self.LOADS and i.args[-1].endswith('(r1)')]
@@ -1401,6 +1410,17 @@ class Translator:
         return self.pairs_on_stack[target]
     pairs_on_stack = {}
     DROPPED = {}                # (function, class, slot) -> registers written before the call that its signature does not name: left over, or the signature is wrong
+
+    def poses(self):
+        """the versions of Model::setupAnim: their last parameter is a structure passed by value"""
+        if self.types not in self.animated: self.animated[self.types] = frozenset(self.types.implementations('Model', SETUP_ANIM))
+        return self.animated[self.types]
+    animated = {}
+
+    def posed(self, takes, state):
+        if self.pose is None: raise Unsupported('an animation without its parameters')
+        pose, self.pose = self.pose, None
+        return self.arguments({r for r in takes if r[0] == 'f' or r in ('r3', 'r10')} | {'r3', 'r10'} | {f'f{n}' for n in range(1, 7)}, state) + [('pose', pose)]
 
     def with_stack(self, takes, state, target, extra=()):
         """all arguments of a call of a known function; a floating point number uses up the place of a whole one, on the stack as well"""
@@ -1476,14 +1496,15 @@ class Translator:
         needed = set(takes) | {'r3'} | ({'r4'} if first else set())
         args = self.arguments(needed, state)
         count, version = self.types.arity(owner, slot), None
-        if not count:                                               # as many as the versions of the method read from the stack
+        posed = slot == SETUP_ANIM and self.pose is not None and owner
+        if not count and not posed:                                               # as many as the versions of the method read from the stack
             known = [v for v in self.types.implementations(owner, slot) if v in self.machine.takes and v not in IMPORTS]
             version = max(known, key=self.stack_count, default=None)
             if version is not None: count = self.stack_count(version)
             elif len(args) >= 8:                                     # nothing is known of the object: what was put there for this call
                 base, count = state.regs['r1'][1], 8
                 while any(base + 0x50 + 8 * (count - 8) + k in self.outgoing for k in (0, 4, 6, 7)): count += 1
-        args = self.with_stack(needed, state, version) if version is not None and self.stack_count(version) else self.on_stack(args, count, state, version)
+        args = self.posed(needed, state) if posed else self.with_stack(needed, state, version) if version is not None and self.stack_count(version) else self.on_stack(args, count, state, version)
         given = {'r': len(args) + 2, 'f': sum(self.floating(x) for x in args)}
         more = [r for r in self.unread if r in state.regs and int(r[1:]) > given[r[0]]]
         if more: self.DROPPED[self.f.address, owner, slot] = sorted(more)

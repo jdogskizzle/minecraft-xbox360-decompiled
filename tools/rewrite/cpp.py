@@ -342,6 +342,30 @@ class Writer:
         text, level = self.expression(e, True)
         return f'({text})' if level > outer else text
 
+    def signed_in_cpp(self, e):
+        """C++ works with bytes and half words as plain int, so what is written for this may be less than 0 where the game has a large number"""
+        k = e[0]
+        if k == 'neg': return self.small(e[1])
+        if k == 'add': return self.small(e[1]) and (e[2][0] == 'c' and signed(e[2][1]) < 0 or self.signed_in_cpp(e[1]) or self.signed_in_cpp(e[2])) and self.small(e[2])
+        if k == 'sub': return self.small(e[1]) and self.small(e[2])
+        if k in ('mul', 'shl', 'and', 'or', 'xor'): return self.small(e[1]) and self.small(e[2]) and (self.signed_in_cpp(e[1]) or self.signed_in_cpp(e[2]))
+        if k == 'not': return self.small(e[1])
+        if k == 'sel': return self.small(e[2]) and self.small(e[3]) and (self.signed_in_cpp(e[2]) or self.signed_in_cpp(e[3]))
+        return False
+
+    def small(self, e):
+        """is this an int in C++?"""
+        k = e[0]
+        if k == 'c': return e[1] < 0x80000000 or signed(e[1]) >= -0x8000
+        if k == 'ld': return e[1] in ('u8', 'u16')
+        if k in ('u8', 'u16'): return True
+        if k in ('neg', 'not'): return self.small(e[1])
+        if k in ('add', 'sub', 'mul', 'shl', 'shr', 'and', 'or', 'xor'): return self.small(e[1]) and self.small(e[2])
+        return k == 'sel' and self.small(e[2]) and self.small(e[3])
+
+    def unsigned(self, e, outer=20):
+        return f'uint32_t({self.text(e)})' if self.signed_in_cpp(e) else self.text(e, outer)
+
     def text(self, e, outer=20):
         text, level = self.expression(e)
         return f'({text})' if level > outer else text
@@ -374,6 +398,8 @@ class Writer:
                 return (t + 'f' if float(t) != v else t), 0
             return repr(v), 0
         if k == 'ld': return self.names.load(e, self), 0
+        if k == 'posed': return f'pose.unknown_0x{e[2]:X}', 0
+        if k == 'pose': return ('pose' if e[1] == ('c', 0) else f'AnimationParameters::at({self.text(e[1])})'), 0
         if k == 'add':
             a, b = e[1], e[2]
             if b[0] == 'c' and 0x82000000 <= b[1] < 0x83000000: return f'0x{b[1]:08X} + {self.text(a, 5)}', 6          # a table in the game's data
@@ -384,12 +410,12 @@ class Writer:
         if k == 'not': return f'~{self.text(e[1], 3)}', 3
         if k == 'mul': return binary(e[1], '*', e[2])
         if k == 'sdiv': return f'uint32_t({integer(e[1])} / {integer(e[2])})', 0
-        if k == 'udiv': return binary(e[1], '/', e[2])
+        if k == 'udiv': return f'{self.unsigned(e[1], 5)} / {self.unsigned(e[2], 4)}', 5
         if k == 'mulhigh': return f'uint32_t(int64_t({integer(e[1])}) * {integer(e[2])} >> 32)', 0
         if k == 'and': return binary(e[1], '&', e[2])
         if k == 'or': return binary(e[1], '|', e[2])
         if k == 'xor': return binary(e[1], '^', e[2])
-        if k in ('shl', 'shr') and e[2][0] == 'c': return f'{self.text(e[1], 5)} {"<<" if k == "shl" else ">>"} {e[2][1]}', 7
+        if k in ('shl', 'shr') and e[2][0] == 'c': return f'{(self.text if k == "shl" else self.unsigned)(e[1], 5)} {"<<" if k == "shl" else ">>"} {e[2][1]}', 7
         if k == 'sar' and e[2][0] == 'c': return f'uint32_t({integer(e[1])} >> {e[2][1]})', 0
         if k in ('shl', 'shr', 'sar'): return f'shift::{ {"shl": "left", "shr": "right", "sar": "rightSigned"}[k] }({self.text(e[1])}, {self.text(e[2])})', 0
         if k == 'rotl':
@@ -402,7 +428,7 @@ class Writer:
             if e[1][0] == 'arg' and self.parameters.get(e[1][1], ('',))[0] == 'bool': return self.text(e[1]), 0
             return f'{WIDTH[k]}({self.text(e[1])})', 0
         if k in ('s8', 's16'): return f'uint32_t(int{k[1:]}_t({self.text(e[1])}))', 0
-        if k in ('s64', 'u64'): return (f'int64_t({integer(e[1])})' if k == 's64' else f'uint64_t({self.text(e[1])})'), 0
+        if k in ('s64', 'u64'): return (f'int64_t({integer(e[1])})' if k == 's64' else f'uint64_t({self.unsigned(e[1])})'), 0
         if k == 'seeds': return f'nextSeed({self.text(e[1])})', 0
         if k == 'slot': return self.names.slot(e[1], e[2]), 0
         if k == 'c64':
@@ -414,7 +440,7 @@ class Writer:
         if k == 'bitsd': return f'std::bit_cast<double>(uint64_t({self.text(e[1])}))', 0
         if k == 'bitsf': return f'double(std::bit_cast<float>(uint32_t({self.text(e[1])})))', 0
         if k == 'bitsi': return f'std::bit_cast<uint32_t>(float({self.text(e[1])}))', 0
-        if k == 'mulhighu': return f'uint32_t(uint64_t({self.text(e[1])}) * {self.text(e[2], 4)} >> 32)', 0
+        if k == 'mulhighu': return f'uint32_t(uint64_t({self.unsigned(e[1])}) * {self.unsigned(e[2], 4)} >> 32)', 0
         if k == 'sub64': return f'{self.text(e[1], 6)} - {self.text(e[2], 5)}', 6
         if k == 'low32': return f'uint32_t({self.text(e[1])})', 0
         draws = two_draws(e)
@@ -433,6 +459,7 @@ class Writer:
             if b[0] == 'c' and b[1] and a[0] == 'call' and a[1].kind == 'get' and a[1].boolean:          # the byte itself is compared
                 a[1].boolean = False
             if kind == 's' and op not in ('==', '!='): return f'{integer(a)} {op} {integer(b)}', PRECEDENCE[op]
+            if kind != 'f' and op not in ('==', '!='): return f'{self.unsigned(a, PRECEDENCE[op])} {op} ' + (f'{b[1]}u' if b[0] == 'c' and b[1] >= 0xFFFF8000 else self.unsigned(b, PRECEDENCE[op] - 1)), PRECEDENCE[op]
             right = f'{b[1]}u' if b[0] == 'c' and kind != 'f' and b[1] >= 0xFFFF8000 else self.text(b, PRECEDENCE[op] - 1)
             return f'{self.text(a, PRECEDENCE[op])} {op} {right}', PRECEDENCE[op]
         if k == 'not1': return f'!{self.test(e[1], 3)}', 3
@@ -468,7 +495,7 @@ class Writer:
     def short(self, e):
         """is what is written for a floating point number a float in C++? Two of those would be worked with as floats, which rounds once more"""
         k = e[0]
-        if k == 'single' or k == 'ld' and e[1] == 'f32': return True
+        if k == 'single' or k in ('ld', 'posed') and e[1] == 'f32': return True
         if k == 'fc': return e[2] == 'f32' and self.text(e).endswith(('f', ')', 'infinity()'))
         if k in ('fneg', 'fabs'): return self.short(e[1])
         if k == 'sel': return self.short(e[2]) and self.short(e[3])
@@ -482,7 +509,7 @@ class Writer:
             if v[0] == 'c64': return self.text(v, level)
             if sign: return f'int64_t({self.text(v[1] if v[0] == "s64" else v)})' if v[0] != 's64' else self.text(v)
             if wide(v) or v[0] in ('s64', 'u64'): return self.text(v, level)
-            return f'uint64_t({self.text(v)})'
+            return f'uint64_t({self.unsigned(v)})'
         if op == '~': return f'~{operand(x, 3)}', 3
         if op == 'mulhigh': return f'highProduct({operand(x, 20)}, {operand(y, 20)})', 0
         if op in '/%': return f'uint64_t({operand(x, 5, True)} {op} {operand(y, 4, y[0] not in ("c", "c64"))})', 0

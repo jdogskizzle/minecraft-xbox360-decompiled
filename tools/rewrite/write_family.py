@@ -449,6 +449,7 @@ class System(Family):
             base, n = label, 2
             while label in used or label in KEYWORDS: label = f'{base}{n}'; n += 1
             used.add(label); parameters.append((kind, label))
+        if self.counter.poses() and a in self.counter.poses(): parameters = [(k, l) for k, l in parameters[:7]] + [('AnimationParameters', 'pose')]
         result = self.result(a, versions)
         if result == 'uint32_t' and self.returned.get(a):
             values = [strip(v) for v in self.returned[a]]
