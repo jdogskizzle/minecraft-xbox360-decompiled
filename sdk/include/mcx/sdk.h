@@ -139,10 +139,10 @@ template <class R> R result(PPCContext& c) {
 }
 
 template <class R, class... A> R invoke(PPCFunc* function, A... args) {
-    static_assert(sizeof...(A) <= 16, "more arguments than any game function takes");
+    static_assert(sizeof...(A) <= 32, "more arguments than any game function takes");
     PPCContext c = require();              // a copy: the caller's registers stay as they are
     if constexpr (sizeof...(A) > 8) {      // a frame for the arguments that go on the stack
-        uint32_t frame = (c.r1.u32 - 0x100) & ~15u;
+        uint32_t frame = (c.r1.u32 - 0x180) & ~15u;
         *reinterpret_cast<be<uint32_t>*>(g_base + frame) = c.r1.u32;
         c.r1.u64 = frame;
     }

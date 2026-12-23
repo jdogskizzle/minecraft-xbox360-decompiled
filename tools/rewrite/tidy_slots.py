@@ -219,7 +219,7 @@ def main(dry=False):
     if os.path.exists(generated):
         for line in open(generated):
             g, k, n = line.rstrip('\n').split('\t')
-            if k.isdigit(): numbers.setdefault((g, identifier(n)), int(k))
+            if k.isdigit(): numbers.setdefault((g, identifier(n)), int(k)); numbers.setdefault((g, n), int(k))
     declared = {(g, n) for (g, _), n in chosen.items()}
     for path in sources():
         if not path.endswith('.cpp'): continue

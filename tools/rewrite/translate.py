@@ -186,6 +186,21 @@ BOX, UNBOX, TIDY = 0x82848050, 0x82848068, 0x82226D38
 GET_VALUE, SET_VALUE, IS_TYPE = 42, 43, 1
 
 
+def format_count(address):
+    """how many values a format string (of narrow or wide characters) asks for"""
+    global IMAGE
+    if IMAGE is None:
+        from decomp import WORK
+        IMAGE = open(os.path.join(WORK, 'default_tu75.exe'), 'rb').read()
+    at, text = address - 0x82000000, ''
+    step = 2 if IMAGE[at] == 0 and IMAGE[at + 1] else 1
+    while len(text) < 4000:
+        c = IMAGE[at] if step == 1 else IMAGE[at] << 8 | IMAGE[at + 1]
+        if c == 0: break
+        text += chr(c); at += step
+    return sum(1 + m[1].count('*') for m in re.finditer(r'%([-+ #0-9.*]*)(?:hh|h|ll|l|L|w|I64|I32|I|z)?([a-zA-Z%])', text) if m[2] != '%')
+
+
 class LongResult(Exception):
     """the result of a call turns out to be a number of 64 bits: once more from the start, knowing that"""
     def __init__(self, site): self.site = site
@@ -230,13 +245,14 @@ class Translator:
     def translate(self, address, returns=None, start={}):
         self.numbers = set()                                     # the calls whose result is a number, though it is also held against zero
         self.long_results = set()                                # the calls that give a number of 64 bits
-        self.cut, self.unset, self.patience = None, {}, 1
+        self.cut, self.unset, self.patience, self.wanted = None, {}, 1, set()
         while True:
             try: out = self.translate_once(address, returns, start)
             except LongResult as e: self.long_results.add(e.site); continue
             except Unsupported as e:          # ways that only seem to go on after something was thrown
                 unset = re.match(r'reads a place of the frame \((\d+)\) that was not written as (\w+)', str(e))
                 if unset and int(unset[1]) not in self.unset: self.unset[int(unset[1])] = unset[2]          # read before it is written, or on a way that is never taken
+                elif 'for a format that was not found' in str(e) and (r := re.search(r'\((r\d+)\)', str(e))[1]) not in self.wanted: self.wanted.add(r)
                 elif 'too much code' in str(e) and self.patience == 1: self.patience = 6
                 elif not self.cut and re.search('two ways in|holds nothing known', str(e)):
                     f = self.cut = copy.deepcopy(self.machine.function(address))
@@ -255,6 +271,7 @@ class Translator:
         if self.cut: f = self.f = self.cut
         self.returns = returns
         self.live = self.machine.liveness(f, returns={returns} if returns else set())[2]
+        if self.wanted: self.live = {l: set(s) | self.wanted for l, s in self.live.items()}
         self.escaped = sorted({self.offset(i) for b in f.blocks.values() for i in b.code if i.op == 'addi' and i.args[1] == 'r1' and i.args[0] != 'r1' and int(i.args[2]) >= 0})
         self.takes, self.smallness = self.machine.takes[address], {}
         self.predecessors = collections.Counter(n for b in f.blocks.values() for n in b.next)
@@ -271,7 +288,7 @@ class Translator:
         while out and isinstance(out[-1], Return) and out[-1].value is None: out.pop()
         return out
 
-    cut, unset, patience = None, {}, 1
+    cut, unset, patience, wanted = None, {}, 1, set()
 
     def settled_test(self, first):
         """a test at the end of the first block between two numbers that are known is no test"""
@@ -965,6 +982,7 @@ class Translator:
         elif op == 'mulli': put(('mul', R(a[1]), C(int(a[2]))))
         elif op == 'mullw': put(('mul', R(a[1]), R(a[2])))
         elif op == 'mulhw': put(('mulhigh', R(a[1]), R(a[2])))
+        elif op == 'rotlwi' and R(a[1])[0] == 'c': put(C((R(a[1])[1] << int(a[2]) | R(a[1])[1] >> (32 - int(a[2]))) & MASK))
         elif op == 'rotlwi': put(('rotl', R(a[1]), C(int(a[2]))))
         elif op == 'eqv': put(('not', ('xor', R(a[1]), R(a[2]))))
         elif op == 'orc':
@@ -1233,7 +1251,9 @@ class Translator:
             if r not in state.regs and r not in takes: out.append(C(0)); position += 1; continue
             if r not in state.regs and r[0] == 'f':                  # the callee looks at more than it is given here: this one and those after it are left out
                 floats = []; count = min(count, position); continue
-            out.append(state.regs.get(r, C(0))); position += 1
+            value = state.regs.get(r, C(0))
+            if r == 'f1' and value[0] == 'call' and value[1].result != 'f1': value[1].result = 'f1'          # the number that call gave, not what it left in r3
+            out.append(value); position += 1
         return out
 
     def as_bits(self, e):
@@ -1281,10 +1301,30 @@ class Translator:
     def direct(self, target, state, out, live, tail=False):
         if target not in self.machine.takes: raise Unsupported(f'calls {target:08X}, which is not known')
         takes = self.machine.takes[target]
+        open_from = self.machine.variadic(target)
+        if open_from:
+            self.finish_call(Call('direct', target, self.open_arguments(takes, open_from, state)), state, out, live, tail); return
         # the ninth argument and those after it
         args = self.arguments(takes, state)
         args = self.on_stack(args, self.stack_count(target), state, target)
         self.finish_call(Call('direct', target, args), state, out, live, tail)
+
+    def open_arguments(self, takes, first, state):
+        """the arguments of a function that takes any number of them, as many as its format says"""
+        args = self.arguments({r for r in takes if r[0] == 'f' or int(r[1:]) < first}, state)
+        while len(args) < first - 3: args.append(state.regs.get(f'r{3 + len(args)}', C(0)))
+        text = self.origin(state.regs.get(f'r{first - 1}', C(0)))
+        count = format_count(text[1]) if text[0] == 'c' and 0x82000000 <= text[1] < 0x82D00000 else None
+        if count is None:                      # as many as were set for this call
+            count = 0
+            while first + count <= 10 and f'r{first + count}' in self.unread: count += 1
+        base = state.regs['r1'][1]
+        for n in range(first, first + count):
+            if n <= 10: value = state.regs.get(f'r{n}')
+            else: value = next((state.stack[at][1] for at in (base + 0x50 + 8 * (n - 11) + k for k in (4, 0, 7, 6)) if at in state.stack), None)
+            if value is None: raise Unsupported(f'a value for a format that was not found (r{n})')
+            args.append(value)
+        return args
 
     def stack_count(self, target):
         """how many arguments the callee takes, when it reads some its caller put on the stack (else 0)"""

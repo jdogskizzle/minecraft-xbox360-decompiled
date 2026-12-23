@@ -214,6 +214,24 @@ class Machine:
         if address not in self.made: self.made[address] = Function(address, self.lines[address])
         return self.made[address]
 
+    def variadic(self, address):
+        """the register a function's variable arguments (`...`) start in, as a number, or None: it saves all of them and hands on where they are"""
+        if address not in self.open_ended:
+            saved, frame, given = [], 0, set()
+            for line in self.lines.get(address, ()):
+                m = re.fullmatch(r'std r(\d+),(\d+)\(r1\)', line)
+                if not frame and m and int(m[2]) == 16 + 8 * (int(m[1]) - 3): saved.append(int(m[1]))
+                m = re.fullmatch(r'stwu r1,-(\d+)\(r1\)', line)
+                if m: frame = int(m[1])
+                m = re.fullmatch(r'addi r\d+,r1,(\d+)', line)
+                if m and frame: given.add(int(m[1]) - frame)
+            start = next((r for r in saved if 16 + 8 * (r - 3) in given), None)
+            read = {int(m[1]) - frame for line in self.lines.get(address, ()) for m in [re.fullmatch(r'l\w+ [rf]\d+,(\d+)\(r1\)', line)] if m}
+            whole = start is not None and saved == list(range(saved[0], 11)) and start == saved[0] and not any(16 + 8 * (start - 3) <= p < 80 for p in read)
+            self.open_ended[address] = start if whole else None
+        return self.open_ended[address]
+    open_ended = {}
+
     def solve(self):
         """repeats the liveness of all functions until nothing new comes out: a callee's arguments make a caller's, a caller's use makes a callee's result"""
         functions = {a: Function(a, l) for a, l in self.lines.items() if l}

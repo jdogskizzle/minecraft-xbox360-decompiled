@@ -11,6 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, '..', 'analysis')]
 from decomp import WORK
 from machine import Machine
+from translate import format_count
 
 GAME = os.path.join(WORK, 'game')
 
@@ -49,8 +50,16 @@ def arguments(text, start):
     raise ValueError('a call without an end')
 
 
+def texts():
+    """name -> address of the game's texts"""
+    out = {}
+    for path in glob.glob(os.path.join(GAME, 'headers', '**', '*.h'), recursive=True):
+        for m in re.finditer(r'^\s*constexpr uint32_t (\w+) = 0x(82[0-9A-Fa-f]{6});', open(path).read(), re.M): out.setdefault(m[1], int(m[2], 16))
+    return out
+
+
 def main():
-    machine, known, found = Machine(), addresses(), 0
+    machine, known, found, text_at = Machine(), addresses(), 0, texts()
     folders = sys.argv[1:] or ['']
     for path in sorted(p for f in folders for p in glob.glob(os.path.join(GAME, 'src', f, '**', '*.cpp'), recursive=True)):
         text = open(path).read()
@@ -60,6 +69,14 @@ def main():
             if takes is None: continue
             for call in re.finditer(rf'(?<![\w:.>]){m[2]}\(', text):
                 got = arguments(text, call.end() - 1)
+                first = machine.variadic(address)
+                if first:                                  # as many values as the format says
+                    shown = re.match(r'(?:[^,()]|\([^()]*\))*(?:, *(?:[^,()]|\([^()]*\))*)*?, *data::text::(\w+)', text[call.end():call.end() + 400])
+                    wanted = format_count(text_at[shown[1]]) if shown and shown[1] in text_at else 0
+                    if got - (first - 3) < wanted:
+                        found += 1
+                        print(f'{os.path.relpath(path, GAME)}:{text.count(chr(10), 0, call.start()) + 1}: {m[2]} ({address:08X}) prints {wanted} values, given {got - (first - 3)}')
+                    continue
                 if got < len(takes):
                     found += 1
                     print(f'{os.path.relpath(path, GAME)}:{text.count(chr(10), 0, call.start()) + 1}: {m[2]} ({address:08X}) takes {" ".join(sorted(takes, key=lambda r: (r[0] == "f", int(r[1:]))))}, given {got}')
