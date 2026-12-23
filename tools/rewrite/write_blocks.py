@@ -286,6 +286,7 @@ HOME = 0x60                             # above a function's frame its caller le
 
 
 class Frame:
+    before = None
     """the objects a function keeps in its stack frame, for others to fill in or read"""
     def __init__(self, names, writer, statements, escaped, frame):
         self.declarations, self.regions = [], []
@@ -301,7 +302,8 @@ class Frame:
         used |= set(sizes)
         starts = sorted({o for o in escaped if any(o <= u for u in used)})
         starts = [o for i, o in enumerate(starts) if any(o <= u < (starts[i + 1] if i + 1 < len(starts) else 1 << 30) for u in used)]
-        if used and (not starts or min(used) < starts[0]): raise Unsupported('a place of the frame without an address')
+        if used and starts and starts[0] - 8 <= min(used) < starts[0]: self.before = starts[0]          # an address just before a list, to step through it from
+        elif used and (not starts or min(used) < starts[0]): raise Unsupported('a place of the frame without an address')
         if any(o >= frame + HOME or o < 0 for o in used): raise Unsupported('an address outside the frame')
         def hint(o, kind): hints.setdefault(o, kind)
         for s in every(statements):
@@ -337,11 +339,12 @@ class Frame:
     def find(self, o):
         for r in reversed(self.regions):
             if r.start <= o: return r, o - r.start
+        if self.before is not None: return self.regions[0], o - self.regions[0].start
         raise Unsupported('a place of the frame that belongs to nothing')
 
     def address(self, o, writer):
         r, inside = self.find(o)
-        return f'{r.name}.address()' + (f' + {inside}' if inside else '') if inside else f'{r.name}.address()'
+        return f'{r.name}.address()' + (f' - {-inside}' if inside < 0 else f' + {inside}' if inside else '')
 
     def field(self, o, size):
         r, inside = self.find(o)
@@ -456,7 +459,10 @@ class Names:
         if s.condition[1] == '<': end += 1
         wanted = {add(text, C(20)): C(7), add(text, C(16)): C(0), text: C(0)}
         while end < len(body) and isinstance(body[end], Store) and wanted.get(body[end].address) == body[end].value: del wanted[body[end].address]; end += 1
-        call = Call('free', None, [text]); body[i:end] = [Eval(call)]
+        reset = end - i - 1 - (s.condition[1] == '<')
+        if text[0] != 'sp' and reset and s.condition[1] == '<': return False
+        if text[0] != 'sp' and wanted: end = i + 1               # not all of it is emptied: that stays as it is
+        body[i:end] = [Eval(Call('free', None, [text]))] + ([Eval(Call('empty', None, [text]))] if text[0] != 'sp' and reset and not wanted else [])
         return True
 
     STEPS = {0: 0x3C, 4: 0x40, 8: 0x44}
@@ -635,6 +641,7 @@ class Names:
         if call.kind == 'free': return f'freeText({args[0]})'
         if call.kind == 'step': return f'{writer.regions.find(call.args[0][1])[0].name}->move({args[1]}, {args[2]}{"" if is_c(call.args[3], 1) else ", " + args[3]})'
         if call.kind == 'direct' and call.target in self.known.accessors:
+            args[1:] = [writer.text(a) for a in call.args[1:]]
             which, kind = self.known.accessors[call.target]
             if len(args) == (2 if which == 'getFrom' else 3): 
                 m = re.fullmatch(r'wordAt\(((?:[\w:]|0x)+)\)', args[1])
@@ -643,7 +650,7 @@ class Names:
                 return f'{"valueOf" if which == "getFrom" else "withValue"}{"" if m else "Property"}<property::{kind}>({", ".join(args)})'
         if call.kind in ('get', 'set'):
             p = call.args[1]
-            args[0] = self.operand(call.args[0], writer)
+            args[0], args[2:] = self.operand(call.args[0], writer), [writer.text(a) for a in call.args[2:]]
             if call.kind == 'get' and call.target == 'Bool' and call.boolean: return f'stateIs({", ".join(args)})'
             return f'{"stateValue" if call.kind == "get" else "stateWith"}<property::{call.target}>({", ".join(args)})'
         used = self.is_used(call, writer)
@@ -680,6 +687,7 @@ class Names:
 METHOD_NAMES = {m[1] for m in METHODS.values()} | {m[2][1] for m in helpers().values()} | {'newBlockEntity', 'getSerializedName', 'toString'} | set(BONEMEAL)          # a class's own method would be called in place of a constant of that name
 PARAMETER_KINDS = {}                 # (address of a function, argument) -> the type of what it is given the address of
 FILE_FUNCTIONS, SLOTS_USED = {}, set()
+SLOT_NAMES = os.path.join(WORK, 'trace', 'slot_names.tsv')
 TRUTHFUL, ALL_TRUTHFUL, LONG, ALL_LONG = {}, {}, {}, {}
 AS_BOOL, AS_NUMBER = '\x01', '\x02'          # after a function's name until the file is written: how its result is used here
 
@@ -691,12 +699,13 @@ def results(constants, texts):
         if a is None: continue                                # one the file has already
         def shown(mark): return any(re.search(rf'\b{n}{mark}', t) for t in texts)
         kinds = [k for k, mark in (('bool', AS_BOOL), ('uint32_t', AS_NUMBER)) if k in used and shown(mark)] + sorted(used - {'void', 'bool', 'uint32_t'}) or ['void']
+        if 'uint64_t' in kinds: kinds = [k for k in kinds if k != 'uint32_t']          # the wider one serves both
         both = 'bool' in kinds and 'uint32_t' in kinds
         for r in kinds: out.append((n + 'Value' if both and r == 'uint32_t' else n, a, r))
         if both: texts = [re.sub(rf'\b{n}{AS_NUMBER}', n + 'Value', t) for t in texts]
     return sorted(out, key=lambda x: (x[1], x[0])), [t.replace(AS_BOOL, '').replace(AS_NUMBER, '') for t in texts]
 
-RESERVED = {'shareInto', 'addAtomically', 'swapAtomically', 'replaceAtomically', 'callAt', 'highProduct', 'truncatedLong', 'emptyText', 'freeText', 'threadArea', 'nextSeed', 'addressOf', 'twoDraws', 'isSet', 'isSetProperty', 'stateIs', 'member', 'setMember', 'wordAt', 'word', 'nameText', 'stateValue', 'stateWith', 'releaseReference', 'releaseIfHeld', 'valueOf', 'withValue', 'valueOfProperty', 'withValueProperty', 'pairOf', 'product', 'truncated', 'threadArea', 'floor', 'printf', 'memcpy', 'exit', 'abs'}
+RESERVED = {'memset', 'memcpy', 'memmove', 'memcmp', 'memchr', 'strlen', 'strcmp', 'strcpy', 'strcat', 'strncpy', 'strchr', 'strstr', 'sprintf', 'swprintf', 'wcslen', 'wcscmp', 'wcscpy', 'wcstombs', 'mbstowcs', 'malloc', 'calloc', 'realloc', 'free', 'abs', 'floor', 'ceil', 'sqrt', 'sin', 'cos', 'tan', 'atan', 'atan2', 'asin', 'acos', 'pow', 'exp', 'log', 'log10', 'fmod', 'modf', 'rand', 'srand', 'time', 'clock', 'exit', 'abort', 'qsort', 'atoi', 'atof', 'strtol', 'strtod', 'tolower', 'toupper', 'read', 'write', 'close', 'open', 'send', 'recv', 'connect', 'bind', 'listen', 'accept', 'signal', 'select', 'remove', 'rename', 'printf', 'fopen', 'fclose', 'index', 'round', 'pause', 'sleep', 'shareInto', 'addAtomically', 'swapAtomically', 'replaceAtomically', 'callAt', 'highProduct', 'truncatedLong', 'emptyText', 'freeText', 'threadArea', 'nextSeed', 'addressOf', 'twoDraws', 'isSet', 'isSetProperty', 'stateIs', 'member', 'setMember', 'wordAt', 'word', 'nameText', 'stateValue', 'stateWith', 'releaseReference', 'releaseIfHeld', 'valueOf', 'withValue', 'valueOfProperty', 'withValueProperty', 'pairOf', 'product', 'truncated', 'threadArea', 'floor', 'printf', 'memcpy', 'exit', 'abs'}
 RENAMED = {'pow': 'power', 'cos': 'cosine', 'sin': 'sine', '_Ref_count': 'takeOwnership', 'wcslen': 'lengthOfText', 'operator_new[]': 'operator_new_array'}          # names that say little, or that the C library has too
 _fields = None
 
@@ -930,6 +939,8 @@ def write(family, classes):
             except Unsupported: pass
         if made or c != 'BlockImpl': files.add(c, made); count += len(made)
     layout.relayout(False)
+    with open(SLOT_NAMES, 'w') as f:                         # for tidy_slots.py, which declares them
+        for group, name, slot in sorted(SLOTS_USED, key=str): f.write(f'{group}\t{slot}\t{name}\n')
     print(f'{count} methods written')
     from translate import Translator
     print(len(Translator.DROPPED), 'virtual calls with registers written before them that the signature does not name (left over, or the signature is wrong):')

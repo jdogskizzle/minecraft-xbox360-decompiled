@@ -302,18 +302,21 @@ class Writer:
                 else: out.append(f'{pad}return {self.result_text(s.value)};')
             elif isinstance(s, Break): out.append(f'{pad}break;')
             elif isinstance(s, Goto):
-                if s.loop.get('label') is True: s.loop['label'] = self.unique('done')
-                out.append(f'{pad}goto {s.loop["label"]};')
+                which = 'next' if s.next else 'label'
+                if s.loop.get(which) is True: s.loop[which] = self.unique('next' if s.next else 'done')
+                out.append(f'{pad}goto {s.loop[which]};')
             elif isinstance(s, Continue): out.append(f'{pad}continue;')
             elif isinstance(s, Loop):
                 first, condition, body = s.body[0] if s.body else None, 'true', s.body
-                if isinstance(first, If) and not first.other and len(first.then) == 1 and isinstance(first.then[0], Break): condition, body = self.text(negate(first.condition)), s.body[1:]
-                out += [f'{pad}while ({condition}) {{'] + self.block(body, depth + 1) + [f'{pad}}}']
+                if isinstance(first, If) and not first.other and len(first.then) == 1 and isinstance(first.then[0], Break): condition, body = self.test(negate(first.condition)), s.body[1:]
+                inside = self.block(body, depth + 1)
+                if isinstance(s.loop.get('next'), str): inside = [f'{pad}    {{'] + ['    ' + l for l in inside] + [f'{pad}    }}', f'{pad}    {s.loop["next"]}:;']
+                out += [f'{pad}while ({condition}) {{'] + inside + [f'{pad}}}']
                 if isinstance(s.loop.get('label'), str): out.append(f'{pad}{s.loop["label"]}:;')
             elif isinstance(s, If):
                 special = self.names.conditional(s, self)
                 if special: out.append(pad + special + ';'); continue
-                then, condition = self.block(s.then, depth + 1), self.text(s.condition)
+                then, condition = self.block(s.then, depth + 1), self.test(s.condition)
                 def simple(b, lines): return len(b) == 1 and len(lines) == 1 and not isinstance(b[0], (If, Loop, Let))
                 if simple(s.then, then) and not s.other and len(condition) + len(then[0]) < 150: out.append(f'{pad}if ({condition}) {then[0].strip()}'); continue
                 out += [f'{pad}if ({condition}) {{'] + then
@@ -330,9 +333,15 @@ class Writer:
             while e[0] in ('u8',): e = e[1]
             if e[0] == 'c': return 'true' if e[1] & 0xFF else 'false'
             if not boolean(e): return f'uint8_t({self.text(e)}) != 0' if e[0] != 'arg' or self.parameters[e[1]][0] != 'bool' else self.text(e)
+            return self.test(e)
         return self.text(e)
 
     # ---- expressions
+    def test(self, e, outer=20):
+        """an expression where only its being zero or not counts"""
+        text, level = self.expression(e, True)
+        return f'({text})' if level > outer else text
+
     def text(self, e, outer=20):
         text, level = self.expression(e)
         return f'({text})' if level > outer else text
@@ -344,7 +353,8 @@ class Writer:
         if n >= 0x10000: return f'0x{n:X}'
         return str(n)
 
-    def expression(self, e):
+    def expression(self, e, short=False):
+        """(text, precedence); `short`: only being zero or not counts"""
         k = e[0]
         binary = lambda a, op, b: (f'{self.text(a, PRECEDENCE[op])} {op} {self.text(b, PRECEDENCE[op] - 1)}', PRECEDENCE[op])
         integer = lambda x: str(signed(x[1])) if x[0] == 'c' else f'int32_t({self.text(x)})'
@@ -411,6 +421,7 @@ class Writer:
         if k == 'pair': return f'pairOf({self.text(e[1])}, {self.text(e[2])})', 0
         if k == 'cmp':
             _, op, kind, a, b = e
+            if not short and op == '!=' and is_c(b, 0) and kind != 'f': return f'{self.text(a, 9)} != 0' if not (a[0] == 'arg' and self.parameters.get(a[1], ('',))[0].endswith('*')) else f'{self.parameters[a[1]][1]} != nullptr', 10
             if is_c(b, 0) and op in ('==', '!=') and a[0] == 'arg' and self.parameters.get(a[1], ('',))[0].endswith('*'): return ('' if op == '!=' else '!') + self.parameters[a[1]][1], 3 if op == '==' else 0
             if is_c(b, 0) and op in ('==', '!=') and kind != 'f' and (a[0] in ('call', 'ld', 'arg', 'var', 'u8', 'sp')): return (('' if op == '!=' else '!') + self.text(a, 3)), 3 if op == '==' else 0
             if kind == 's' and b[0] == 'c' and 0x82000000 <= b[1] < 0x83000000: kind = 'u'          # an address in the game's image
@@ -420,12 +431,12 @@ class Writer:
             if kind == 's' and op not in ('==', '!='): return f'{integer(a)} {op} {integer(b)}', PRECEDENCE[op]
             right = f'{b[1]}u' if b[0] == 'c' and kind != 'f' and b[1] >= 0xFFFF8000 else self.text(b, PRECEDENCE[op] - 1)
             return f'{self.text(a, PRECEDENCE[op])} {op} {right}', PRECEDENCE[op]
-        if k == 'not1': return f'!{self.text(e[1], 3)}', 3
-        if k == 'and2': return f'{self.text(e[1], 14)} && {self.text(e[2], 14)}', 14
+        if k == 'not1': return f'!{self.test(e[1], 3)}', 3
+        if k == 'and2': return f'{self.test(e[1], 14)} && {self.test(e[2], 14)}', 14
         if k == 'or2': return f'{self.mixed(e[1])} || {self.mixed(e[2])}', 15
         if k == 'sel':
             a, b = self.text(e[2], 15), self.text(e[3], 16)
-            return f'{self.text(e[1], 15)} ? {a} : {b}', 16
+            return f'{self.test(e[1], 15)} ? {a} : {b}', 16
         if k == 'fop' and e[1] in '+-' and any(x[0] == 'fop' and x[1] == '*' for x in e[2:4]):
             return binary(*[f if isinstance(f, str) else ('product', f) if f[0] == 'fop' and f[1] == '*' else f for f in (e[2], e[1], e[3])])
         if k == 'product': return f'product({self.text(e[1][2])}, {self.text(e[1][3])})', 0
@@ -464,5 +475,5 @@ class Writer:
         return f'{operand(x, level)} {op} {operand(y, level - 1)}', level
 
     def mixed(self, e):
-        text, level = self.expression(e)
+        text, level = self.expression(e, True)
         return f'({text})' if level == 14 or level > 15 else text

@@ -110,6 +110,15 @@ class Function:
                 if i.target in labels or i.target == address: block.next.append(i.target)
                 block = None
             elif i.op in ('blr', 'bctr'): block = None
+        def past(label):          # a way straight on to the next label
+            for _ in range(8):
+                b = self.blocks.get(label)
+                if b is None or b.code or len(b.next) != 1: break
+                label = b.next[0]
+            return label
+        for b in self.blocks.values():
+            after = [past(n) for n in b.next]
+            if len(set(after)) == len(b.next): b.next = after
 
     def start(self, label):
         self.blocks[label] = Block(label); self.order.append(label)
@@ -120,7 +129,7 @@ class Function:
 
 
 # functions of the console's kernel: name, what they take and what they give
-IMPORTS = {0x82C0AA5C: ('KeTlsGetValue', 1, True), 0x82C0AA3C: ('KeTlsSetValue', 2, True), 0x82C0AA4C: ('KeTlsAlloc', 0, True), 0x82C0AA6C: ('RtlLeaveCriticalSection', 1, False),
+IMPORTS = {0x82C0AB9C: ('XNotifyGetNext', 4, True), 0x82C0AA5C: ('KeTlsGetValue', 1, True), 0x82C0AA3C: ('KeTlsSetValue', 2, True), 0x82C0AA4C: ('KeTlsAlloc', 0, True), 0x82C0AA6C: ('RtlLeaveCriticalSection', 1, False),
            0x82C0AA7C: ('RtlEnterCriticalSection', 1, False), 0x82C0AA8C: ('RtlInitializeCriticalSection', 1, False), 0x82C0AA9C: ('RtlInitializeCriticalSectionAndSpinCount', 2, True),
            0x82C0AAAC: ('RtlTryEnterCriticalSection', 1, True), 0x82C0B29C: ('KeGetCurrentProcessType', 0, True), 0x82C0B30C: ('KeSetEvent', 3, True), 0x82C0B3AC: ('ObDereferenceObject', 1, False),
            0x82C0B42C: ('RtlInitAnsiString', 2, False), 0x82C0B4AC: ('NtClose', 1, True), 0x82C0B53C: ('KeQuerySystemTime', 1, False), 0x82C0B2FC: ('KeQueryPerformanceFrequency', 0, True)}
@@ -133,12 +142,12 @@ class Machine:
     def __init__(self):
         newest = max(os.path.getmtime(p) for p in glob.glob(SOURCES))
         if os.path.exists(CACHE) and os.path.getmtime(CACHE) > max(newest, os.path.getmtime(__file__)):
-            self.lines, self.takes, self.gives, self.passed, self.clobbers = pickle.load(open(CACHE, 'rb'))
+            self.lines, self.takes, self.gives, self.passed, self.clobbers, self.last = pickle.load(open(CACHE, 'rb'))
         else:
             self.lines = self.read()
             self.takes, self.gives, self.passed, self.clobbers = {}, {}, {}, {}
             self.solve()
-            pickle.dump((self.lines, self.takes, self.gives, self.passed, self.clobbers), open(CACHE, 'wb'))
+            pickle.dump((self.lines, self.takes, self.gives, self.passed, self.clobbers, self.last), open(CACHE, 'wb'))
         for a, (_, count, gives) in IMPORTS.items(): self.takes[a], self.gives[a] = frozenset(f'r{3 + i}' for i in range(count)), frozenset({'r3'} if gives else ())
         for a in NUMBERS_ONLY:
             self.takes[a] = frozenset(r for r in self.takes.get(a, ()) if r[0] == 'f')
@@ -194,7 +203,11 @@ class Machine:
             elif len(body) == 4 and body[0][0] == 'lwarx' and body[1][0] == 'cmpw' and body[2][0] == 'bne' and body[3][0] == 'stwcx.':
                 old, _, address = body[0][1].split(',')
                 field, x, y = body[1][1].split(',')
-                if x == old: lines[i:end + 1] = [f'atomiccompare {old},{address},{y},{body[3][1].split(",")[0]}', f'cmpw {field},{old},{y}', f'bne {body[2][1]}']
+                if x == old:
+                    lines[i:end + 1] = [f'atomiccompare {old},{address},{y},{body[3][1].split(",")[0]}', f'cmpw {field},{old},{y}', f'bne {body[2][1]}']
+                    for j in range(i, min(i + 9, len(lines))):          # the way out where it was another value writes that one back: nothing changes
+                        if lines[j] == f'stwcx. {old},0,{address}':
+                            del lines[j:j + 2 if lines[j + 1].startswith('mtmsr') else j + 1]; break
             i += 1
 
     def function(self, address):
@@ -227,6 +240,8 @@ class Machine:
                     unread -= i.reads
                     if i.op in ('bl', 'bctrl', 'bctr'): unread = set()
                     else: unread |= {r for r in i.writes if r in ARGUMENTS and r != 'r3'}
+        for a in more:                                          # a number in f1 that the function also gives: what the caller has there is its own result
+            if more[a] == {'f1'} and 'f1' in self.gives[a]: more[a] = set()
         self.passed = {a: frozenset(r) for a, r in more.items() if r}
         self.settle(functions, callers, self.passed)
         # a function that gives a floating point number and never touches r3 does not take or give an object: what its callers find there is left over

@@ -14,6 +14,7 @@ from pathlib import Path
 OBJECTS = {'LootTables', 'DefaultItems', 'Statics', 'ItemLists', 'EntityClasses'}     # the labelled address holds the object itself, not a pointer to it
 REGISTRIES = {'ParticleTypes': 'ParticleType', 'MinecartTypes': 'MinecartType', 'DefaultItems': 'ItemInstance', 'Statics': 'GuardedItem', 'ItemLists': 'ItemList', 'EntityClasses': 'EntityClass', 'EntityData': 'EntityDataAccessor', 'LootTables': 'ResourceLocation', 'Attributes': 'Attribute', 'Blocks': 'Block', 'Items': 'Item', 'SoundEvents': 'SoundEvent',
               'Enchantments': 'Enchantment', 'MobEffects': 'MobEffect', 'Potions': 'Potion'}
+SDK_TYPES = {'Block', 'EntityClass', 'EntityDataAccessor', 'ItemList', 'GuardedItem'}          # described inside mcx::game, by the SDK or the game source
 KEYWORDS = {'and', 'auto', 'bool', 'break', 'case', 'char', 'class', 'const', 'continue', 'default', 'delete',
             'do', 'double', 'else', 'enum', 'export', 'extern', 'false', 'float', 'for', 'friend', 'goto', 'if',
             'inline', 'int', 'long', 'new', 'not', 'or', 'private', 'public', 'register', 'return', 'short',
@@ -63,7 +64,10 @@ def main():
     write(out / 'symbols.h', head + functions)
 
     lines = head + ['#include <mcx/sdk.h>', '', 'namespace mcx::game {', '']
-    lines += [f'struct {t};' for t in REGISTRIES.values()]
+    # in the rewritten game source these are the game's own classes; elsewhere they are names inside mcx::game
+    lines[-2:] = ['#ifdef MCX_GAME_SOURCE'] + [f'class {t};' for t in REGISTRIES.values() if t not in SDK_TYPES] + ['#endif', '', 'namespace mcx::game {', '']
+    lines += [f'struct {t};' for t in REGISTRIES.values() if t in SDK_TYPES] + ['#ifdef MCX_GAME_SOURCE'] + [f'using ::{t};' for t in REGISTRIES.values() if t not in SDK_TYPES]
+    lines += ['#else'] + [f'struct {t};' for t in REGISTRIES.values() if t not in SDK_TYPES] + ['#endif']
     lines += ['', 'template <class T> struct Named { const char* name; uint32_t address;',
               '    T* get() const { return fromAddress<ptr32<T>>(address)->get(); } };']
     for owner, entries in registries.items():

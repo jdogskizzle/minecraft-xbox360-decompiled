@@ -27,7 +27,7 @@ done
 # the files are compiled side by side
 cat $list | xargs -P $MCX_JOBS -L 1 sh -c '
     src=$0; obj=$1
-    case $src in gen/*) extra="-I gen/game_src/headers";; *) extra="";; esac
+    case $src in gen/*) extra="-I gen/game_src/headers -DMCX_GAME_SOURCE";; *) extra="";; esac
     '"$MCX_ROOT"'/tools/recomp/compile_stale.sh $obj $src $MCX_CXX $MCX_RT $extra'
 rm -f $list
 clang++ -fuse-ld=lld $o/*.o $o/runtime/*.o $o/mods/*.o $o/game/*.o "$MCX_XR/build/XenonUtils/libXenonUtils.a" -lvulkan -lSDL3 -lpthread -o $MCX_BINARY

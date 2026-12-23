@@ -8,7 +8,7 @@ statement, in the game's order; a value read from memory is kept in a variable w
 the value is used. Branches become if/else up to where the ways meet again, and loops become loops. Afterwards the common
 idioms of the compiler are recognised (reading and setting a block state's property, making and freeing a text, releasing a
 shared pointer). What the translator does not know it refuses (Unsupported) instead of guessing."""
-import collections, os, re, struct, sys
+import collections, copy, os, re, struct, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -37,6 +37,7 @@ class Call:
 
 
 class Var:
+    around = None                      # the conversion its value is in the middle of
     def __init__(self, init=None, floating=False, loop=None, why=''):
         self.wide = init is not None and wide(init)
         self.init, self.floating, self.name, self.loop, self.why = init, floating, None, loop, why
@@ -59,8 +60,8 @@ class Return:
 class Break: pass
 class Continue: pass
 class Goto:
-    """leaves several loops at once: to the end of `loop`"""
-    def __init__(self, loop): self.loop = loop
+    """leaves several loops at once: to the end of `loop`, or (next) to its next turn"""
+    def __init__(self, loop, next=False): self.loop, self.next = loop, next
 
 
 def children(e):
@@ -229,9 +230,21 @@ class Translator:
     def translate(self, address, returns=None, start={}):
         self.numbers = set()                                     # the calls whose result is a number, though it is also held against zero
         self.long_results = set()                                # the calls that give a number of 64 bits
+        self.cut, self.unset, self.patience = None, {}, 1
         while True:
             try: out = self.translate_once(address, returns, start)
             except LongResult as e: self.long_results.add(e.site); continue
+            except Unsupported as e:          # ways that only seem to go on after something was thrown
+                unset = re.match(r'reads a place of the frame \((\d+)\) that was not written as (\w+)', str(e))
+                if unset and int(unset[1]) not in self.unset: self.unset[int(unset[1])] = unset[2]          # read before it is written, or on a way that is never taken
+                elif 'too much code' in str(e) and self.patience == 1: self.patience = 6
+                elif not self.cut and re.search('two ways in|holds nothing known', str(e)):
+                    f = self.cut = copy.deepcopy(self.machine.function(address))
+                    for b in f.blocks.values():
+                        if any(i.op == 'bl' and (i.target in self.machine.last or i.target in THROWS) for i in b.code): b.next = []
+                    self.settled_test(f.blocks[f.address])
+                else: raise
+                continue
             more = numeric_uses(out) - self.numbers
             if not more: return out
             self.numbers |= more
@@ -239,22 +252,37 @@ class Translator:
     def translate_once(self, address, returns, start):
         """[statements]; `returns` is None, 'r3' or 'f1', `start` what registers hold that is not simply an argument"""
         self.f = f = self.machine.function(address)
+        if self.cut: f = self.f = self.cut
         self.returns = returns
         self.live = self.machine.liveness(f, returns={returns} if returns else set())[2]
         self.escaped = sorted({self.offset(i) for b in f.blocks.values() for i in b.code if i.op == 'addi' and i.args[1] == 'r1' and i.args[0] != 'r1' and int(i.args[2]) >= 0})
         self.takes, self.smallness = self.machine.takes[address], {}
         self.predecessors = collections.Counter(n for b in f.blocks.values() for n in b.next)
         self.find_loops()
-        self.loops, self.budget = [], 120 + 16 * len(f.order)
+        self.loops, self.budget = [], (120 + 16 * len(f.order)) * self.patience
         state = State({r: ('arg', r) for r in [f'r{n}' for n in range(3, 11)] + [f'f{n}' for n in range(1, 14)]})
         for n in range(14, 32): state.regs[f'r{n}'], state.regs[f'f{n}'] = ('arg', f'r{n}'), ('arg', f'f{n}')
         state.regs['r1'], state.regs['r13'] = ('sp', f.frame), ('arg', 'r13')
         state.regs.update(start)
+        for o, size in self.unset.items(): state.stack[o] = (size, ('fc', 0.0, size) if size[0] == 'f' else ('c64', 0) if size == 'u64' else C(0))
         self.unread, self.fresh, self.site = {}, True, None
         out, end = self.run(address, None, state)
         if end is not None: raise Unsupported('falls off the end')
         while out and isinstance(out[-1], Return) and out[-1].value is None: out.pop()
         return out
+
+    cut, unset, patience = None, {}, 1
+
+    def settled_test(self, first):
+        """a test at the end of the first block between two numbers that are known is no test"""
+        known, test = {}, None
+        for i in first.code:
+            if i.op == 'li': known[i.args[0]] = int(i.args[1]); continue
+            if i.op == 'mr' and i.args[1] in known: known[i.args[0]] = known[i.args[1]]; continue
+            if i.op == 'cmpwi' and i.args[-2] in known: test = known[i.args[-2]], int(i.args[-1])
+            for r in i.writes: known.pop(r, None)
+        way = {'bge': lambda x, y: x >= y, 'ble': lambda x, y: x <= y, 'bgt': lambda x, y: x > y, 'blt': lambda x, y: x < y}.get(first.code[-1].op)
+        if test and way and len(first.next) == 2: first.next = [first.next[0] if way(*test) else first.next[1]]; first.code.pop()
 
     def offset(self, i): return int(i.args[2])
 
@@ -378,7 +406,8 @@ class Translator:
             for outer in self.loops[:-1]:
                 if label == outer['follow'] and self.small(label): continue          # a short return: repeated here
                 if label == outer['follow']: self.leave(outer, state, out, Goto(outer)); outer['label'] = True; return out, None
-                if label == outer['head']: raise Unsupported('goes on with an outer loop')
+                if label == outer['head'] and outer['started']:
+                    self.go_on(outer, state, out); out[-1] = Goto(outer, True); outer['next'] = True; return out, None
             if label not in self.f.blocks: raise Unsupported(f'jumps to {label}')
             if label in self.bodies and not (loop and loop['head'] == label):
                 label, state = self.loop(label, stop, state, out)
@@ -396,8 +425,11 @@ class Translator:
             meet = self.join(yes, no, stop)
             if meet is None and stop is not None and (stop in self.reach(yes, self.ends()) or stop in self.reach(no, self.ends())): meet = stop
             self.keep_loads(state, out, meet)
+            before = dict(self.unread)
             then, a = self.run(yes, meet, state.copy())
+            left, self.unread = self.unread if a is not None else {}, before
             other, b = self.run(no, meet, state.copy())
+            self.unread = left if b is None else {**left, **self.unread}          # a way that returned leaves nothing for what comes after
             if a is None and b is None: self.add_if(out, condition, then, other); return out, None
             if a is None:
                 self.add_if(out, condition, then, []); out += other; state = b
@@ -430,6 +462,8 @@ class Translator:
                 size, x, y = x[0], x[1], y[1]
             def one(x, y):
                 if x == y: return x
+                if x[0] == y[0] == 'compared' and {x[1], y[1]} == {'u', 's'}: return ('compared', 'same', one(x[2], y[2]), one(x[3], y[3]))          # good for a test of equality only
+                if x[0] == y[0] and x[0] in ('bits', 's64', 'u64', 'fctiw', 'fctid') and (x[0] != 'bits' or self.floating(x[1]) == self.floating(y[1])): return (x[0], one(x[1], y[1]))
                 if x[0] == y[0] == 'compared': return ('compared', x[1], one(x[2], y[2]), one(x[3], y[3])) if x[1] == y[1] else ('compared', None, x, y)
                 if not then and not other: return select(condition, x, y)
                 if (x, y) not in made:
@@ -512,6 +546,10 @@ class Translator:
         effects = any(i.op in ('bl', 'bctrl') or i.op.startswith('st') for l in body for i in self.f.blocks[l].code)
         if effects: self.settle(state, out, self.live[head])
         slots = {o for l in body for i in self.f.blocks[l].code for o in self.stack_writes(i)}
+        for r in written & self.live[head]:          # a conversion under way is done with before the next turn
+            if state.regs.get(r, ('',))[0] in ('fctiw', 'fctid'): del state.regs[r]
+        for o in slots:
+            if o in state.stack and state.stack[o][1][0] in ('fctiw', 'fctid'): del state.stack[o]
         candidates = [('r', r) for r in sorted(written & self.live[head]) if state.regs.get(r) is not None] + [('s', o) for o in sorted(slots) if o in state.stack]
         leaving, budget, lost = {}, self.budget, set()
         for attempt in range(6):
@@ -540,7 +578,13 @@ class Translator:
                     if not values or any(v is None for v in values): continue
                     if ('r', r) in needed: continue
                     if all(v == values[0] for v in values) and not self.made_inside(values[0], loop): continue
-                    needed['r', r] = Var(floating=self.floating(values[0]), loop=self.here(), why='left')
+                    needed['r', r] = self.left(values)
+                later = {o for l in self.reach(follow, set()) for i in self.f.blocks[l].code for o in self.stack_reads(i)}
+                for o in sorted(slots & later):
+                    kept = [e.stack.get(o) for e in loop['exits']]
+                    if not kept or any(v is None or v[0] != kept[0][0] for v in kept) or ('s', o) in needed: continue
+                    if all(v == kept[0] for v in kept) and not self.made_inside(kept[0][1], loop): continue
+                    needed['s', o] = self.left([v[1] for v in kept])
                 if set(needed) != set(leaving): again = True
                 leaving = needed
             if not again: break
@@ -551,10 +595,17 @@ class Translator:
         if follow is None or not loop['exits']: return None, None
         after = loop['exits'][0].copy()
         after.stack = {o: v for o, v in after.stack.items() if all(e.stack.get(o) == v for e in loop['exits']) and not self.made_inside(v[1], loop)}
-        for (kind, key), var in leaving.items(): after.regs[key] = ('var', var)
+        for (kind, key), var in leaving.items():
+            now = (var.around, ('var', var)) if var.around else ('var', var)
+            if kind == 'r': after.regs[key] = now
+            else: after.stack[key] = (loop['exits'][0].stack[key][0], now)
         return follow, after
 
     def writes(self, i): return i.writes | (VOLATILE if i.op == 'bctrl' or i.op == 'bl' and not save_helper(i.target or 0) else set())
+
+    def stack_reads(self, i):
+        if i.op.startswith('l') and i.args and i.args[-1].endswith('(r1)'): return [i.memory(i.args[-1])[0]]
+        return []
 
     def stack_writes(self, i):
         if i.op.startswith('st') and i.args[-1].endswith('(r1)'): return [i.memory(i.args[-1])[0]]
@@ -590,10 +641,20 @@ class Translator:
 
     def replace(self, e, a, b): return b if e == a else rebuild(e, lambda x: self.replace(x, a, b))
 
+    def left(self, values):
+        """a variable for what a loop leaves behind; a conversion under way is kept as the number it was made from"""
+        kinds = {v[0] for v in values}
+        around = values[0][0] if len(kinds) == 1 and values[0][0] in ('fctiw', 'fctid', 'bits', 's64', 'u64') else None
+        var = Var(floating=self.floating(values[0][1] if around else values[0]), loop=self.here(), why='left')
+        var.around = around
+        return var
+
     def leave(self, loop, state, out, way=None):
         loop['exits'].append(state.copy())
         for (kind, key), var in loop['leaving'].items():
-            out.append(Assign(var, state.regs[key]))
+            value = state.regs[key] if kind == 'r' else state.stack[key][1]
+            if var.around and value[0] != var.around: raise Unsupported('a loop left with different kinds of numbers')
+            out.append(Assign(var, value[1] if var.around else value))
         out.append(way or Break())
 
     # ---- memory
@@ -651,10 +712,30 @@ class Translator:
             if o >= self.f.frame:                                   # an argument that did not fit in the registers
                 at = o - self.f.frame - 0x10
                 index, inside = divmod(at, 8)
+                if index >= 8 and size in ('u32', 'f32') and inside in (0, 4) and index in self.pairs(self.f.address):          # a structure of two words, handed over as it is
+                    self.incoming = max(getattr(self, 'incoming', 0), index + 1)
+                    half = ('low32', ('arg', f's{index}')) if inside else ('shr64', ('arg', f's{index}'), C(32))
+                    return half if size == 'u32' else ('bitsf', half)
                 if index >= 8 and inside == {'u32': 4, 'u8': 7, 'u16': 6, 'f32': 4, 'f64': 0, 'u64': 0}[size]:
                     self.incoming = max(getattr(self, 'incoming', 0), index + 1)
                     return ('arg', f'{"f" if size[0] == "f" else ""}s{index}')
                 raise Unsupported('an argument on the stack in an unexpected place')
+            if size == 'u32' and state.stack.get(o, ('',))[0] in ('u8', 'u16'):          # put together from smaller parts; what was not written is nothing
+                value, at = C(0), 0
+                while at < 4:
+                    kept, part = state.stack.get(o + at, ('u8', C(0)))
+                    wide_ = {'u8': 1, 'u16': 2}.get(kept)
+                    if wide_ is None: raise Unsupported('a word of parts that overlap')
+                    part = ('and', part, C(0xFF if wide_ == 1 else 0xFFFF))
+                    shift = 32 - 8 * (at + wide_)
+                    part = ('shl', part, C(shift)) if shift else part
+                    value = part if value == C(0) else ('or', value, part)
+                    at += wide_
+                return value
+            if size == 'u64' and state.stack.get(o, ('',))[0] in ('u8', 'u16') and state.stack.get(o + 4, ('',))[0] in ('u8', 'u16', 'u32', 'f32'):
+                return ('pair', self.load(state, 'u32', address, out), self.load(state, 'u32', ('sp', o + 4), out))
+            if size == 'u64' and state.stack.get(o, ('',))[0] == 'u32' and not self.private(o + 4): return ('pair', state.stack[o][1], ('ld', 'u32', ('sp', o + 4)))
+            if size == 'u64' and o in state.stack and state.stack[o][0] == 'f32': return ('nothing',)          # half of it was never written: a floating point argument's own bits, which its callee takes from f1
             if self.private(o): raise Unsupported(f'reads a place of the frame ({o}) that was not written as {size}')
         if address[0] == 'c' and size in ('f32', 'f64') and address[1] < 0x821E0000: return self.float_constant(size, address[1])
         found = self.read_property(size, address, out)
@@ -758,6 +839,9 @@ class Translator:
         c = state.regs.get(field)
         if c is None or c[0] != 'compared' or c[1] is None: raise Unsupported('a branch on an unknown comparison')
         _, kind, x, y = c
+        if kind == 'same':
+            if op not in ('beq', 'bne'): raise Unsupported('a branch on an unknown comparison')
+            kind = 'u'
         if kind == 'f':
             test = {'beq': '==', 'bne': '!=', 'blt': '<', 'bgt': '>'}.get(op)
             if test: return ('cmp', test, 'f', x, y)
@@ -768,6 +852,7 @@ class Translator:
         self.site = id(i)
         op, a, regs = i.op, i.args, state.regs
         def R(name):
+            if name == '0': return C(0)
             if name not in regs: raise Unsupported(f'{i.text}: {name} holds nothing known')
             return regs[name]
         def put(value, name=None):
@@ -836,7 +921,7 @@ class Translator:
             x = R(a[1])
             if x[0] == 's64' and x[1][0] == 'shr64': x = x[1]
             if x[0] == 'shr64': x = ('u64', x)
-            if wide(x) or x[0] in ('u64', 's64'): put(('shl64', x, C(int(a[2])))); return
+            if x[0] != 'op64' and (wide(x) or x[0] in ('u64', 's64')): put(('shl64', x, C(int(a[2])))); return
         if op == 'sradi' and wide(R(a[1])) and R(a[1])[0] != 'op64':
             x = R(a[1]); put(('shr64', x, C(int(a[2])))); state.regs['ca'] = ('sarcarry', x, int(a[2])); return
         if op == 'rldimi' and a[2:] == ['32', '0']: put(('pair', R(a[1]), R(a[0]))); return
@@ -1130,6 +1215,9 @@ class Translator:
     # ---- calls
     def arguments(self, takes, state, first='r3'):
         """the values of a call's arguments, in the order of its signature"""
+        def half(r): return state.regs.get(r, ('',))[0] in ('fctiw', 'fctid', 'bits')
+        if any(half(r) for r in takes if r[0] == 'f'): takes = {r for r in takes if r[0] != 'f'}          # half a conversion is nobody's argument: these numbers are left over
+        takes = {r for r in takes if not half(r)}
         while True:                                                    # a callee may seem to look at more than its callers give it
             last = max((r for r in takes if r[0] == 'r'), key=lambda r: int(r[1:]), default=None)
             if last is None or last in state.regs or last in ('r3', 'r4'): break
@@ -1152,6 +1240,7 @@ class Translator:
         """a number whose bits went from one kind of register to the other as they are"""
         if e[0] == 'bits' and self.floating(e[1]): return ('bits64', self.as_bits(e[1]))
         if e[0] == 'bits' and wide(e[1]): return ('bitsd', self.as_bits(e[1]))
+        if e[0] == 'bits' and e[1][0] == 'call': raise LongResult(e[1][1].site)
         return rebuild(e, self.as_bits)
 
     def finish_call(self, call, state, out, live, tail):
@@ -1160,6 +1249,7 @@ class Translator:
         call.args = [self.as_bits(e) for e in call.args]
         keep = set(live)
         changed = self.machine.changed(call.target) if call.kind == 'direct' else VOLATILE
+        if tail and self.returns: keep.add(self.returns)
         self.settle(state, out, {r for r in keep if r not in changed})
         self.now = state
         for o in [o for o in state.stack if self.escaped and o >= self.escaped[0] and o < self.f.frame and not self.untouched(o, call)]: del state.stack[o]
@@ -1173,23 +1263,27 @@ class Translator:
         self.unread = {}
         self.idioms_after_call(call, state, out)
         if tail:
-            if self.returns: call.result = self.returns; out.append(Return(('call', call)))
+            if self.returns and self.returns not in changed and self.returns in state.regs: out.append(Return(self.as_bits(state.regs[self.returns])))          # the function leaves it alone
+            elif self.returns: call.result = self.returns; out.append(Return(('call', call)))
             else: out.append(Return(None))
             return
         for r in ('r3', 'f1'):
             if r in changed: state.regs[r] = ('call', call)
         if 'f1' in live and 'f1' in changed and not ('r3' in live and 'r3' in changed): call.result = 'f1'
         elif 'f1' in live and 'f1' in changed and call.kind == 'direct' and self.machine.gives.get(call.target) == {'f1'}: call.result = 'f1'
-        elif 'f1' in live and 'f1' in changed: raise Unsupported('two results of one call')
+        elif 'f1' in live and 'f1' in changed: call.result = 'f1'; del state.regs['r3']          # what is left in r3 is nobody's: whoever reads it is refused
 
-    def untouched(self, offset, call): return self.now.stack[offset][1][0] in ('s64', 'u64', 'fctiw', 'fctid')          # a number between the two kinds of register
+    def untouched(self, offset, call):
+        if self.now.stack[offset][1][0] not in ('s64', 'u64', 'fctiw', 'fctid'): return False
+        given = [x[1] for a in call.args for x in walk(a) if x[0] == 'sp' and x[1] <= offset]
+        return not given or any(max(given) < e <= offset for e in self.escaped)          # a number between the two kinds of register
 
     def direct(self, target, state, out, live, tail=False):
         if target not in self.machine.takes: raise Unsupported(f'calls {target:08X}, which is not known')
         takes = self.machine.takes[target]
         # the ninth argument and those after it
         args = self.arguments(takes, state)
-        args = self.on_stack(args, self.stack_count(target), state)
+        args = self.on_stack(args, self.stack_count(target), state, target)
         self.finish_call(Call('direct', target, args), state, out, live, tail)
 
     def stack_count(self, target):
@@ -1198,13 +1292,24 @@ class Translator:
         if target not in self.lines_on_stack:
             f = self.machine.function(target)
             places = [i.memory(i.args[-1])[0] - f.frame for b in f.blocks.values() for i in b.code if i.op in self.LOADS and i.args[-1].endswith('(r1)')]
-            top = max((p for p in places if 0x50 <= p < 0x50 + 8 * 12), default=None)
+            top = max((p for p in places if 0x50 <= p < 0x50 + 8 * 16), default=None)
             self.lines_on_stack[target] = (top - 0x50) // 8 + 9 if top is not None else 0
         return self.lines_on_stack[target]
     lines_on_stack = {}
+
+    def pairs(self, target):
+        """which arguments on the stack are structures of two words"""
+        if target in IMPORTS: return set()
+        if target not in self.pairs_on_stack:
+            f = self.machine.function(target)
+            places = {i.memory(i.args[-1])[0] - f.frame - 0x10 for b in f.blocks.values() for i in b.code if i.op in ('lwz', 'lfs') and i.args[-1].endswith('(r1)')}
+            halves = [p // 8 for p in places if 64 <= p < 64 + 8 * 16 and p % 8 == 0]
+            self.pairs_on_stack[target] = {p // 8 for p in places if p >= 64 and p // 8 >= min(halves)} if halves else set()
+        return self.pairs_on_stack[target]
+    pairs_on_stack = {}
     DROPPED = {}                # (function, class, slot) -> registers written before the call that its signature does not name: left over, or the signature is wrong
 
-    def on_stack(self, args, count, state):
+    def on_stack(self, args, count, state, target=None):
         """the arguments with those that go on the stack: each has eight bytes, from 80 above the stack pointer on"""
         if count <= 8: return args
         base = state.regs['r1'][1]
@@ -1214,6 +1319,13 @@ class Translator:
             args.append(state.regs.get(r, C(0)))
         for i in range(max(8, len(args)), count):
             at = base + 0x50 + 8 * (i - 8)
+            if target and i in self.pairs(target) and at not in state.stack: break
+            if target and i in self.pairs(target):
+                size, value = state.stack[at]
+                if size == 'u32':
+                    if state.stack.get(at + 4, ('',))[0] != 'u32': raise Unsupported('half a structure as an argument')
+                    value = ('pair', value, state.stack[at + 4][1])
+                args.append(value); continue
             found = next((state.stack[at + k] for k in (4, 7, 6, 0) if at + k in state.stack), None)
             if found is None: break
             args.append(found[1])

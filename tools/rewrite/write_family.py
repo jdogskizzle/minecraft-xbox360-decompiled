@@ -234,7 +234,8 @@ class System(Family):
                         if reg in self.machine.changed(i.target): held = i.target
                     elif i.op == 'bctrl': held = 'virtual'
                     elif i.op == 'b' and i.target not in f.blocks:
-                        if not save_helper(i.target): held = i.target if reg in self.machine.changed(i.target) else held
+                        if self.machine.lines.get(i.target) == ['blr']: held = 'arg'          # does nothing: what is left there was meant for it
+                        elif not save_helper(i.target): held = i.target if reg in self.machine.changed(i.target) else held
                         out[reg].add(held); ended = True; break
                     elif i.op == 'bctr': out[reg].add('virtual'); ended = True; break
                     elif i.op == 'blr': out[reg].add(held); ended = True; break
@@ -369,12 +370,14 @@ class System(Family):
     # ---- the signature
     def write(self, address, file):
         """as Family's; a register that turns out to be used after all becomes a parameter"""
-        for _ in range(6):
+        for _ in range(16):
             try: return super().write(address, file)
             except Unsupported as e:
                 m = re.match(r'uses ([rfs]\d+), which is not a parameter', str(e))
                 result, name, parameters, first = self.extra[address][3]
-                if str(e) == 'two results of one call' and result == 'uint32_t' and not first:          # what is left in r3 comes with a floating point number: nobody is given it
+                if str(e) == 'returns a value it did not work out' and result == 'uint32_t' and not first:          # what is left in r3 comes with a floating point number: nobody is given it
+                    self.extra[address] = *self.extra[address][:3], ('void', name, parameters, first), self.extra[address][4]; continue
+                if result == 'double' and str(e).endswith('r3 holds nothing known'):          # the number is only what its last call left there
                     self.extra[address] = *self.extra[address][:3], ('void', name, parameters, first), self.extra[address][4]; continue
                 if not m or m[1] in self.forced[address]: raise
                 self.forced[address].add(m[1])
@@ -425,14 +428,14 @@ class System(Family):
             for r, u in self.usage.get(v, {}).items(): merged[r] |= u
         # whole numbers and floating point ones each have their own registers, but a floating point one uses up the place of a whole one
         parameters, places, left = [], [], list(range(1, floats + 1))
-        for n in range(5 if first else 4, whole + 1):
-            if f'r{n}' not in takes and left: places.append(f'f{left.pop(0)}')
-            else: places.append(f'r{n}')
-        places += [f'f{n}' for n in left]
-        count = max([self.stack_arguments(a)] + [int(r[1:]) + 1 for r in takes if r[0] == 's'])
-        if count > 8:
-            while len(places) < 7 - bool(first): places.append(f'r{len(places) + (5 if first else 4)}')
-            places += [f's{i}' for i in range(8, count)]
+        count = self.stack_arguments(a)
+        given = {int(r[1:]) - 3 for r in takes if r[0] == 'r'} | {int(r[1:]) for r in takes if r[0] == 's'}
+        last = max([whole - 3, count - 1] + list(given))
+        n = 2 if first else 1
+        while n <= last or left:
+            if n not in given and left: places.append(f'f{left.pop(0)}')
+            else: places.append(f'r{n + 3}' if n < 8 else f's{n}')
+            n += 1
         named = self.kinds_named(a, len(places) + bool(first))
         if first: named = named[1:]
         used = {'this'}
