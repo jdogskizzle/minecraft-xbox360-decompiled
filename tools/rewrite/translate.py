@@ -126,8 +126,8 @@ RANDOM = ('pair', ('c', 5), ('c', 0xDEECE66D))              # java.util.Random's
 
 
 def narrow(e, bits):
-    if e[0] == 'lowbit': return e[1] if bits == 1 else narrow(e[1], bits)
     """the low bits of a number"""
+    if e[0] == 'lowbit': return e[1] if bits == 1 else narrow(e[1], bits)
     if e[0] == 'c': return C(e[1] & ((1 << bits) - 1))
     if bits >= 8 and (boolean(e) or e[0] == 'ld' and e[1] == 'u8'): return e
     if bits >= 16 and e[0] == 'ld' and e[1] == 'u16': return e
@@ -798,7 +798,9 @@ class Translator:
                     return half if size == 'u32' else ('bitsf', half)
                 if index >= 8 and inside == {'u32': 4, 'u8': 7, 'u16': 6, 'f32': 4, 'f64': 0, 'u64': 0}[size]:
                     self.incoming = max(getattr(self, 'incoming', 0), index + 1)
-                    return ('arg', f'{"f" if size[0] == "f" else ""}s{index}')
+                    given = ('arg', f'{"f" if size[0] == "f" else ""}s{index}')
+                    # a caller stores only the byte or half word: what is above it in the slot is left over from something else
+                    return narrow(given, 8 * BYTES[size]) if size in ('u8', 'u16') else given
                 raise Unsupported('an argument on the stack in an unexpected place')
             if size == 'u32' and state.stack.get(o, ('',))[0] in ('u8', 'u16'):          # put together from smaller parts; what was not written is nothing
                 value, at = C(0), 0
