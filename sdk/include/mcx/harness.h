@@ -285,11 +285,11 @@ void addMethod(const char* name, uint32_t vtable, int slot, Function<Address, R(
 }
 
 // The same for a method that returns a structure through a pointer the game passes before the object.
-template <uint32_t Address, class R, class P0, class C, class... A>
-void addMethod(const char* name, uint32_t vtable, int slot, Function<Address, R(P0, C*, A...)> game, R (C::*rewrite)(P0, A...)) {
+template <uint32_t Address, class R, class P0, class C, class... A> requires (!std::is_same_v<P0, C*>)
+void addMethod(const char* name, uint32_t vtable, int slot, Function<Address, R(P0, C*, A...)> game, R (C::*rewrite)(P0, A...), int base = 0) {
     if constexpr (!std::is_pointer_v<P0> || !((std::is_arithmetic_v<A> || std::is_pointer_v<A>) && ...)) addUntested(name);
     else addCase<Address, R, C, A...>(name, vtable, slot, 1, true,
-        [=](Sandbox& s, C* object, A... x) { return game.original(fromAddress<std::remove_pointer_t<P0>>(argumentObject(s, 0, 0)), object, x...); },
+        [=](Sandbox& s, C* object, A... x) { return game.original(fromAddress<std::remove_pointer_t<P0>>(argumentObject(s, 0, 0)), reinterpret_cast<C*>(reinterpret_cast<uint8_t*>(object) + base), x...); },
         [=](Sandbox& s, C* object, A... x) { return (object->*rewrite)(fromAddress<std::remove_pointer_t<P0>>(argumentObject(s, 1, 0)), x...); });
 }
 

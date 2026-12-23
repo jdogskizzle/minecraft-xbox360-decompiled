@@ -1,7 +1,7 @@
 // The differential test harness (sdk/include/mcx/harness.h). MCX_HARNESS=<runs per method> starts it
 // once the game has created its registries, instead of letting the title go on.
 //   MCX_HARNESS_SEED=<n>      random seed (default 1)
-//   MCX_HARNESS_ONLY=<text>   only methods whose name contains the text
+//   MCX_HARNESS_ONLY=<text>   only methods whose name contains the text (or one of several, with commas between them)
 //   MCX_HARNESS_VERBOSE=1     print every difference, not just the first few of each method
 #include "guest.h"
 #include <mcx/harness.h>
@@ -342,6 +342,7 @@ void between(Sandbox& sandbox) {
     guarded([] { std::memset(g_base, 0, 0x2000); });
     // a bit set in a table at an offset computed from the mock object's address (LocalPlayer::awardStat)
     { uint32_t mock = sandbox.block[0] + MOCK; guarded([&] { g_base[sandbox.block[0] + (mock >> 3) + 2524] = 0; }); }
+    guarded([] { std::memset(g_base, 0, 0x2000); });          // a null pointer led there
     resetGlobals(true);
     resetFirstTimeFlags();
     for (uint32_t page : mappedOnDemand) madvise(ptr(page), 0x1000, MADV_DONTNEED);
@@ -453,6 +454,26 @@ void registerTransparent(uint32_t address) { transparent().insert(address); }
 std::set<uint32_t>& answeredFor() { static std::set<uint32_t> s; return s; }
 void mockWhenCalled(uint32_t address) { answeredFor().insert(address); }
 
+// What is known of the game's functions from their code (tools/harness/function_facts.py): those that leave their first argument
+// in r3, or f1 as it was, for which a canned answer must do the same; and those that do not look at r3 at all.
+struct FunctionFacts { std::set<uint32_t> keepsFirst, keepsNumber, ignoresFirst; };
+const FunctionFacts& facts() {
+    static const FunctionFacts all = [] {
+        FunctionFacts f;
+#if __has_include("function_facts.inc")
+#define KEEPS_FIRST(address) f.keepsFirst.insert(f.keepsFirst.end(), address);
+#define KEEPS_NUMBER(address) f.keepsNumber.insert(f.keepsNumber.end(), address);
+#define IGNORES_FIRST(address) f.ignoresFirst.insert(f.ignoresFirst.end(), address);
+#include "function_facts.inc"
+#undef KEEPS_FIRST
+#undef KEEPS_NUMBER
+#undef IGNORES_FIRST
+#endif
+        return f;
+    }();
+    return all;
+}
+
 bool answer(PPCContext& ctx, uint32_t address);
 
 bool mockCall(const char* function, PPCContext& ctx, uint8_t*) {
@@ -509,12 +530,12 @@ bool answer(PPCContext& ctx, uint32_t address) {
         store32(ctx.r3.u32, 0);
         store32(ctx.r3.u32 + 4, (h >> 32) & 1 ? m.object : 0);
     }
-    switch (h & 3) {
+    if (!facts().keepsFirst.count(address)) switch (h & 3) {
         case 0: ctx.r3.u64 = 0; break;
         case 1: case 2: ctx.r3.u64 = 1; break;       // 0 and 1 only: the callee may return a bool, which the game never sees as anything else
         default: ctx.r3.u64 = m.object; break;
     }
-    ctx.f1.f64 = double(float((h >> 16) % 2000) / 100.0f - 10.0f);
+    if (!facts().keepsNumber.count(address)) ctx.f1.f64 = double(float((h >> 16) % 2000) / 100.0f - 10.0f);
     if (getenv("MCX_HARNESS_TRACE")) log("harness: mock #%zu addr=%08X r3 now=%llX  (in r3=%llX r4=%llX) mem[r3+1528]=%08X mem[r3+248]=%08X", m.calls.size(), address, (unsigned long long)ctx.r3.u64, (unsigned long long)c.r[0], (unsigned long long)c.r[1], load32(c.r[0] + 1528), load32(c.r[0] + 248));
     m.calls.push_back(c);
     return true;
@@ -558,7 +579,9 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite) {
             continue;
         }
         // a call the rewrite made itself says which registers it passed; for one made by game code inside the rewrite only the first is compared
-        int mask = b[i].integers < 0 ? 1 : b[i].integers, floats = b[i].floats < 0 ? 0 : std::min(b[i].floats, 4);
+        // (and not when the callee ignores it, or there is none: a call through an empty slot of a made-up method table)
+        bool firstMatters = b[i].function && !facts().ignoresFirst.count(b[i].function);
+        int mask = b[i].integers < 0 ? firstMatters : b[i].integers, floats = b[i].floats < 0 ? 0 : std::min(b[i].floats, 4);
         for (int k = 0; k < 8; k++) {
             if (!(mask >> k & 1)) continue;
             uint64_t keep = b[i].width[k] == 1 ? 0xFFull : b[i].width[k] == 2 ? 0xFFFFull : b[i].width[k] == 8 ? ~0ull : 0xFFFFFFFFull;      // the width the rewrite passed
@@ -618,6 +641,16 @@ void gameFinished() {
 }
 void gameRepeats() {
     if (reportTo >= 0 && write(reportTo, "%\n", 2) < 0) _exit(1);
+}
+
+// is one of the texts in the comma-separated list part of the name?
+bool namesOne(const std::string& list, const std::string& name) {
+    for (size_t at = 0; at <= list.size();) {
+        size_t end = std::min(list.find(',', at), list.size());
+        if (end > at && name.find(list.substr(at, end - at)) != std::string::npos) return true;
+        at = end + 1;
+    }
+    return false;
 }
 
 int runAll() {
@@ -737,7 +770,7 @@ int runAll() {
     log("harness: callees %s", mocking ? "are also mocked in a second pass" : "run for real only (use the harness build, MCX_HARNESS_BUILD=1, to mock them)");
     int mockedClean = 0;
     for (Case& c : cases()) {
-        if (only && c.name.find(only) == std::string::npos) continue;
+        if (only && !namesOne(only, c.name)) continue;
         bool skipReal = false;
         for (const auto& m : mockedOnly) skipReal |= c.name == m.name;
         Stats real = skipReal ? Stats{} : runPass(c, false);

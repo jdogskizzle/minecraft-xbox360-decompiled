@@ -79,13 +79,18 @@ class Binder:
         for name, address, _ in functions():
             self.by_name.setdefault(name, []).append(address.upper())
         # names given since the last decompilation: the symbol database wins
+        named = {}                                     # address -> the names it has
+        for name, found in self.by_name.items():
+            for address in found: named.setdefault(address, []).append(name)
         for line in open(os.path.join(ROOT, 'symbols', 'tu75.tsv')):
             p = line.rstrip('\n').split('\t')
             if not line.startswith('#') and len(p) >= 3 and p[1] == 'func':
-                for name, found in list(self.by_name.items()):
-                    if p[0].upper() in found and name != p[2]: found.remove(p[0].upper())
+                address = p[0].upper()
+                for name in named.get(address, ()):
+                    if name != p[2] and address in self.by_name[name]: self.by_name[name].remove(address)
+                named[address] = [p[2]]
                 self.by_name.setdefault(p[2], [])
-                if p[0].upper() not in self.by_name[p[2]]: self.by_name[p[2]].append(p[0].upper())
+                if address not in self.by_name[p[2]]: self.by_name[p[2]].append(address)
 
     def chain(self, c):
         out = []
@@ -138,16 +143,14 @@ def stage(game, staged, virtual):
     for cls, name in virtual: by_class.setdefault(cls, set()).add(name)
     for path in glob.glob(os.path.join(staged, '**', '*.cpp'), recursive=True):
         text = open(path).read(); new = text
-        for cls, names in by_class.items():
-            for name in names:
-                new = re.sub(rf'^([\w:*&<> ]+?\s+){cls}::{name}\(', rf'\g<1>{cls}::{name}_(', new, flags=re.M)
+        new = re.sub(r'^([\w:*&<> ]+?\s+)(\w+)::(\w+)\(', lambda d: f'{d.group(1)}{d.group(2)}::{d.group(3)}_(' if d.group(3) in by_class.get(d.group(2), ()) else d.group(0), new, flags=re.M)
         if new != text: open(path, 'w').write(new)
     for path in glob.glob(os.path.join(staged, '**', '*.h'), recursive=True):
         text = open(path).read()
         def edit(m):
-            body = m.group(3)
-            for name in by_class.get(m.group(1), ()):
-                body = re.sub(rf'^(\s*)([\w:*&<> ]+?)\s+{name}\(([^)]*)\)\s*;[^\n]*$', lambda d: d.group(0) + f'\n{d.group(1)}{d.group(2)} {name}_({d.group(3)});', body, flags=re.M)
+            names = by_class.get(m.group(1), ())
+            body = re.sub(r'^(\s*)([\w:*&<> ]+?)\s+(\w+)\(([^)]*)\)\s*;[^\n]*$',
+                          lambda d: d.group(0) + (f'\n{d.group(1)}{d.group(2)} {d.group(3)}_({d.group(4)});' if d.group(3) in names else ''), m.group(3), flags=re.M)
             return m.string[m.start():m.start(3)] + body + m.string[m.end(3):m.end()]
         new = CLASS.sub(edit, text)
         if new != text: open(path, 'w').write(new)
@@ -330,13 +333,14 @@ def main():
                 else: hooks += [f'    return MCX_CHECK(mod_{cls}, {orig}, {call});', '}']
                 vt = binder.vtable.get(cls) or (int(address, 16) if shaped[cls] else None)
                 if vt and shaped[cls]: hooks += [h for h in fixtures(f'{vt:08X}', shaped[cls]) if h not in hooks]
-                if vt and (not params or params[0][0].endswith('*')):
+                single = len(params) == 1 and params[0][0] in ('int32_t', 'uint32_t') and ret in ('int32_t', 'uint32_t', 'bool')
+                if vt and not single and (not params or params[0][0].endswith('*') or params[0][0] in ('int32_t', 'uint32_t')):          # (a number: the object's address serves)
                     first, rest = params[0][0] if params else None, params[1:]
-                    member = f'{ret} call({", ".join(f"{t} {n}" for t, n in rest)}) {{ return {cls}::{name}({", ".join(([f"fromAddress<{first[:-1]}>(toAddress(this))"] if first else []) + [n for _, n in rest])}); }}'
+                    member = f'{ret} call({", ".join(f"{t} {n}" for t, n in rest)}) {{ return {cls}::{name}({", ".join(([f"fromAddress<{first[:-1]}>(toAddress(this))" if first.endswith("*") else "toAddress(this)"] if first else []) + [n for _, n in rest])}); }}'
                     hooks.append(f'struct {fn}_as_method : {cls} {{ {member} }};')
                     hooks.append(f'constexpr Function<0x{address}, {ret}({cls}*{"".join(f", {t}" for t, _ in rest)})> {fn}_method{{}};')
                     hooks.append(f'static const int harness_{address} = (::mcx::harness::addMethod("{cls}::{name}", 0x{vt:08X}, -1, {fn}_method, static_cast<{ret} ({cls}::*)({", ".join(t for t, _ in rest)})>(&{fn}_as_method::call)), 0);')
-                elif vt and len(params) == 1 and params[0][0] in ('int32_t', 'uint32_t') and ret in ('int32_t', 'uint32_t', 'bool'):
+                elif vt and single:
                     hooks.append(f'static const int harness_{address} = (::mcx::harness::addStatic("{cls}::{name}", {fn}, &{cls}::{name}), 0);')
                 else: hooks.append(f'static const int harness_{address} = (::mcx::harness::addUntested("{cls}::{name}"), 0);')
                 hooks.append('')
@@ -350,8 +354,8 @@ def main():
             if rfirst:                                           # the result address goes before the object
                 rest = params[1:]
                 rtypes = ''.join(f', {t}' for t, _ in rest); rargs = ''.join(f', {n}' for _, n in rest)
-                direct = f'constexpr Function<0x{address}, {ret}({params[0][0]}, {cls}*{rtypes})> f{{}}; return f({params[0][1]}, this{rargs});'
-                call_vt = f'vcallResultFirst<{ret}>(this, {slot}, {params[0][1]}{rargs})'
+                direct = f'constexpr Function<0x{address}, {ret}({params[0][0]}, {cls}*{rtypes})> f{{}}; return f({params[0][1]}, {shifted if offset else "this"}{rargs});'
+                call_vt = f'vcallResultFirst<{ret}>({shifted if offset else "this"}, {slot}, {params[0][1]}{rargs})'
             if slot is not None:
                 # A virtual method: the name always dispatches on the object, so that a call from rewritten code reaches
                 # an override in a subclass. The exception is a super call, made while an override of the same method
@@ -364,9 +368,10 @@ def main():
                     p0t, p0n = params[0]; rest = params[1:]
                     rtypes = ''.join(f', {t}' for t, _ in rest); rargs = ''.join(f', {n}' for _, n in rest)
                     hooks.append(f'constexpr Function<0x{address}, {ret}({p0t}, {cls}*{rtypes})> {fn}{{}};')
-                    body = [f'MCX_OVERRIDE(mod_{cls}, {address}, {fn}, ({p0t} {p0n}, {cls}* self{"".join(f", {t} {n}" for t, n in rest)})) {{']
+                    body = [f'MCX_OVERRIDE(mod_{cls}, {address}, {fn}, ({p0t} {p0n}, {cls}* {"base" if offset else "self"}{"".join(f", {t} {n}" for t, n in rest)})) {{']
+                    if offset: body.append(f'    {cls}* self = reinterpret_cast<{cls}*>(reinterpret_cast<uint8_t*>(base) - {offset});')
                     call = f'self->{body_name}({p0n}{rargs})'
-                    orig = f'{fn}.original({p0n}, self{rargs})'
+                    orig = f'{fn}.original({p0n}, {"base" if offset else "self"}{rargs})'
                 elif offset:                                    # the hook receives the second base; the rewrite wants the object
                     hooks.append(f'constexpr Function<0x{address}, {ret}({cls}*{types})> {fn}{{}};')
                     body = [f'MCX_OVERRIDE(mod_{cls}, {address}, {fn}, ({cls}* base{"".join(f", {t} {n}" for t, n in params)})) {{',

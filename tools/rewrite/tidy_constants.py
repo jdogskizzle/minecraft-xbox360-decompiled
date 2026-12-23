@@ -41,6 +41,8 @@ NUMBERS = [
     ('0.010000000000000002', 'hundredth', 'double'),
     ('0.011111111111111112', 'oneOver90', 'double'),
     ('0.3333333333333333', 'third', 'double'),
+    ('0.08333333333333333', 'twelfth', 'double'),
+    ('0.041666666666666664', 'oneOver24', 'double'),
     ('3.333333333333333', 'threeAndAThird', 'double'),
 ]
 
@@ -85,7 +87,7 @@ def main(dry=False):
     for path in sources():
         if not path.endswith('.cpp'): continue
         for line in open(path, errors='replace'):
-            if 'mcx::Function<' in line: continue
+            if 'mcx::Function<' in line or 'mcx::GameCall<' in line: continue
             for m in LOCAL_CONSTANT.finditer(line):
                 for name, address in ONE_CONSTANT.findall(m.group(1)): local_names[address.upper()][name] += 1
             for m in re.finditer(r'0x(82[0-9A-Fa-f]{6})', line): uses[m.group(1).upper()] += 1
@@ -127,7 +129,7 @@ def main(dry=False):
             line_start = text.rfind('\n', 0, m.start()) + 1
             line_end = text.find('\n', m.end()); line_end = len(text) if line_end < 0 else line_end
             line = text[line_start:line_end]
-            if 'mcx::Function<' in line and 'constexpr' in line: continue
+            if ('mcx::Function<' in line or 'mcx::GameCall<' in line) and 'constexpr' in line: continue
             # a local `constexpr uint32_t NAME = 0x82...;` keeps its own name; its value becomes the shared name
             group, name = chosen[m.group(1).upper()]
             edits.append((m.start(), m.end(), f'data::{group}::{name}'))

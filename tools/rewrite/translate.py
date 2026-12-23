@@ -1,0 +1,1140 @@
+#!/usr/bin/env python3
+"""Turns the machine code of one game function into structured C++: what the generators for whole families of classes build on.
+
+    translate.py ADDRESS...        prints the statements (without knowledge of the class: for trying out)
+
+A function is executed symbolically, block by block. Registers hold expressions; what has an effect (calls, stores) becomes a
+statement, in the game's order; a value read from memory is kept in a variable when something could change that memory before
+the value is used. Branches become if/else up to where the ways meet again, and loops become loops. Afterwards the common
+idioms of the compiler are recognised (reading and setting a block state's property, making and freeing a text, releasing a
+shared pointer). What the translator does not know it refuses (Unsupported) instead of guessing."""
+import collections, os, re, struct, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from machine import IMPORTS, Machine, CONDITIONS, VOLATILE, save_helper
+
+MASK = 0xFFFFFFFF
+IMAGE = None
+
+
+class Unsupported(Exception): pass
+
+
+def signed(n, bits=32): return n - (1 << bits) if n >> (bits - 1) & 1 else n
+def C(n): return ('c', n & MASK)
+def is_c(e, n=None): return e[0] == 'c' and (n is None or e[1] == n & MASK)
+
+
+class Call:
+    """a call, both as a statement and as the value it gives"""
+    def __init__(self, kind, target, args, slot=None, owner=None, result='r3'):
+        self.kind, self.target, self.args, self.slot, self.owner = kind, target, args, slot, owner
+        self.result, self.name, self.inline, self.loop, self.boolean = result, None, False, None, False
+        self.first = False           # the object is the second argument, the place for the result the first
+
+
+class Var:
+    def __init__(self, init=None, floating=False, loop=None, why=''):
+        self.wide = init is not None and wide(init)
+        self.init, self.floating, self.name, self.loop, self.why = init, floating, None, loop, why
+
+
+class Let:                           # a variable gets its first value (or none yet)
+    def __init__(self, var, value): self.var, self.value = var, value
+class Assign:
+    def __init__(self, var, value): self.var, self.value = var, value
+class Eval:
+    def __init__(self, call): self.call = call
+class Store:
+    def __init__(self, size, address, value): self.size, self.address, self.value = size, address, value
+class If:
+    def __init__(self, condition, then, other): self.condition, self.then, self.other = condition, then, other
+class Loop:
+    def __init__(self, body, loop): self.body, self.loop = body, loop
+class Return:
+    def __init__(self, value): self.value = value
+class Break: pass
+class Continue: pass
+class Goto:
+    """leaves several loops at once: to the end of `loop`"""
+    def __init__(self, loop): self.loop = loop
+
+
+def children(e):
+    """the expressions inside an expression"""
+    k = e[0]
+    if k in ('c', 'arg', 'sp', 'var', 'fc'): return ()
+    if k == 'call': return ()
+    return tuple(x for x in e[1:] if isinstance(x, tuple))
+
+
+def rebuild(e, f):
+    return tuple(f(x) if isinstance(x, tuple) else x for x in e) if children(e) else e
+
+
+def walk(e):
+    yield e
+    for x in children(e): yield from walk(x)
+
+
+def add(a, b):
+    if a[0] == 'c': a, b = b, a
+    if b[0] == 'c':
+        if b[1] == 0: return a
+        if a[0] == 'c': return C(a[1] + b[1])
+        if a[0] == 'sp': return ('sp', a[1] + signed(b[1]))
+        if a[0] == 'add' and a[2][0] == 'c': return add(a[1], C(a[2][1] + b[1]))
+    return ('add', a, b)
+
+
+BOOLEAN = {'cmp', 'and2', 'or2', 'not1'}
+def boolean(e): return e[0] in BOOLEAN or is_c(e, 0) or is_c(e, 1) or e[0] == 'call' and e[1].boolean or e[0] == 'sel' and boolean(e[2]) and boolean(e[3])
+def truth(e): return boolean(e) and e[0] != 'c'
+WIDE_RESULTS = {0x82458F10, 0x82400300}              # Mth::getSeed, Level::getGameTime
+
+
+def wide(e):
+    """does a value have 64 bits?"""
+    k = e[0]
+    if k == 'ld': return e[1] == 'u64'
+    if k == 'var': return e[1].wide
+    if k == 'sel': return wide(e[2])
+    if k == 'call': return e[1].kind == 'direct' and e[1].target in WIDE_RESULTS
+    return k in ('seeds', 'pair', 'shl64', 'sum64', 'sub64')
+RANDOM = ('pair', ('c', 5), ('c', 0xDEECE66D))              # java.util.Random's multiplier
+
+
+def narrow(e, bits):
+    if e[0] == 'lowbit': return e[1] if bits == 1 else narrow(e[1], bits)
+    """the low bits of a number"""
+    if e[0] == 'c': return C(e[1] & ((1 << bits) - 1))
+    if bits >= 8 and (boolean(e) or e[0] == 'ld' and e[1] == 'u8'): return e
+    if bits >= 16 and e[0] == 'ld' and e[1] == 'u16': return e
+    if e[0] in ('u8', 'u16') and int(e[0][1:]) <= bits: return e
+    return (f'u{bits}', e) if bits in (8, 16) else ('and', e, C((1 << bits) - 1))
+
+
+def negate(c):
+    k = c[0]
+    if k == 'not1': return c[1]
+    if k == 'cmp' and c[2] != 'f': return ('cmp', {'==': '!=', '!=': '==', '<': '>=', '>=': '<', '>': '<=', '<=': '>'}[c[1]], *c[2:])
+    if k == 'cmp' and c[1] in ('==', '!='): return ('cmp', '!=' if c[1] == '==' else '==', *c[2:])
+    if k == 'and2': return ('or2', negate(c[1]), negate(c[2]))
+    if k == 'or2': return ('and2', negate(c[1]), negate(c[2]))
+    return ('not1', c)
+
+
+def compare(op, kind, a, b):
+    if kind != 'f' and a[0] == 'c' and b[0] == 'c':
+        x, y = (signed(a[1]), signed(b[1])) if kind == 's' else (a[1], b[1])
+        return C(int({'==': x == y, '!=': x != y, '<': x < y, '>=': x >= y, '>': x > y, '<=': x <= y}[op]))
+    if is_c(b, 0) and op in ('==', '!='):
+        inner = a[1] if a[0] == 'u8' and a[1][0] == 'call' else a
+        if a[0] == 'u8' and inner[0] == 'call': inner[1].boolean = True; return inner if op == '!=' else ('not1', inner)
+        if boolean(a) and a[0] != 'c': return a if op == '!=' else negate(a)
+    return ('cmp', op, kind, a, b)
+
+
+def select(c, a, b):
+    if a == b: return a
+    if c[0] == 'c': return a if c[1] else b
+    if is_c(a, 1) and is_c(b, 0): return c
+    if is_c(a, 0) and is_c(b, 1): return negate(c)
+    if is_c(b, 0) and truth(a): return ('and2', c, a)
+    if is_c(a, 0) and truth(b): return ('and2', negate(c), b)
+    if is_c(a, 1) and truth(b): return ('or2', c, b)
+    if is_c(b, 1) and truth(a): return ('or2', negate(c), a)
+    return ('sel', c, a, b)
+
+
+class State:
+    def __init__(self, regs=None, stack=None): self.regs, self.stack = regs or {}, stack or {}
+    def copy(self):
+        s = State(dict(self.regs), dict(self.stack)); return s
+
+
+class Types:
+    """What the translator asks about classes; a family of classes brings its own."""
+    def object(self, expression): return None                     # the class of the object at an address
+    def virtual(self, owner, slot, written): return None           # registers a virtual method takes, or None; `written` are those that seem to be given
+    def arity(self, owner, slot): return 0                          # how many arguments a virtual method takes, when they are more than fit in registers
+    def kinds(self): return {}                                     # address of a value type -> property kind
+    boxed = {}                                                      # address of a boxed value's table -> property kind
+
+
+ASSIGN, WCSLEN, DELETE, RELEASE = 0x82228648, 0x82B8EEA0, 0x82B8E638, 0x82223410
+THROWS = {0x82AE5FA0, 0x82AE5F50}          # these do not come back (std::out_of_range, std::length_error)
+BOX, UNBOX, TIDY = 0x82848050, 0x82848068, 0x82226D38
+GET_VALUE, SET_VALUE, IS_TYPE = 42, 43, 1
+
+
+class Translator:
+    def __init__(self, machine, types=None):
+        self.machine, self.types = machine, types or Types()
+
+    def translate(self, address, returns=None, start={}):
+        """[statements]; `returns` is None, 'r3' or 'f1', `start` what registers hold that is not simply an argument"""
+        self.f = f = self.machine.function(address)
+        self.returns = returns
+        self.live = self.machine.liveness(f, returns={returns} if returns else set())[2]
+        self.escaped = sorted({self.offset(i) for b in f.blocks.values() for i in b.code if i.op == 'addi' and i.args[1] == 'r1' and i.args[0] != 'r1' and int(i.args[2]) >= 0})
+        self.takes, self.smallness = self.machine.takes[address], {}
+        self.predecessors = collections.Counter(n for b in f.blocks.values() for n in b.next)
+        self.find_loops()
+        self.loops, self.budget = [], 60 + 8 * len(f.order)
+        state = State({r: ('arg', r) for r in [f'r{n}' for n in range(3, 11)] + [f'f{n}' for n in range(1, 14)]})
+        for n in range(14, 32): state.regs[f'r{n}'], state.regs[f'f{n}'] = ('arg', f'r{n}'), ('arg', f'f{n}')
+        state.regs['r1'], state.regs['r13'] = ('sp', f.frame), ('arg', 'r13')
+        state.regs.update(start)
+        self.unread, self.fresh = {}, True
+        out, end = self.run(address, None, state)
+        if end is not None: raise Unsupported('falls off the end')
+        while out and isinstance(out[-1], Return) and out[-1].value is None: out.pop()
+        return out
+
+    def offset(self, i): return int(i.args[2])
+
+    # ---- the shape of the code
+    def find_loops(self):
+        f, order = self.f, self.f.order
+        every = set(order)
+        dominators = {l: set(every) for l in order}; dominators[f.address] = {f.address}
+        before = collections.defaultdict(set)
+        for l in order:
+            for n in f.blocks[l].next: before[n].add(l)
+        reachable, todo = set(), [f.address]
+        while todo:
+            l = todo.pop()
+            if l in reachable or l not in f.blocks: continue
+            reachable.add(l); todo += [n for n in f.blocks[l].next if n in f.blocks]
+        changed = True
+        while changed:
+            changed = False
+            for l in order:
+                if l == f.address or l not in reachable: continue
+                sets = [dominators[p] for p in before[l] if p in reachable]
+                new = set.intersection(*sets) | {l} if sets else {l}
+                if new != dominators[l]: dominators[l] = new; changed = True
+        self.bodies = {}
+        for l in reachable:
+            for n in f.blocks[l].next:
+                if n in f.blocks and n in dominators[l]:
+                    body, todo = {n}, [l]
+                    while todo:
+                        x = todo.pop()
+                        if x in body: continue
+                        body.add(x); todo += [p for p in before[x] if p in reachable]
+                    self.bodies[n] = self.bodies.get(n, set()) | body
+        # any other cycle cannot be written as a loop
+        done, active = set(), set()
+        def visit(l):
+            stack = [(l, iter(f.blocks[l].next))]; active.add(l)
+            while stack:
+                at, it = stack[-1]
+                for n in it:
+                    if n not in f.blocks or n in done: continue
+                    if n in active:
+                        if n not in dominators[at]: raise Unsupported('a loop with two ways in')
+                        continue
+                    active.add(n); stack.append((n, iter(f.blocks[n].next))); break
+                else: stack.pop(); active.discard(at); done.add(at); finish.append(at)
+        finish = []
+        visit(f.address)
+        self.rank = {l: i for i, l in enumerate(reversed(finish))}
+
+    def ends(self):
+        """labels that end the code being run: the loop's start and what follows it"""
+        return {x for loop in self.loops[-1:] for x in (loop['head'], loop['follow'])}
+
+    def reach(self, label, without):
+        found, todo = set(), [label]
+        while todo:
+            l = todo.pop()
+            if l in found or l in without or l not in self.f.blocks: continue
+            found.add(l); todo += self.f.blocks[l].next
+        return found
+
+    def step_to(self, label, j):
+        """a value or two on the way to j: cheaper to repeat than to jump to"""
+        b = self.f.blocks[label]
+        return b.next == [j] and len(b.code) <= 3 and all(i.op in ('li', 'mr', 'b', 'ori', 'lis', 'addi') for i in b.code)
+
+    def small(self, label):
+        if label not in self.smallness: self.smallness[label] = self.count_small(label)
+        return self.smallness[label]
+
+    def count_small(self, label):
+        """a few instructions that return: cheaper to repeat than to jump to"""
+        count, calls = 0, 0
+        for _ in range(4):
+            b = self.f.blocks.get(label)
+            if b is None: return False
+            count += sum(i.op not in ('mr', 'b', 'blr', 'lwz', 'mtlr', 'addi', 'ld') for i in b.code); calls += sum(i.op in ('bl', 'bctrl') and not save_helper(i.target or 0) for i in b.code)
+            if not b.next: return count <= 6 and calls <= 1
+            if len(b.next) > 1: return False
+            label = b.next[0]
+        return False
+
+    def join(self, a, b, stop):
+        """where two ways meet again: the first place after which nothing but short returns is on both of them"""
+        ends = self.ends() | ({stop} if stop is not None else set())
+        if a in ends and b in ends: return a if a == b else None
+        ra, rb = self.reach(a, ends), self.reach(b, ends)
+        common = ra & rb
+        candidates = sorted(common, key=self.rank.get)
+        if stop is not None: candidates.append(stop)
+        def repeats(j):
+            after = {x for x in self.reach(j, ends) if not self.small(x)}
+            return after & (self.reach(a, ends | {j}) | self.reach(b, ends | {j}))
+        def in_order():          # first those where nothing that comes after is also reached around them
+            later = []
+            for j in candidates:
+                if j == stop or not repeats(j): yield j
+                else: later.append(j)
+            yield from later
+        for j in in_order():
+            shared = self.reach(a, ends | {j}) & self.reach(b, ends | {j})
+            if all(self.small(x) or self.step_to(x, j) for x in shared):
+                if j != stop and self.small(j) and not shared - {j}:
+                    later = self.reach(j, ends)
+                    if len(later) <= 4 and all(self.small(x) for x in later): continue
+                return j
+        return None
+
+    # ---- running it
+    def run(self, label, stop, state):
+        out = []
+        while True:
+            if label == stop: return out, state
+            loop = self.loops[-1] if self.loops else None
+            if loop and label == loop['head'] and loop['started']:
+                self.go_on(loop, state, out); return out, None
+            if loop and label == loop['follow']:
+                self.leave(loop, state, out); return out, None
+            for outer in self.loops[:-1]:
+                if label == outer['follow'] and self.small(label): continue          # a short return: repeated here
+                if label == outer['follow']: self.leave(outer, state, out, Goto(outer)); outer['label'] = True; return out, None
+                if label == outer['head']: raise Unsupported('goes on with an outer loop')
+            if label not in self.f.blocks: raise Unsupported(f'jumps to {label}')
+            if label in self.bodies and not (loop and loop['head'] == label):
+                label, state = self.loop(label, stop, state, out)
+                if label is None: return out, None
+                continue
+            if loop: loop['started'] = True
+            self.budget -= 1
+            if self.budget < 0: raise Unsupported('too much code would be repeated')
+            result = self.block(label, state, out)
+            if result is None: return out, None
+            if len(result) == 1: label = result[0]; continue
+            condition, yes, no = result
+            condition, yes, no = self.short_circuit(condition, yes, no, state, out)
+            if condition[0] == 'c': label = yes if condition[1] else no; continue
+            meet = self.join(yes, no, stop)
+            if meet is None and stop is not None and (stop in self.reach(yes, self.ends()) or stop in self.reach(no, self.ends())): meet = stop
+            self.keep_loads(state, out, meet)
+            then, a = self.run(yes, meet, state.copy())
+            other, b = self.run(no, meet, state.copy())
+            if a is None and b is None: self.add_if(out, condition, then, other); return out, None
+            if a is None:
+                self.add_if(out, condition, then, []); out += other; state = b
+            elif b is None:
+                self.add_if(out, negate(condition), other, []); out += then; state = a
+            else: state = self.merge(condition, then, a, other, b, meet, out)
+            label = meet
+
+    def add_if(self, out, condition, then, other):
+        if not then and not other: return
+        if not then: condition, then, other = negate(condition), other, []
+        # the last thing a way does is return: what is on the other way needs no else
+        if other and then and isinstance(then[-1], (Return, Break, Goto, Continue)): out.append(If(condition, then, [])); out += other
+        elif other and isinstance(other[-1], (Return, Break, Goto, Continue)): out.append(If(negate(condition), other, [])); out += then
+        else: out.append(If(condition, then, other))
+
+    def keep_loads(self, state, out, meet): pass
+
+    def merge(self, condition, then, a, other, b, meet, out):
+        live = self.live[meet] if meet in self.live else set()
+        state, made = State(), {}
+        pairs = [(('r', r), a.regs.get(r), b.regs.get(r)) for r in sorted(live | {'r1'} | (set(a.regs) & set(b.regs) & set(self.unread)))]
+        pairs += [(('s', o), a.stack.get(o), b.stack.get(o)) for o in sorted(set(a.stack) & set(b.stack))]
+        lets = []
+        for (kind, key), x, y in pairs:
+            if x is None or y is None: continue
+            size = None
+            if kind == 's':
+                if x[0] != y[0]: continue
+                size, x, y = x[0], x[1], y[1]
+            def one(x, y):
+                if x == y: return x
+                if x[0] == y[0] == 'compared': return ('compared', x[1], one(x[2], y[2]), one(x[3], y[3])) if x[1] == y[1] else ('compared', None, x, y)
+                if not then and not other: return select(condition, x, y)
+                if (x, y) not in made:
+                    var = Var(floating=self.floating(x) or self.floating(y), loop=self.here())
+                    lets.append(Let(var, None)); then_, other_ = Assign(var, x), Assign(var, y)
+                    var.arms = (then_, other_); var.wide = wide(x) or wide(y)
+                    made[x, y] = ('var', var)
+                return made[x, y]
+            value = one(x, y)
+            if kind == 'r': state.regs[key] = value
+            else: state.stack[key] = (size, value)
+        for let in lets:
+            then.append(let.var.arms[0]); other.append(let.var.arms[1])
+        out += lets
+        self.add_if(out, condition, then, other)
+        return state
+
+    def here(self): return self.loops[-1] if self.loops else None
+
+    def floating(self, e):
+        k = e[0]
+        if k == 'arg': return e[1][0] == 'f'
+        if k == 'call': return e[1].result == 'f1'
+        if k == 'var': return e[1].floating
+        if k == 'ld': return e[1] in ('f32', 'f64')
+        if k == 'sel': return self.floating(e[2])
+        return k in ('fc', 'fop', 'i2d', 'single', 'fneg', 'fabs', 'fma', 'fsel')
+
+    def short_circuit(self, condition, yes, no, state, out):
+        """`a || b` and `a && b`: a block that only works out the second half and shares one way out with the first"""
+        while condition[0] != 'c':
+            for shared, second, first in ((yes, no, condition), (no, yes, negate(condition))):
+                b = self.f.blocks.get(second)
+                if b is None or shared not in b.next or self.predecessors[second] != 1 or len(b.next) != 2 or second in self.bodies or second in self.ends(): continue
+                if shared not in self.f.blocks and shared != 'return': continue
+                trial, more = state.copy(), []
+                saved, budget = dict(self.unread), self.budget
+                result = self.block(second, trial, more)
+                self.unread, self.budget = saved, budget
+                if result is None or len(result) != 3: continue
+                c2, y2, n2 = result
+                if y2 != shared: c2, y2, n2 = negate(c2), n2, y2
+                if y2 != shared or n2 == shared: continue
+                if not self.can_inline(more, c2): continue
+                made = {id(s.call) for s in more}          # a result that is needed again later has to be kept, not written into the condition
+                later = self.live.get(shared, set()) | self.live.get(n2, set())
+                kept = [e for r, e in trial.regs.items() if r in later] + [v[1] for v in trial.stack.values()]
+                if any(x[0] == 'call' and id(x[1]) in made for e in kept for x in walk(e)): continue
+                wanted = self.live.get(shared, set())
+                if any(trial.regs.get(r) != state.regs.get(r) for r in wanted): continue
+                state.regs, state.stack = trial.regs, trial.stack
+                for s in more: s.call.inline = True
+                condition, yes, no = ('or2', first, c2), shared, n2
+                break
+            else: return condition, yes, no
+        return condition, yes, no
+
+    def can_inline(self, statements, value):
+        """can these calls be written inside the expression, evaluated in the same order?"""
+        for s in statements:
+            if not isinstance(s, Eval): return False
+        for i, s in enumerate(statements):
+            users = [x.call.args for x in statements[i + 1:]] + [[value]]
+            uses = [sum(1 for e in u for x in walk(e) if x[0] == 'call' and x[1] is s.call) for u in users]
+            if uses[0] != 1 or sum(uses) != 1: return False
+            calls = {id(x[1]) for e in users[0] for x in walk(e) if x[0] == 'call' and not x[1].inline}
+            if any(x[0] == 'ld' and not self.stable(x) for e in users[0] for x in walk(e) if not any(y[0] == 'call' and y[1] is s.call for y in walk(x))): return False
+        return True
+
+    # ---- loops
+    def loop(self, head, stop, state, out):
+        body = self.bodies[head]
+        exits = [n for l in body for n in self.f.blocks[l].next if n not in body]
+        exits += [self.f.blocks[n].next[0] for n in exits if n in self.f.blocks and len(self.f.blocks[n].next) == 1 and len(self.f.blocks[n].code) <= 2 and self.f.blocks[n].next[0] not in body]
+        def ways(n): return sum(m == n or m in self.f.blocks and self.f.blocks[m].next == [n] for m in set(exits))
+        targets = sorted({n for n in exits}, key=lambda n: (self.small(n) if n in self.f.blocks else True, bool(self.loops) and n not in self.bodies[self.loops[-1]['head']], -ways(n), self.rank.get(n, 1e9)))
+        follow = targets[0] if targets else None
+        if follow is not None and follow not in self.f.blocks: raise Unsupported('a loop that ends in a return')
+        written = {r for l in body for i in self.f.blocks[l].code for r in self.writes(i)}
+        effects = any(i.op in ('bl', 'bctrl') or i.op.startswith('st') for l in body for i in self.f.blocks[l].code)
+        if effects: self.settle(state, out, self.live[head])
+        slots = {o for l in body for i in self.f.blocks[l].code for o in self.stack_writes(i)}
+        candidates = [('r', r) for r in sorted(written & self.live[head]) if state.regs.get(r) is not None] + [('s', o) for o in sorted(slots) if o in state.stack]
+        leaving, budget, lost = {}, self.budget, set()
+        for attempt in range(6):
+            start = state.copy()
+            for kind, key in lost: (start.regs if kind == 'r' else start.stack).pop(key, None)
+            loop = {'lost': set(), 'head': head, 'follow': follow, 'started': False, 'vars': {}, 'changed': set(), 'exits': [], 'leaving': leaving, 'outer': self.here()}
+            lets = []
+            for kind, key in candidates:
+                now = start.regs[key] if kind == 'r' else start.stack[key][1]
+                var = Var(floating=self.floating(now), loop=loop, why='loop')
+                loop['vars'][kind, key] = var; lets.append(Let(var, now))
+                if kind == 'r': start.regs[key] = ('var', var)
+                else: start.stack[key] = (start.stack[key][0], ('var', var))
+            self.loops.append(loop); unread = dict(self.unread)
+            try: code, end = self.run(head, None, start)
+            finally: self.loops.pop()
+            if end is not None: raise Unsupported('a loop that falls out')
+            again = False
+            if loop['lost']: lost |= loop['lost']; candidates = [c for c in candidates if c not in lost]; again = True
+            constant = [c for c in candidates if c not in loop['changed']]
+            if constant: candidates = [c for c in candidates if c in loop['changed']]; again = True
+            if follow is not None:
+                needed = dict(leaving)
+                for r in sorted(self.live[follow]):
+                    values = [e.regs.get(r) for e in loop['exits']]
+                    if not values or any(v is None for v in values): continue
+                    if ('r', r) in needed: continue
+                    if all(v == values[0] for v in values) and not self.made_inside(values[0], loop): continue
+                    needed['r', r] = Var(floating=self.floating(values[0]), loop=self.here(), why='left')
+                if set(needed) != set(leaving): again = True
+                leaving = needed
+            if not again: break
+            self.budget = budget
+        else: raise Unsupported('a loop that does not settle')
+        if code and isinstance(code[-1], Continue): code.pop()
+        out += lets + [Let(v, None) for v in leaving.values()] + [Loop(code, loop)]
+        if follow is None or not loop['exits']: return None, None
+        after = loop['exits'][0].copy()
+        after.stack = {o: v for o, v in after.stack.items() if all(e.stack.get(o) == v for e in loop['exits']) and not self.made_inside(v[1], loop)}
+        for (kind, key), var in leaving.items(): after.regs[key] = ('var', var)
+        return follow, after
+
+    def writes(self, i): return i.writes | (VOLATILE if i.op == 'bctrl' or i.op == 'bl' and not save_helper(i.target or 0) else set())
+
+    def stack_writes(self, i):
+        if i.op.startswith('st') and i.args[-1].endswith('(r1)'): return [i.memory(i.args[-1])[0]]
+        return []
+
+    def made_inside(self, e, loop):
+        def within(x):
+            while x is not None:
+                if x is loop: return True
+                x = x.get('outer')
+            return False
+        for x in walk(e):
+            if x[0] == 'call' and within(x[1].loop): return True
+            if x[0] == 'var' and within(x[1].loop) and x[1] not in loop['vars'].values(): return True
+            if x[0] == 'ld' and not self.stable(x): return True
+        return False
+
+    def go_on(self, loop, state, out):
+        moves = []
+        for (kind, key), var in loop['vars'].items():
+            now = state.regs.get(key) if kind == 'r' else state.stack.get(key, (0, None))[1]
+            if now is None: loop['lost'].add((kind, key)); continue          # nothing reads it: the way round goes without it
+            if now != ('var', var): loop['changed'].add((kind, key)); moves.append((var, now))
+        # all of them change at once: a value that needs another variable's old one has to go first
+        while moves:
+            for i, (var, value) in enumerate(moves):
+                if not any(x == ('var', var) for v, e in moves if v is not var for x in walk(e)): break
+            else:
+                var, value = moves[0]; old = Var(('var', var), var.floating, loop); out.append(Let(old, ('var', var)))
+                moves = [(v, self.replace(e, ('var', var), ('var', old)) if v is not var else e) for v, e in moves]; continue
+            out.append(Assign(var, value)); moves.pop(i)
+        out.append(Continue())
+
+    def replace(self, e, a, b): return b if e == a else rebuild(e, lambda x: self.replace(x, a, b))
+
+    def leave(self, loop, state, out, way=None):
+        loop['exits'].append(state.copy())
+        for (kind, key), var in loop['leaving'].items():
+            out.append(Assign(var, state.regs[key]))
+        out.append(way or Break())
+
+    # ---- memory
+    def stable(self, load):
+        """memory that does not change while a function runs: the game's constants and the globals that hold its objects"""
+        a = load[2]
+        return a[0] == 'c' and 0x82000000 <= a[1] < 0x821E0000 or a[0] == 'c' and 0x82C10000 <= a[1] < 0x82D18000 and self.global_stable(a[1])
+
+    def global_stable(self, address): return True
+
+    def loads(self, e): return any(x[0] == 'ld' and not self.stable(x) for x in walk(e))
+
+    def settle(self, state, out, live, only_stack=False):
+        """something is about to change memory: what registers hold of it is kept in variables"""
+        made = {}
+        def fix(e):
+            if not self.loads(e): return e
+            if e[0] == 'compared': return ('compared', e[1], fix(e[2]), fix(e[3]))
+            if e[0] in ('s64', 'u64', 'fctiw', 'bits', 'seedtimes', 'seedplus'): return (e[0], fix(e[1]))
+            if only_stack and not any(x[0] == 'ld' and x[2][0] == 'sp' for x in walk(e)): return e
+            if e not in made:
+                made[e] = Var(e, self.floating(e), self.here(), 'load'); out.append(Let(made[e], e))
+            return ('var', made[e])
+        for r, e in list(state.regs.items()):
+            if r in live or r[:2] == 'cr': state.regs[r] = fix(e)
+            elif self.loads(e): del state.regs[r]
+        for o, (size, e) in list(state.stack.items()): state.stack[o] = (size, fix(e))
+
+    def private(self, offset):
+        """a place in the frame that only this function sees (no address of it is taken)"""
+        below = [b for b in self.escaped if b <= offset]
+        if not below: return True
+        return False
+
+    def load(self, state, size, address, out):
+        if address[0] == 'sp':
+            o = address[1]
+            if o in state.stack:
+                kept, value = state.stack[o]
+                if kept == size: return value
+                if kept == 'u64' and size == 'f64': return ('bits', value)
+                if kept == 'f64' and size == 'u64': return ('bits', value)
+            if size == 'u64' and o in state.stack and o + 4 in state.stack and state.stack[o][0] == state.stack[o + 4][0] == 'u32': return ('pair', state.stack[o][1], state.stack[o + 4][1])
+            if size == 'u8' and o < self.f.frame and o not in state.stack and not self.pointed_at(o): return C(0)          # never set: the empty allocator the library hands around
+            if size == 'u32' and o in state.stack and state.stack[o][0] == 'u64':          # the upper half of two words copied together
+                x = state.stack[o][1]
+                return ('ld', 'u32', x[2]) if x[0] == 'ld' and x[1] == 'u64' else ('shr64', x, C(32))
+            for d in (4,):
+                if size == 'u32' and o - d in state.stack and state.stack[o - d][0] == 'f64' and state.stack[o - d][1][0] == 'fctiw': return ('d2i', state.stack[o - d][1][1])
+                if size == 'u32' and o - d in state.stack and state.stack[o - d][0] == 'u64': return self.low(state.stack[o - d][1])
+            if o >= self.f.frame:                                   # an argument that did not fit in the registers
+                at = o - self.f.frame - 0x10
+                index, inside = divmod(at, 8)
+                if index >= 8 and inside == {'u32': 4, 'u8': 7, 'u16': 6, 'f32': 4, 'f64': 0, 'u64': 0}[size]:
+                    self.incoming = max(getattr(self, 'incoming', 0), index + 1)
+                    return ('arg', f'{"f" if size[0] == "f" else ""}s{index}')
+                raise Unsupported('an argument on the stack in an unexpected place')
+            if self.private(o): raise Unsupported(f'reads a place of the frame ({o}) that was not written as {size}')
+        if address[0] == 'c' and size in ('f32', 'f64') and address[1] < 0x821E0000: return self.float_constant(size, address[1])
+        found = self.read_property(size, address, out)
+        if found: return found
+        return ('ld', size, address)
+
+    def pointed_at(self, o):
+        return any(i.op == 'addi' and i.args[1:] == ['r1', str(o)] and i.args[0] != 'r1' for b in self.f.blocks.values() for i in b.code)
+
+    def origin(self, e):
+        """an expression with the variables that only keep a value replaced by that value"""
+        if e[0] == 'var' and e[1].init is not None: return self.origin(e[1].init)
+        if e[0] == 'var' and hasattr(e[1], 'arms'):
+            a, b = (self.origin(x.value) for x in e[1].arms)
+            if a == b: return a
+        return rebuild(e, self.origin)
+
+    def low(self, e):
+        if e[0] in ('s64', 'u64'): e = e[1]
+        if e[0] == 'ld' and e[1] == 'u64': return ('ld', 'u32', add(e[2], C(4)))
+        return ('low32', e) if wide(e) else e
+
+    def float_constant(self, size, address):
+        global IMAGE
+        if IMAGE is None:
+            from decomp import WORK
+            IMAGE = open(os.path.join(WORK, 'default_tu75.exe'), 'rb').read()
+        raw = IMAGE[address - 0x82000000:address - 0x82000000 + (4 if size == 'f32' else 8)]
+        return ('fc', struct.unpack('>f' if size == 'f32' else '>d', raw)[0], size)
+
+    def store(self, state, size, address, value, out, live):
+        if address[0] == 'sp':
+            o = address[1]
+            width = {'u8': 1, 'u16': 2, 'u32': 4, 'f32': 4}.get(size, 8)
+            for k in [k for k, (s, _) in state.stack.items() if k < o + width and o < k + {'u8': 1, 'u16': 2, 'u32': 4, 'f32': 4}.get(s, 8)]: del state.stack[k]
+            if value[0] == 'arg' and re.fullmatch(r'[rf](1[4-9]|2\d|3[01])', value[1]) and size in ('u64', 'f64'): state.stack[o] = (size, value); return
+            if size in ('u8', 'u16'): value = narrow(value, int(size[1:]))
+            if self.private(o) or o >= self.f.frame and o not in self.escaped or o < 0: state.stack[o] = (size, value); return
+            if size in ('u64', 'f64') and value[0] in ('s64', 'u64', 'fctiw'): state.stack[o] = (size, value); return      # a number on its way between the two kinds of register
+            self.settle(state, out, set(live) | set(self.unread), only_stack=True)
+            if self.simple(value): state.stack[o] = (size, value)
+            out.append(Store(size, address, value)); return
+        self.settle(state, out, set(live) | set(self.unread))         # what no code reads may be for a virtual call
+        out.append(Store(size, address, value))
+
+    def simple(self, e): return all(x[0] != 'ld' or self.stable(x) for x in walk(e))
+
+    # ---- one block
+    def block(self, label, state, out):
+        b, regs = self.f.blocks[label], state.regs
+        after = [None] * len(b.code)
+        now = set()
+        for n in b.next:
+            if n == 'return': now |= {self.returns} if self.returns else set()
+            elif isinstance(n, tuple) and n[0] == 'tail': now |= self.machine.takes.get(n[1], set())
+            else: now |= self.live[n]
+        if not b.next: now = {self.returns} if self.returns else set()
+        for k in range(len(b.code) - 1, -1, -1):
+            after[k] = now
+            now = self.machine.before(b.code[k], now, self.f, {self.returns} if self.returns else set())
+        for k, i in enumerate(b.code):
+            op, a = i.op, i.args
+            if op in CONDITIONS:
+                condition = self.condition(op, state, a)
+                return condition, b.next[0], b.next[1]
+            if op in ('bdz', 'bdnz', 'bdzf', 'bdnzf'):
+                count = add(state.regs['ctr'], C(-1)); state.regs['ctr'] = count
+                condition = compare('==' if op.startswith('bdz') else '!=', 's', count, C(0))
+                if op.endswith('f'):
+                    field, kind, x, y = state.regs.get(a[0].split('+')[0].replace('4*', ''), (None,) * 4)
+                    if not a[0].endswith('+eq') or field is None: raise Unsupported(i.text)
+                    test = compare('!=', kind, x, y)
+                    condition = condition if test == C(1) else ('and2', test, condition)
+                return condition, b.next[0], b.next[1]
+            if op.endswith('lr') and op[:-2] in CONDITIONS:
+                condition = self.condition(op[:-2], state, a)
+                out_return = [self.give_back(state)]
+                self.add_if(out, condition, out_return, []); return (b.next[1],)
+            if op == 'b':
+                if b.next: return (b.next[0],)
+                if save_helper(i.target): out.append(self.give_back(state)); return None
+                self.direct(i.target, state, out, set(), tail=True); return None
+            if op == 'bl' and i.target in THROWS:
+                self.step(i, state, out, set()); out.append(Return(C(0) if self.returns else None)); return None
+            if op == 'blr': out.append(self.give_back(state)); return None
+            if op == 'bctr': self.indirect(state, out, set(), tail=True); return None
+            self.step(i, state, out, after[k])
+        if not b.next: raise Unsupported('ends without returning')
+        return (b.next[0],)
+
+    def give_back(self, state):
+        if not self.returns: return Return(None)
+        value = state.regs.get(self.returns)
+        if value is None: raise Unsupported('returns a value it did not work out')
+        return Return(value)
+
+    def condition(self, op, state, args):
+        field = next((x for x in args if x.startswith('cr')), 'cr0')
+        c = state.regs.get(field)
+        if c is None or c[0] != 'compared' or c[1] is None: raise Unsupported('a branch on an unknown comparison')
+        _, kind, x, y = c
+        if kind == 'f':
+            test = {'beq': '==', 'bne': '!=', 'blt': '<', 'bgt': '>'}.get(op)
+            if test: return ('cmp', test, 'f', x, y)
+            return ('not1', ('cmp', {'bge': '<', 'ble': '>'}[op], 'f', x, y))
+        return compare({'beq': '==', 'bne': '!=', 'blt': '<', 'bge': '>=', 'bgt': '>', 'ble': '<='}[op], kind, x, y)
+
+    def step(self, i, state, out, live):
+        op, a, regs = i.op, i.args, state.regs
+        def R(name):
+            if name not in regs: raise Unsupported(f'{i.text}: {name} holds nothing known')
+            return regs[name]
+        def put(value, name=None):
+            regs[name or a[0]] = value
+        if op in ('twllei', 'twlgei', 'mflr', 'mtlr', 'nop', 'lwsync', 'sync', 'dcbt'): return
+        if op == 'bl':
+            if save_helper(i.target): return
+            self.direct(i.target, state, out, live); return
+        if op == 'bctrl': self.indirect(state, out, live); return
+        if op == 'stwu':
+            if a[0] == 'r1': regs['r1'] = ('sp', 0); return
+            for r in i.reads: self.unread.pop(r, None)
+            offset, base = i.memory(a[1])
+            address = add(R(base), C(offset))
+            self.store(state, 'u32', address, R(a[0]), out, live); regs[base] = address; return
+        for r in i.reads: self.unread.pop(r, None)
+        self.compute(i, op, a, R, put, state, out, live)
+        for r in i.writes:
+            if re.fullmatch(r'r([3-9]|10)|f([1-9]|1[0-3])', r): self.unread[r] = True
+
+    LOADS = {'lwz': 'u32', 'lbz': 'u8', 'lhz': 'u16', 'lha': 's16', 'lfs': 'f32', 'lfd': 'f64', 'ld': 'u64', 'lwa': 's32'}
+    STORE = {'stw': 'u32', 'stb': 'u8', 'sth': 'u16', 'stfs': 'f32', 'stfd': 'f64', 'std': 'u64'}
+
+    def compute(self, i, op, a, R, put, state, out, live):
+        dotted, op = op.endswith('.'), op.rstrip('.')
+        if op in self.LOADS:
+            offset, base = i.memory(a[1])
+            if a[0] in ('r12', 'r13'): put(('arg', a[0])); return
+            put(self.load(state, self.LOADS[op], add(R(base), C(offset)) if base != 'r0' else C(offset), out)); return
+        if op in self.STORE:
+            offset, base = i.memory(a[1])
+            if a[0] == 'r12': return
+            address = add(R(base), C(offset))
+            value = R(a[0])
+            self.store(state, self.STORE[op], address, value, out, live); return
+        if op == 'lwzu':
+            offset, base = i.memory(a[1])
+            address = add(R(base), C(offset)); value = self.load(state, 'u32', address, out); state.regs[base] = address; put(value); return
+        if op == 'stfiwx':
+            self.store(state, 'u32', add(R(a[1]), R(a[2])), ('d2i', R(a[0])[1]) if R(a[0])[0] == 'fctiw' else self.refuse(i.text), out, live); return
+        if op == 'mulld' and RANDOM in (R(a[1]), R(a[2])): put(('seedtimes', R(a[2]) if R(a[1]) == RANDOM else R(a[1]))); return
+        if op == 'addi' and R(a[1])[0] == 'seedtimes' and a[2] == '11': put(('seedplus', R(a[1])[1])); return
+        if op == 'clrldi' and a[2] == '16' and R(a[1])[0] == 'seedplus': put(('seeds', R(a[1])[1])); return
+        if op == 'rldicr' and int(a[2]) + int(a[3]) == 63:
+            x = R(a[1])
+            if x[0] == 's64' and x[1][0] == 'shr64': x = x[1]
+            if x[0] == 'shr64': x = ('u64', x)
+            if wide(x) or x[0] in ('u64', 's64'): put(('shl64', x, C(int(a[2])))); return
+        if op == 'sradi' and wide(R(a[1])): put(('shr64', R(a[1]), C(int(a[2])))); return
+        if op == 'rldimi' and a[2:] == ['32', '0']: put(('pair', R(a[1]), R(a[0]))); return
+        if op == 'rldicr' and a[2:] == ['32', '63']: put(('pair', R(a[1]), C(0))); return
+        if op in ('lwzx', 'lbzx', 'lhzx', 'lfsx', 'lfdx', 'lhax'):
+            address = add(R(a[1]), R(a[2])) if a[1] not in ('0', 'r0') else R(a[2])
+            put(self.load(state, {'lwzx': 'u32', 'lbzx': 'u8', 'lhzx': 'u16', 'lfsx': 'f32', 'lfdx': 'f64', 'lhax': 's16'}[op], address, out)); return
+        if op in ('stwx', 'stbx', 'sthx', 'stfsx'):
+            address = add(R(a[1]), R(a[2])) if a[1] not in ('0', 'r0') else R(a[2])
+            self.store(state, {'stwx': 'u32', 'stbx': 'u8', 'sthx': 'u16', 'stfsx': 'f32'}[op], address, R(a[0]), out, live); return
+        if op == 'mr': put(R(a[1]))
+        elif op == 'li': put(C(int(a[1])))
+        elif op == 'lis': put(C(int(a[1]) << 16))
+        elif op in ('addi', 'addis'):
+            n = int(a[2]) << (16 if op == 'addis' else 0)
+            if a[0] == 'r1': regs_after = state.regs; regs_after['r1'] = ('sp', self.f.frame); return
+            put(add(R(a[1]), C(n)))
+        elif op in ('ori', 'oris', 'xori', 'xoris', 'andi', 'andis'):
+            n = int(a[2]) << (16 if op.endswith('is') else 0)
+            x, kind = R(a[1]), {'o': 'or', 'x': 'xor', 'a': 'and'}[op[0]]
+            if x[0] == 'c': put(C({'or': x[1] | n, 'xor': x[1] ^ n, 'and': x[1] & n}[kind]))
+            elif n == 0 and kind != 'and': put(x)
+            elif kind == 'xor' and n == 1 and boolean(x): put(negate(x))
+            else: put((kind, x, C(n)))
+        elif op == 'add' and 'shl64' in (R(a[1])[0], R(a[2])[0]):
+            x, y = R(a[1]), R(a[2]); put(('sum64', x, y) if x[0] == 'shl64' else ('sum64', y, x))
+        elif op == 'add': put(add(R(a[1]), R(a[2])))
+        elif op == 'subf' and wide(R(a[1])) and wide(R(a[2])): put(('sub64', R(a[2]), R(a[1])))
+        elif op == 'subf': put(self.sub(R(a[2]), R(a[1])))
+        elif op == 'neg': put(C(-R(a[1])[1]) if R(a[1])[0] == 'c' else ('neg', R(a[1])))
+        elif op == 'not': put(('not', R(a[1])))
+        elif op == 'mulli': put(('mul', R(a[1]), C(int(a[2]))))
+        elif op == 'mullw': put(('mul', R(a[1]), R(a[2])))
+        elif op == 'mulhw': put(('mulhigh', R(a[1]), R(a[2])))
+        elif op == 'rotlwi': put(('rotl', R(a[1]), C(int(a[2]))))
+        elif op == 'eqv': put(('not', ('xor', R(a[1]), R(a[2]))))
+        elif op == 'orc':
+            x, y = R(a[1]), R(a[2])
+            put(('sign', ('cmp', '<=', 's', x, C(0))) if y == ('neg', x) else ('or', x, ('not', y)))
+        elif op == 'subfc': state.regs['ca'] = ('subfc', R(a[1]), R(a[2])); put(self.sub(R(a[2]), R(a[1])))
+        elif op == 'adde':
+            # the high bits of both and the carry of their difference: is one at most the other?
+            carry, parts = state.regs.get('ca'), {R(a[1]), R(a[2])}
+            if not carry or carry[0] != 'subfc': raise Unsupported(i.text)
+            x, y = carry[1:]
+            top = lambda e: C(e[1] >> 31) if e[0] == 'c' else ('shr', e, C(31))
+            spread = lambda e: C(-(e[1] >> 31)) if e[0] == 'c' else ('sar', e, C(31))
+            if parts == {top(x), spread(y)}: put(('cmp', '<=', 's', x, y))
+            else: raise Unsupported(i.text)
+        elif op == 'divw': put(('sdiv', R(a[1]), R(a[2])))
+        elif op == 'divwu': put(('udiv', R(a[1]), R(a[2])))
+        elif op in ('and', 'or', 'xor'):
+            x, y = R(a[1]), R(a[2])
+            if op == 'and':
+                for m, v in ((x, y), (y, x)):
+                    if m[0] == 'sel' and {m[2], m[3]} == {C(0), C(-1)}:
+                        put(select(m[1], v if is_c(m[2], -1) else C(0), v if is_c(m[3], -1) else C(0))); break
+                else:
+                    put(('and2', x, y) if boolean(x) and boolean(y) and not self.has_calls(y) else ('and', x, y))
+            elif op == 'or' and boolean(x) and boolean(y) and not self.has_calls(y): put(('or2', x, y))
+            else: put((op, x, y))
+        elif op == 'andc': put(('and', R(a[1]), ('not', R(a[2]))))
+        elif op == 'clrlwi': put(narrow(R(a[1]), 32 - int(a[2])))
+        elif op == 'rlwinm':
+            x, sh, mb, me = R(a[1]), int(a[2]), int(a[3]), int(a[4])
+            put(self.rotate(x, sh, mb, me))
+        elif op in ('slw', 'srw', 'sraw'): put(({'slw': 'shl', 'srw': 'shr', 'sraw': 'sar'}[op], R(a[1]), R(a[2])))
+        elif op == 'rlwimi':
+            x, y, sh, mask = R(a[1]), R(a[0]), int(a[2]), self.mask(int(a[3]), int(a[4]))
+            put(('or', self.rotate(x, sh, int(a[3]), int(a[4])), C(y[1] & ~mask) if y[0] == 'c' else ('and', y, C(~mask))))
+        elif op == 'srawi':
+            x = R(a[1]); put(C(signed(x[1]) >> int(a[2])) if x[0] == 'c' else ('sar', x, C(int(a[2])))); state.regs['ca'] = ('sarcarry', x, int(a[2]))
+        elif op == 'addze':
+            carry = state.regs.get('ca')
+            if carry and carry[0] == 'sarcarry' and R(a[1]) == ('sar', carry[1], C(carry[2])): put(('sdiv', carry[1], C(1 << carry[2])))
+            elif carry and carry[0] == 'subfc' and R(a[1]) in (('shr', ('not', ('xor', carry[1], carry[2])), C(31)), ('shr', ('not', ('xor', carry[2], carry[1])), C(31))):
+                put(('lowbit', ('cmp', '>', 's', carry[1], carry[2])))          # same sign, and the carry of the difference: only the lowest bit is used
+            else: raise Unsupported(i.text)
+        elif op == 'extsb': put(('s8', R(a[1])))
+        elif op == 'extsh': put(('s16', R(a[1])) if not (R(a[1])[0] == 'ld' and R(a[1])[1] == 's16') else R(a[1]))
+        elif op == 'extsw': put(('s64', R(a[1])))
+        elif op == 'clrldi' and int(a[2]) >= 32 and R(a[1])[0] == 'shr64': put(('u64', ('and', R(a[1]), C((1 << 64 - int(a[2])) - 1)) if int(a[2]) > 32 else R(a[1])))
+        elif op == 'clrldi' and a[2] == '32': put(('u64', R(a[1])))
+        elif op == 'cntlzw': put(('clz', R(a[1])))
+        elif op == 'subfic':
+            n, x = int(a[2]), R(a[1])
+            put(self.sub(C(n), x)); state.regs['ca'] = compare('<=', 'u', x, C(n)) if n else compare('==', 'u', x, C(0))
+        elif op == 'subfe' and state.regs.get('ca', ('',))[0] == 'subfc':
+            y, x = state.regs['ca'][1:]
+            top = lambda e: C(e[1] >> 31) if e[0] == 'c' else ('shr', e, C(31))
+            if (R(a[1]), R(a[2])) != (top(x), top(y)): raise Unsupported(i.text)
+            put(select(('cmp', '<', 's', x, y), C(-1), C(0)))
+        elif op == 'subfe' and a[1] == a[2]:
+            put(select(state.regs['ca'], C(0), C(-1)))
+        elif op == 'addic':
+            x, n = R(a[1]), int(a[2])
+            put(add(x, C(n))); state.regs['ca'] = compare('!=', 'u', x, C(0)) if n == -1 else ('carry', x, C(n))
+        elif op == 'subfe':
+            # addic r,x,-1; subfe r,r,x: x != 0
+            carry, x, y = state.regs['ca'], R(a[2]), R(a[1])
+            if y == add(x, C(-1)) and carry == compare('!=', 'u', x, C(0)): put(carry)
+            else: raise Unsupported(i.text)
+        elif op in ('cmpwi', 'cmplwi', 'cmpw', 'cmplw', 'cmpld', 'cmpldi', 'cmpd', 'cmpdi'):
+            field = a[0] if a[0].startswith('cr') else 'cr0'
+            x, y = a[-2:]
+            kind = 'u' if 'l' in op[3:5] else 's'
+            state.regs[field] = ('compared', kind, R(x), C(int(y)) if op.endswith('i') else R(y)); return
+        elif op == 'fcmpu':
+            field = a[0] if a[0].startswith('cr') else 'cr0'
+            state.regs[field] = ('compared', 'f', R(a[-2]), R(a[-1])); return
+        elif op == 'mtctr': put(R(a[0]), 'ctr'); return
+        elif op == 'fmr': put(R(a[1]))
+        elif op in ('fadd', 'fsub', 'fmul', 'fdiv'): put(('fop', {'a': '+', 's': '-', 'm': '*', 'd': '/'}[op[1]], R(a[1]), R(a[2])))
+        elif op in ('fadds', 'fsubs', 'fmuls', 'fdivs'): put(('single', ('fop', {'a': '+', 's': '-', 'm': '*', 'd': '/'}[op[1]], R(a[1]), R(a[2]))))
+        elif op in ('fmadd', 'fmsub', 'fnmsub', 'fnmadd', 'fmadds', 'fmsubs', 'fnmsubs', 'fnmadds'):
+            single = op.endswith('s')
+            e = ('fma', op.rstrip('s') if single else op, R(a[1]), R(a[2]), R(a[3]))
+            put(('single', e) if single else e)
+        elif op == 'fsel': put(('sel', ('cmp', '>=', 'f', R(a[1]), ('fc', 0.0, 'f64')), R(a[2]), R(a[3])))
+        elif op == 'frsp': put(('single', R(a[1])))
+        elif op == 'fneg': put(('fneg', R(a[1])))
+        elif op == 'fabs': put(('fabs', R(a[1])))
+        elif op == 'fctiwz': put(('fctiw', R(a[1])))
+        elif op == 'fcfid':
+            x = R(a[1])
+            if x[0] == 'bits' and wide(x[1]): put(('i2d', 'wide', x[1])); return
+            if x[0] != 'bits' or x[1][0] not in ('s64', 'u64'): raise Unsupported('a conversion from an unknown number')
+            put(('i2d', x[1][0], x[1][1]))
+        elif op == 'sqrt' or op == 'fsqrt': put(('fsqrt', R(a[1])))
+        else: raise Unsupported(i.text)
+        if dotted: state.regs['cr0'] = ('compared', 's', state.regs[a[0]], C(0))
+
+    def refuse(self, text): raise Unsupported(text)
+
+    def has_calls(self, e): return any(x[0] == 'call' for x in walk(e))
+
+    def sub(self, a, b):
+        if b[0] == 'c': return add(a, C(-b[1]))
+        if a == b: return C(0)
+        return ('sub', a, b)
+
+    def rotate(self, x, sh, mb, me):
+        if x[0] == 'c':
+            v = (x[1] << sh | x[1] >> (32 - sh)) & MASK if sh else x[1]
+            return C(v & self.mask(mb, me))
+        if x[0] == 'clz' and (sh, mb, me) == (27, 31, 31): 
+            y = x[1]
+            if y[0] == 'sub': return compare('==', 'u', y[1], y[2])
+            if y[0] == 'add' and y[2][0] == 'c': return compare('==', 'u', y[1], C(-y[2][1]))
+            return compare('==', 'u', y, C(0))
+        if x[0] == 'sign' and (sh, mb, me) == (1, 31, 31): return x[1]
+        mask = self.mask(mb, me)
+        if sh and me == 31 - sh and mb == 0: return ('shl', x, C(sh))
+        if sh and mb == 32 - sh and me == 31: return ('shr', x, C(32 - sh))
+        if x[0] == 'lowbit' and mask == 1 and sh == 0: return x[1]
+        if sh == 0: return ('and', x, C(mask))
+        left = mask & (MASK << sh) & MASK == mask                       # nothing of what wraps around is kept
+        if left: return ('and', ('shl', x, C(sh)), C(mask))
+        right = 32 - sh
+        if mask & (MASK >> right) == mask: return ('and', ('shr', x, C(right)), C(mask))
+        raise Unsupported('a rotation')
+
+    def mask(self, mb, me):
+        a, b = MASK >> mb, (MASK << (31 - me)) & MASK
+        return a & b if mb <= me else a | b
+
+    # ---- calls
+    def arguments(self, takes, state, first='r3'):
+        """the values of a call's arguments, in the order of its signature"""
+        while True:                                                    # a callee may seem to look at more than its callers give it
+            last = max((r for r in takes if r[0] == 'r'), key=lambda r: int(r[1:]), default=None)
+            if last is None or last in state.regs or last in ('r3', 'r4'): break
+            takes = set(takes) - {last}
+        whole = {int(r[1:]) - 3 for r in takes if r[0] == 'r'}
+        floats = sorted((int(r[1:]) for r in takes if r[0] == 'f'))
+        if floats: floats = list(range(1, floats[-1] + 1))
+        count, out, position = max(whole, default=-1) + 1, [], 0
+        while position < count or floats:
+            if position in whole: r = f'r{position + 3}'
+            elif floats: r = f'f{floats.pop(0)}'
+            else: r = f'r{position + 3}'
+            if r not in state.regs and r not in takes: out.append(C(0)); position += 1; continue
+            if r not in state.regs: raise Unsupported(f'a call without a value for {r}')
+            out.append(state.regs[r]); position += 1
+        return out
+
+    def finish_call(self, call, state, out, live, tail):
+        for x in [x for e in call.args for x in walk(e)]:
+            if x[0] == 'fctiw' or x[0] == 'bits': raise Unsupported('half a conversion as an argument')
+        keep = set(live)
+        changed = self.machine.changed(call.target) if call.kind == 'direct' else VOLATILE
+        self.settle(state, out, {r for r in keep if r not in changed})
+        self.now = state
+        for o in [o for o in state.stack if self.escaped and o >= self.escaped[0] and o < self.f.frame and not self.untouched(o, call)]: del state.stack[o]
+        call.loop = self.here()
+        out.append(Eval(call))
+        for r in list(state.regs):
+            if r in changed: del state.regs[r]
+        self.unread = {}
+        self.idioms_after_call(call, state, out)
+        if tail:
+            if self.returns: call.result = self.returns; out.append(Return(('call', call)))
+            else: out.append(Return(None))
+            return
+        for r in ('r3', 'f1'):
+            if r in changed: state.regs[r] = ('call', call)
+        if 'f1' in live and 'f1' in changed and not ('r3' in live and 'r3' in changed): call.result = 'f1'
+        elif 'f1' in live and 'f1' in changed and call.kind == 'direct' and self.machine.gives.get(call.target) == {'f1'}: call.result = 'f1'
+        elif 'f1' in live and 'f1' in changed: raise Unsupported('two results of one call')
+
+    def untouched(self, offset, call): return self.now.stack[offset][1][0] in ('s64', 'u64', 'fctiw')          # a number between the two kinds of register
+
+    def direct(self, target, state, out, live, tail=False):
+        if target not in self.machine.takes: raise Unsupported(f'calls {target:08X}, which is not known')
+        takes = self.machine.takes[target]
+        # the ninth argument and those after it
+        args = self.arguments(takes, state)
+        args = self.on_stack(args, self.stack_count(target), state)
+        self.finish_call(Call('direct', target, args), state, out, live, tail)
+
+    def stack_count(self, target):
+        """how many arguments the callee takes, when it reads some its caller put on the stack (else 0)"""
+        if target in IMPORTS: return 0
+        if target not in self.lines_on_stack:
+            f = self.machine.function(target)
+            places = [i.memory(i.args[-1])[0] - f.frame for b in f.blocks.values() for i in b.code if i.op in self.LOADS and i.args[-1].endswith('(r1)')]
+            top = max((p for p in places if 0x50 <= p < 0x50 + 8 * 12), default=None)
+            self.lines_on_stack[target] = (top - 0x50) // 8 + 9 if top is not None else 0
+        return self.lines_on_stack[target]
+    lines_on_stack = {}
+
+    def on_stack(self, args, count, state):
+        """the arguments with those that go on the stack: each has eight bytes, from 80 above the stack pointer on"""
+        if count <= 8: return args
+        base = state.regs['r1'][1]
+        whole = [r for r in range(3, 11)]
+        while len(args) < 8:
+            r = f'r{3 + len(args)}'
+            args.append(state.regs.get(r, C(0)))
+        for i in range(max(8, len(args)), count):
+            at = base + 0x50 + 8 * (i - 8)
+            found = next((state.stack[at + k] for k in (4, 7, 6, 0) if at + k in state.stack), None)
+            if found is None: raise Unsupported('an argument on the stack that was not put there')
+            args.append(found[1])
+        return args
+
+    def indirect(self, state, out, live, tail=False):
+        target = state.regs.get('ctr')
+        if target: target = self.origin(target)
+        if target and target[0] == 'ld' and target[1] == 'u32' and target[2][0] == 'c' and target[2][1] < 0x821E0000:      # a word of a table in read-only memory
+            self.direct(self.types.word(target[2][1]), state, out, live, tail); return
+        choice = self.chosen_slot(state, target)
+        table = target[2] if target and target[0] == 'ld' and target[1] == 'u32' else None
+        if choice: table = self.choice[2]
+        slot, holder = 0, table
+        if table is not None and table[0] == 'add' and table[2][0] == 'c': slot, holder = table[2][1], table[1]
+        if holder is not None and holder[0] == 'var' and holder[1].init: holder = holder[1].init
+        if holder is not None and holder[0] == 'sel' and holder[2][0] == holder[3][0] == 'ld' and holder[2][1] == holder[3][1]: holder = ('ld', holder[2][1], ('sel', holder[1], holder[2][2], holder[3][2]))
+        if holder is None or holder[0] != 'ld' or holder[1] != 'u32' or slot % 4: raise Unsupported('a call through a pointer')
+        object_, slot = holder[2], slot // 4
+        first = self.origin(state.regs.get('r3', C(0))) != object_
+        if first and self.origin(state.regs.get('r4', C(0))) != object_: raise Unsupported('a virtual call of something else')
+        owner = self.types.object(object_)
+        written = self.guess(state, first) | {r for r in self.machine.passed.get(self.f.address, ()) if state.regs.get(r) == ('arg', r)}
+        takes = self.types.virtual(owner, slot, written) if owner else None
+        if takes is None: takes = written
+        elif first: takes = set(takes) | {'r3', 'r4'}
+        given = [r for r in takes if r in state.regs]               # some version of the method may look at more than this caller knows it has
+        for kind in 'rf':
+            top = max([int(r[1:]) for r in given if r[0] == kind], default=0)
+            takes = {r for r in takes if r[0] != kind or int(r[1:]) <= top}
+        args = self.arguments(set(takes) | {'r3'} | ({'r4'} if first else set()), state)
+        args = self.on_stack(args, self.types.arity(owner, slot), state)
+        call = Call('virtual', None, args, slot, owner); call.first = first
+        if choice: args.insert(1, choice(owner)); call.chosen = True
+        self.finish_call(call, state, out, live, tail)
+
+    def chosen_slot(self, state, target):
+        """two ways choose different methods and then call at one place: the variable holds the slot"""
+        var = state.regs.get('ctr')
+        if not target or not (target[0] == 'sel' or target[0] == 'var' and hasattr(target[1], 'arms')): return None
+        found, arms = [], []
+        def look(e):
+            e = self.origin(e)
+            if e[0] == 'var' and hasattr(e[1], 'arms'):
+                for arm in e[1].arms: look(arm.value); arms.append(arm)
+            elif e[0] == 'sel': look(e[2]); look(e[3])
+            elif e[0] == 'ld' and e[2][0] == 'add' and e[2][2][0] == 'c': found.append(e)
+            else: found.append(None)
+        look(target)
+        if None in found or any(e[2][1] != found[0][2][1] for e in found): return None
+        first = found[0]
+        for r, e in state.regs.items():
+            if e == target and r != 'ctr': state.regs[r] = C(0)
+        def choice(owner):
+            def turn(e):
+                o = self.origin(e)
+                if o[0] == 'var': return o
+                return ('sel', o[1], turn(o[2]), turn(o[3])) if o[0] == 'sel' else ('slot', owner, o[2][2][1] // 4)
+            made = turn(target)
+            for arm in arms:
+                if arm.value[0] != 'slot': arm.value = turn(arm.value)
+            return made
+        self.choice = first
+        return choice
+
+    def guess(self, state, first):
+        """an argument register that was written and never read again was written for this call"""
+        whole = [int(r[1:]) for r in self.unread if r[0] == 'r' and r in state.regs]
+        floats = [int(r[1:]) for r in self.unread if r[0] == 'f' and int(r[1:]) >= 1 and r in state.regs]
+        takes = {f'f{n}' for n in range(1, max(floats, default=0) + 1)}
+        top = max(whole, default=3)
+        gaps = 0
+        for n in range(4, top + 1):
+            if f'r{n}' in self.unread or gaps >= len(takes) : takes.add(f'r{n}')
+            else: gaps += 1
+        return takes
+
+    # ---- idioms
+    def last_calls(self, out, count):
+        """the last statements, when they are nothing but this many calls"""
+        tail = out[-count:]
+        return [s.call for s in tail] if len(tail) == count and all(isinstance(s, Eval) for s in tail) else None
+
+    def read_property(self, size, address, out):
+        """boxed = state->getValue(property); boxed = boxed->is(type) ? boxed : null; the value is at +8"""
+        if address[0] != 'add' or not is_c(address[2], 8) or address[1][0] != 'sel': return None
+        _, c, x, y = address[1]
+        if is_c(x, 0): c, x, y = negate(c), y, x
+        if not is_c(y, 0) or c[0] != 'call' or x[0] != 'call': return None
+        calls = self.last_calls(out, 2)
+        if not calls or calls[0] is not x[1] or calls[1] is not c[1]: return None
+        get, check = calls
+        if get.kind != 'virtual' or get.slot != GET_VALUE or len(get.args) != 2 or check.kind != 'virtual' or check.slot != IS_TYPE or check.args[1][0] != 'c': return None
+        kind = self.types.kinds().get(check.args[1][1])
+        if not kind: return None
+        del out[-2:]
+        call = Call('get', kind, get.args); call.loop = self.here(); call.boolean = kind == 'Bool'
+        out.append(Eval(call))
+        return ('call', call)
+
+    def idioms_after_call(self, call, state, out):
+        if call.kind == 'direct' and call.target == UNBOX and call.args[0][0] == 'sp':
+            at, found = call.args[0][1], {}
+            tail = []
+            for s in reversed(out[:-1]):
+                tail.append(s)
+                if isinstance(s, Eval) and s.call.kind == 'direct' and s.call.target == BOX and s.call.args[0] == call.args[0]: break
+                if len(tail) > 5: return
+            else: return
+            box, middle = tail[-1].call, tail[:-1]
+            kind = self.types.kinds().get(box.args[1][1]) if box.args[1][0] == 'c' else None
+            stores = {s.address[1]: s.value for s in middle if isinstance(s, Store) and s.address[0] == 'sp'}
+            sets = [s.call for s in middle if isinstance(s, Eval)]
+            others = [s for s in middle if not isinstance(s, (Store, Eval)) and not isinstance(s, Let)]
+            if not kind or set(stores) != {at, at + 8} or len(sets) != 1 or others: return
+            change = sets[0]
+            if change.kind != 'virtual' or change.slot != SET_VALUE or len(change.args) != 3 or change.args[2] != call.args[0]: return
+            lets = [s for s in reversed(middle) if isinstance(s, Let)]
+            del out[-1 - len(tail):]
+            out += lets
+            change.kind, change.target, change.args = 'set', kind, [change.args[0], change.args[1], stores[at + 8]]
+            change.loop = self.here()
+            out.append(Eval(change))
+        elif call.kind == 'direct' and call.target == ASSIGN and call.args[0][0] in ('sp', 'arg') and len(call.args) == 3:
+            text, literal, length = call.args
+            if length[0] != 'call' or length[1].kind != 'direct' or length[1].target != WCSLEN: return
+            wanted, picked = {20: C(7), 16: C(0), 0: C(0)}, []
+            counted = False
+            for s in reversed(out[:-1]):
+                if isinstance(s, Eval):
+                    if s.call is length[1]: picked.append(s); counted = True; continue
+                    if any(x == text for e in s.call.args for x in walk(e)): break
+                    continue
+                if isinstance(s, (If, Loop, Return)): 
+                    continue
+                if isinstance(s, Store):
+                    for o, v in list(wanted.items()):
+                        if s.address == add(text, C(o)) and s.value == v: del wanted[o]; picked.append(s); break
+                if not wanted and counted: break
+            if wanted or not counted: return
+            for s in picked: out.remove(s)
+            out[-1] = Eval(Call('text', None, [text, literal])); out[-1].call.loop = self.here()
+
+
+if __name__ == '__main__':
+    import pprint
+    machine = Machine()
+    ok = collections.Counter()
+    for a in sys.argv[1:]:
+        t = Translator(machine)
+        try: pprint.pprint([vars(s) for s in t.translate(int(a, 16), 'r3' if 'r3' in machine.gives[int(a, 16)] else None)]); ok['ok'] += 1
+        except Unsupported as e: print(a, 'UNSUPPORTED', e)

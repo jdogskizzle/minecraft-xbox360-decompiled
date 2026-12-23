@@ -19,8 +19,8 @@ from decomp import WORK, functions
 
 GAME = os.path.join(WORK, 'game')
 HEADER = os.path.join(GAME, 'headers', 'common', 'GameAddresses.h')
-DECL = re.compile(r'mcx::Function<\s*0x([0-9A-Fa-f]{8})\s*,')
-LOCAL = re.compile(r'constexpr\s+mcx::Function<\s*(?:0x([0-9A-Fa-f]{8})|[\w:]+)\s*,.*?>\s+(\w+)\s*\{\s*\}\s*;')
+DECL = re.compile(r'mcx::(Function|GameCall)<\s*0x([0-9A-Fa-f]{8})\s*,')
+LOCAL = re.compile(r'constexpr\s+mcx::(?:Function|GameCall)<\s*(?:0x([0-9A-Fa-f]{8})|[\w:]+)\s*,.*?>\s+(\w+)\s*\{\s*\}\s*;')
 UNNAMED = re.compile(r'^(FUN_|Function_|sub_|thunk_|LAB_)')
 RESERVED = set(keyword.kwlist) | {'true', 'false', 'nullptr', 'delete', 'new', 'register', 'union', 'class', 'struct', 'template', 'default', 'switch',
                                   'and', 'or', 'not', 'xor', 'this', 'operator', 'typename', 'namespace', 'virtual', 'int',
@@ -70,7 +70,7 @@ def main(dry=False):
         symbols[address.upper().replace('0X', '')] = name
     used = set()
     for path in sources():
-        used |= {m.upper() for m in DECL.findall(open(path, errors='replace').read())}
+        used |= {m[1].upper() for m in DECL.findall(open(path, errors='replace').read())}
     # names already in the header stay as they are
     gathered = places.gather('addr', HEADER)
     existing = {}
@@ -126,8 +126,8 @@ def main(dry=False):
     for path in sources():
         text = open(path, errors='replace').read()
         def sub(m):
-            group, name = chosen[m.group(1).upper()]
-            return f'mcx::Function<addr::{group}::{name},'
+            group, name = chosen[m.group(2).upper()]
+            return f'mcx::{m.group(1)}<addr::{group}::{name},'
         new = DECL.sub(sub, text)
         if new != text:
             open(path, 'w').write(new); changed += 1

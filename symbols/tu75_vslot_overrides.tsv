@@ -32,3 +32,12 @@ Block	30	isGlass
 Block	7	getMapColor
 Material	5	blocksMotion
 Material	12	isSolidBlocking
+Block	4	isCauldron
+Block	28	isSnowLayer
+Block	38	isTicking
+Block	44	isFullFace
+Block	83	hasUseAction
+Block	92	getColorForLayer
+Block	93	getColorForState
+Block	131	getItemTexture
+Block	143	isLiquidBlock

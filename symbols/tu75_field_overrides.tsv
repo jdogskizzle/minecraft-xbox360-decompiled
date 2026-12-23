@@ -624,3 +624,17 @@ PanicGoal	0x10	speed
 PanicGoal	0x18	posX
 PanicGoal	0x20	posY
 PanicGoal	0x28	posZ
+Block	0x2C	fullBlock
+Block	0x30	lightBlock
+Block	0x34	translucent
+Block	0x38	lightEmission
+Block	0x3C	useNeighborBrightness
+Block	0x40	destroyTime
+Block	0x44	explosionResistance
+Block	0x48	collectStatistics
+Block	0x5C	soundType
+Block	0x68	mapColor
+Block	0x78	descriptionId
+Block	0x7C	useDescriptionId
+Block	0x70	blockStateDefinition
+Block	0x80	icon

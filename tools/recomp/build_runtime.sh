@@ -52,6 +52,7 @@ stb="$root/third_party/stb"
 python3 "$root/tools/sdk/gen.py" "$root/symbols/tu75.tsv" "$out/gen"
 # the glue between the rewritten game source (work/game) and the running game
 [ -d "$work/game" ] && python3 -I "$root/tools/bind/bind.py" "$work/game" "$out/gen/game/glue" "$out/gen/game_src"
+[ "$binary" = mcx_harness ] && python3 "$root/tools/harness/function_facts.py" "$out/gen/function_facts.inc"
 rt=(-I "$root/sdk/include" -I "$root/runtime" -I "$xr/XenonUtils" -I "$stb" -I "$out/gen" -g -fno-delete-null-pointer-checks ${harness[*]:-})   # the game calls methods on null objects; a null `this` must stay null
 # Objects are kept between builds: compile_stale.sh recompiles only what changed (the source or a header it includes), and
 # the files are compiled side by side. The glue is one file per class, so changing one class recompiles one small file.

@@ -207,7 +207,7 @@ def add_includes():
             direct = [os.path.join(HEADERS, m) for m in re.findall(r'#include "([^"]+)"', text)]
             reachable = set(direct)
             for d in direct: reachable |= reach(d, graph)
-            reachable.add(GAME_H); reachable.add(PRELUDE)
+            reachable.add(PRELUDE)
             for d in list(reachable): reachable |= reach(d, graph) if d in graph else set()
             needed = set()
             for kind, group, name in uses.findall(text):

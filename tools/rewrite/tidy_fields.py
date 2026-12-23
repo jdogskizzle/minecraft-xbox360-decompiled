@@ -215,6 +215,7 @@ def main(dry=False):
     for path in sources():                  # a name the sources use but no header defines any more: define it again from the tables
         if not path.endswith('.cpp'): continue
         for g, n in named.findall(plan.get(path) or open(path, errors='replace').read()):
+            if n.startswith('offset_0x') and g == 'unclassified': register(g, int(n[9:], 16), n)
             if n.startswith(('unknown_', 'offset_')) or (g, n) in defined: continue
             if (g, n) in reverse:
                 register(g, reverse[(g, n)], n); defined.add((g, n))

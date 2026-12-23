@@ -4652,3 +4652,55 @@ address	kind	name	signature	comment	flags
 8230DB58	func	BlockStorage::setBlock		read from the code (high confidence)
 8230DC40	func	BlockStorage::setLiquid		read from the code (high confidence)
 82380BF0	func	EntityDataSerializer::accessorFor		read from the code (high confidence)
+825020A8	func	Rotation::rotate		read from the code while rewriting the blocks
+82455050	func	Mirror::getRotation		read from the code while rewriting the blocks
+8222B180	func	std::wstring::moveFrom		read from the code while rewriting the blocks
+822280F8	func	std::wstring::assignCharacters		read from the code while rewriting the blocks
+823D2D40	func	ItemInstance::ItemInstance		read from the code while rewriting the blocks
+823D2B90	func	ItemInstance::init		read from the code while rewriting the blocks
+823BA280	func	ItemInstance::getAuxValue		read from the code while rewriting the blocks
+82300C48	func	Direction::getAxis		read from the code while rewriting the blocks
+82300C50	func	Direction::from3DDataValue		read from the code while rewriting the blocks
+824086E0	func	MaterialColor::byDye		read from the code while rewriting the blocks
+8223BB88	func	BlockStateDefinition::any		read from the code while rewriting the blocks
+82306E78	func	Plane::getDirections		read from the code while rewriting the blocks
+82227FF0	func	std::wstring::appendPart		read from the code while rewriting the blocks
+82227398	func	std::wstring::appendCharacters		read from the code while rewriting the blocks
+8222CED0	func	std::wstring::concatenate		read from the code while rewriting the blocks
+8222D758	func	std::wstring::ofNumber		read from the code while rewriting the blocks
+828FDC00	func	Minecraft::getInstance		read from the code while rewriting the blocks
+82300EB0	func	Axis::isHorizontal		read from the code while rewriting the blocks
+8230C970	func	Direction::facingFor		read from the code while rewriting the blocks
+824A3090	func	WoodVariant::getData		read from the code while rewriting the blocks
+824A3098	func	WoodVariant::getMapColor		read from the code while rewriting the blocks
+824A30A0	func	WoodVariant::byData		read from the code while rewriting the blocks
+821E5178	func	RailShape::byData		read from the code while rewriting the blocks
+8243C8F0	func	Level::removeBlockEntity		read from the code while rewriting the blocks
+824584D0	func	absolute		read from the code while rewriting the blocks
+823B8338	func	IceBlock::melt		read from the code while rewriting the blocks
+82232870	func	BlockPos::equals		read from the code while rewriting the blocks
+82231330	func	Item::byBlock		read from the code while rewriting the blocks
+8223B690	func	BlockPos::belowBy		read from the code while rewriting the blocks
+8223B648	func	BlockPos::aboveBy		read from the code while rewriting the blocks
+823840B8	func	FoliageColor::getDefaultColor		read from the code while rewriting the blocks
+823FFB18	func	Level::getMaterial		read from the code while rewriting the blocks
+8221EB78	func	BeaconBlock::updateColorAsync		read from the code while rewriting the blocks
+8255CA00	func	StairBlock::isStair		read from the code while rewriting the blocks
+821EB560	func	AABB::clip		read from the code while rewriting the blocks
+821E49E0	func	BannerBlock::hasInvalidNeighbor		read from the code while rewriting the blocks
+82415BA0	func	Level::isRainingAt		read from the code while rewriting the blocks
+82347950	func	FarmBlock::turnToDirt		read from the code while rewriting the blocks
+82230CC0	func	Block::supportsRails		read from the code while rewriting the blocks
+82221DB0	func	Block::byId		read from the code while rewriting the blocks
+82B8FAE8	func	runtime::dynamicCast
+823BA530	func	ItemInstance::getCount
+82357700	func	FireBlock::checkBurnOut
+823D9BC8	func	ItemInstance::hasCustomHoverName
+823D9248	func	ItemInstance::getHoverName
+824A93C8	func	PistonBaseBlock::isPushable
+824E3DE0	func	PistonBaseBlock::moveBlocks
+824D8748	func	PistonPieceEntity::finalTick
+8241CDC8	func	Level::addParticle
+82B908A8	func	runtime::pow
+822B5320	func	CauldronBlock::replaceHeldItem
+82C0AA5C	func	runtime::threadValue
