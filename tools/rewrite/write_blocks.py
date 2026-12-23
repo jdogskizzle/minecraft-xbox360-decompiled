@@ -230,7 +230,7 @@ class Known(Types):
         if call.kind == 'direct': return self.long_function(call.target)
         if not call.owner or call.owner not in self.vtable: return False
         if (call.owner, call.slot) not in ALL_LONG:
-            line = self.chain if hasattr(self, 'chain') else self.up
+            line = self.chain if hasattr(self, 'chain') else lambda c: self.up(c) if self.is_block(c) else [c]
             versions = {self.word(self.vtable[c] + 4 * call.slot) for c in self.vtable if self.count.get(c, 0) > call.slot and call.owner in line(c)}
             ALL_LONG[call.owner, call.slot] = any(self.long_function(v) for v in versions)
         return ALL_LONG[call.owner, call.slot]
@@ -238,7 +238,7 @@ class Known(Types):
     def always_truthful(self, owner, slot):
         """the same for all versions of a virtual method"""
         if (owner, slot) not in ALL_TRUTHFUL:
-            line = self.chain if hasattr(self, 'chain') else self.up
+            line = self.chain if hasattr(self, 'chain') else lambda c: self.up(c) if self.is_block(c) else [c]
             versions = {self.word(self.vtable[c] + 4 * slot) for c in self.vtable if self.count.get(c, 0) > slot and owner in line(c)}
             versions = {v for v in versions if v in self.machine.lines}
             ALL_TRUTHFUL[owner, slot] = bool(versions) and all(self.truthful(v) for v in versions)

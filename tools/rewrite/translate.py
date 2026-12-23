@@ -18,6 +18,9 @@ MASK = 0xFFFFFFFF
 IMAGE = None
 
 
+BYTES = {'u8': 1, 'u16': 2, 's16': 2, 'u32': 4, 's32': 4, 'f32': 4, 'u64': 8, 'f64': 8}
+NUMBER_REGISTERS = {f'f{n}' for n in range(1, 14)}            # what floating point arguments come in
+
 class Unsupported(Exception): pass
 
 
@@ -166,9 +169,8 @@ def select(c, a, b):
 
 
 class State:
-    def __init__(self, regs=None, stack=None): self.regs, self.stack = regs or {}, stack or {}
-    def copy(self):
-        s = State(dict(self.regs), dict(self.stack)); return s
+    def __init__(self, regs=None, stack=None, given=()): self.regs, self.stack, self.given = regs or {}, stack or {}, set(given)          # given: registers set since the last call
+    def copy(self): return State(dict(self.regs), dict(self.stack), self.given)
 
 
 class Types:
@@ -203,6 +205,11 @@ def format_count(address):
         if c == 0: break
         text += chr(c); at += step
     return sum(1 + m[1].count('*') for m in re.finditer(r'%([-+ #0-9.*]*)(?:hh|h|ll|l|L|w|I64|I32|I|z)?([a-zA-Z%])', text) if m[2] != '%')
+
+
+class Forgotten(Exception):
+    """an argument was set for a call, but what the register holds was let go of on the way: once more from the start, keeping it"""
+    def __init__(self, register): self.register = register
 
 
 class LongResult(Exception):
@@ -275,6 +282,7 @@ class Translator:
         while True:
             try: out = self.translate_once(address, returns, start)
             except LongResult as e: self.long_results.add(e.site); continue
+            except Forgotten as e: self.wanted.add(e.register); continue
             except Unsupported as e:          # ways that only seem to go on after something was thrown
                 unset = re.match(r'reads a place of the frame \((\d+)\) that was not written as (\w+)', str(e))
                 if unset and int(unset[1]) not in self.unset: self.unset[int(unset[1])] = unset[2]          # read before it is written, or on a way that is never taken
@@ -498,7 +506,7 @@ class Translator:
 
     def merge(self, condition, then, a, other, b, meet, out):
         live = self.live[meet] if meet in self.live else set()
-        state, made = State(), {}
+        state, made = State(given=a.given & b.given), {}
         pairs = [(('r', r), a.regs.get(r), b.regs.get(r)) for r in sorted(live | {'r1'} | (set(a.regs) & set(b.regs) & (set(self.unread) | {r for r, e in a.regs.items() if e == ('arg', r) == b.regs.get(r)})))]          # and what the caller gave, which a virtual method may look at
         pairs += [(('s', o), a.stack.get(o), b.stack.get(o)) for o in sorted(set(a.stack) & set(b.stack))]
         lets = []
@@ -721,6 +729,7 @@ class Translator:
 
     def settle(self, state, out, live, only_stack=False):
         """something is about to change memory: what registers hold of it is kept in variables"""
+        live = set(live) | self.wanted & state.given
         made = {}
         def fix(e):
             if not self.loads(e): return e
@@ -742,6 +751,19 @@ class Translator:
         if not below: return True
         return False
 
+    def part(self, state, o, width):
+        """one or two bytes of a larger value that was stored in the frame (a rounded number, of which the caller wants the lowest byte), or None"""
+        at = next((o - d for d in range(1, 8) if o - d in state.stack and BYTES[state.stack[o - d][0]] >= d + width), None)
+        if at is None: return None
+        kept, value = state.stack[at]
+        if kept == 'f64' and value[0] == 'fctid': kept, value = 'u64', ('d2l', value[1])
+        elif kept == 'f64' and value[0] == 'fctiw' and o - at >= 4: kept, value, at = 'u32', ('d2i', value[1]), at + 4
+        behind = 8 * (BYTES[kept] - (o - at) - width)                    # bits after the wanted ones
+        if kept == 'u64' and behind < 32: value, kept = self.low(value) if value[0] != 'd2l' else ('low32', value), 'u32'
+        if kept not in ('u32', 'u16', 'u64'): raise Unsupported(f'a part of a value stored as {kept}')
+        if behind: value = ('shr64' if kept == 'u64' else 'shr', value, C(behind))
+        return ('and', value, C((1 << 8 * width) - 1))
+
     def load(self, state, size, address, out):
         if address[0] == 'sp':
             o = address[1]
@@ -753,6 +775,9 @@ class Translator:
                 if kept == 'u32' and size == 'f32': return ('bitsf', value)
                 if kept == 'f32' and size == 'u32': return ('bitsi', value)
             if size == 'u64' and o in state.stack and o + 4 in state.stack and state.stack[o][0] == state.stack[o + 4][0] == 'u32': return ('pair', state.stack[o][1], state.stack[o + 4][1])
+            if size in ('u8', 'u16') and o not in state.stack:
+                part = self.part(state, o, BYTES[size])
+                if part: return part
             if size == 'u8' and o < self.f.frame and o not in state.stack and not self.pointed_at(o): return C(0)          # never set: the empty allocator the library hands around
             if size == 'u32' and o in state.stack and state.stack[o][0] == 'u64':          # the upper half of two words copied together
                 x = state.stack[o][1]
@@ -920,6 +945,7 @@ class Translator:
         if op in ('twllei', 'twlgei', 'tdllei', 'tdlgei', 'twi', 'mflr', 'mtlr', 'nop', 'lwsync', 'sync', 'dcbt'): return
         if op == 'bl':
             if save_helper(i.target): return
+            self.instruction = i
             self.direct(i.target, state, out, live); return
         if op == 'bctrl': self.indirect(state, out, live); return
         if op == 'stwu':
@@ -939,6 +965,11 @@ class Translator:
         self.compute(i, op, a, R, put, state, out, live)
         for r in i.writes:
             if re.fullmatch(r'r([3-9]|10)|f([1-9]|1[0-3])', r): self.unread[r] = True
+        state.given |= i.writes
+        if 'ca' in i.reads and self.carrier: self.unread.pop(self.carrier, None)              # that difference was only made for its carry
+        if 'ca' in i.writes: self.carrier = a[0] if op.rstrip('.') in ('subfic', 'subfc', 'addic', 'addc') and 'ca' not in i.reads else None
+        elif self.carrier in i.writes: self.carrier = None
+    carrier = None
 
     LOADS = {'lwz': 'u32', 'lbz': 'u8', 'lhz': 'u16', 'lha': 's16', 'lfs': 'f32', 'lfd': 'f64', 'ld': 'u64', 'lwa': 's32'}
     STORE = {'stw': 'u32', 'stb': 'u8', 'sth': 'u16', 'stfs': 'f32', 'stfd': 'f64', 'std': 'u64'}
@@ -1026,6 +1057,7 @@ class Translator:
         elif op == 'mullw': put(('mul', R(a[1]), R(a[2])))
         elif op == 'mulhw': put(('mulhigh', R(a[1]), R(a[2])))
         elif op == 'rotlwi' and R(a[1])[0] == 'c': put(C((R(a[1])[1] << int(a[2]) | R(a[1])[1] >> (32 - int(a[2]))) & MASK))
+        elif op == 'rotlwi' and int(a[2]) == 0: put(self.low(R(a[1])) if wide(R(a[1])) else R(a[1]))          # a copy
         elif op == 'rotlwi': put(('rotl', R(a[1]), C(int(a[2]))))
         elif op == 'eqv': put(('not', ('xor', R(a[1]), R(a[2]))))
         elif op == 'orc':
@@ -1282,6 +1314,8 @@ class Translator:
         def half(r): return state.regs.get(r, ('',))[0] in ('fctiw', 'fctid', 'bits')
         if any(half(r) for r in takes if r[0] == 'f'): takes = {r for r in takes if r[0] != 'f'}          # half a conversion is nobody's argument: these numbers are left over
         takes = {r for r in takes if not half(r)}
+        for r in sorted(takes):
+            if r in state.given and r not in state.regs and r not in self.wanted: raise Forgotten(r)
         while True:                                                    # a callee may seem to look at more than its callers give it
             last = max((r for r in takes if r[0] == 'r'), key=lambda r: int(r[1:]), default=None)
             if last is None or last in state.regs or last in ('r3', 'r4'): break
@@ -1337,6 +1371,7 @@ class Translator:
         out.append(Eval(call))
         for r in list(state.regs):
             if r in changed: del state.regs[r]
+        state.given -= set(changed)
         self.unread, self.outgoing = {}, set()
         self.idioms_after_call(call, state, out)
         if tail:
@@ -1366,8 +1401,25 @@ class Translator:
             source = state.regs['r4']; self.pose = C(0) if source == ('sp', self.f.frame + 0x50) and self.f.address in self.poses() else source         # 0: the one this function was given
             for r in ('r4', 'r5'): self.unread.pop(r, None)
             return
+        if target == MEMORY_COPY and self.handed_over(state): return
         args = self.posed(takes, state) if target in self.poses() else self.with_stack(takes, state, target)
         self.finish_call(Call('direct', target, args), state, out, live, tail)
+
+    def handed_over(self, state):
+        """a structure is copied to where the next call's arguments lie: its words are arguments of that call"""
+        to, source, size = (state.regs.get(r, ('',)) for r in ('r3', 'r4', 'r5'))
+        first = state.regs['r1'][1] + 0x50
+        if to[0] != 'sp' or size[0] != 'c' or not first <= to[1] < first + 8 * 8 or (to[1] - first) % 8 or size[1] % 8: return False
+        block = next((b for b in self.f.blocks.values() if self.instruction in b.code), None)
+        if block is None: return False
+        after = block.code[block.code.index(self.instruction) + 1:]
+        call = next((i for i in after if i.op in ('bl', 'bctrl') and not save_helper(i.target or 0)), None)
+        if call is None or call.op != 'bl' or call.target not in self.machine.takes or self.stack_count(call.target) <= 8 + (to[1] - first) // 8 and not self.points_at_arguments(call.target): return False
+        self.handed_end = to[1] + size[1]
+        for o in range(0, size[1], 8): state.stack[to[1] + o] = ('u64', ('ld', 'u64', add(source, C(o))))
+        for r in ('r3', 'r4', 'r5'): self.unread.pop(r, None); state.given.discard(r)
+        for r in ('r3', 'r4', 'r5'): state.regs.pop(r, None)
+        return True
 
     def open_arguments(self, takes, first, state):
         """the arguments of a function that takes any number of them, as many as its format says"""
@@ -1386,6 +1438,15 @@ class Translator:
             args.append(value)
         return args
 
+    def points_at_arguments(self, target):
+        """does a function use a structure among its arguments by the address it lies at?"""
+        if target in IMPORTS or target in self.poses(): return False
+        if target not in self.pointing:
+            f = self.machine.function(target)
+            self.pointing[target] = any(i.op == 'addi' and i.args[1] == 'r1' and f.frame + 0x10 <= int(i.args[2]) < f.frame + 0x50 + 8 * 16 for b in f.blocks.values() for i in b.code)
+        return self.pointing[target]
+    pointing, handed_end = {}, None
+
     def stack_count(self, target):
         """how many arguments the callee takes, when it reads some its caller put on the stack (else 0)"""
         if target in IMPORTS or target in self.poses(): return 0
@@ -1393,8 +1454,14 @@ class Translator:
             f = self.machine.function(target)
             places = [i.memory(i.args[-1])[0] - f.frame for b in f.blocks.values() for i in b.code if i.op in self.LOADS and i.args[-1].endswith('(r1)')]
             top = max((p for p in places if 0x50 <= p < 0x50 + 8 * 16), default=None)
-            self.places_on_stack[target] = sorted({(p - 0x50) // 8 + 8 for p in places if 0x50 <= p < 0x50 + 8 * 16})
+            # a number that came in a register and that the callee keeps in its place on the stack is not one the caller puts there
+            kept = {i.memory(i.args[-1])[0] - f.frame for b in f.blocks.values() for i in b.code if i.op in ('stfd', 'stfs') and i.args[0] in NUMBER_REGISTERS and i.args[-1].endswith('(r1)')}
+            self.places_on_stack[target] = sorted({(p - 0x50) // 8 + 8 for p in places if 0x50 <= p < 0x50 + 8 * 16 and p not in kept})
             self.lines_on_stack[target] = (top - 0x50) // 8 + 9 if top is not None else 0
+            for i in (b.code[-1] for b in f.blocks.values() if b.code and f.frame == 0):            # one that only goes on to another leaves them where they are
+                if i.op == 'b' and i.target not in f.blocks and i.target in self.machine.takes and i.target != target:
+                    self.lines_on_stack[target] = max(self.lines_on_stack[target], self.stack_count(i.target))
+                    self.places_on_stack[target] = sorted({*self.places_on_stack[target], *self.places_on_stack.get(i.target, ())})
             self.long_on_stack[target] = {(p - 0x50) // 8 + 8 for b in f.blocks.values() for i in b.code if i.op == 'ld' and i.args[-1].endswith('(r1)') for p in [i.memory(i.args[-1])[0] - f.frame] if 0x50 <= p < 0x50 + 8 * 16}
         return self.lines_on_stack[target]
     lines_on_stack, places_on_stack, long_on_stack = {}, {}, {}          # long: read as 64 bits
@@ -1425,7 +1492,9 @@ class Translator:
     def with_stack(self, takes, state, target, extra=()):
         """all arguments of a call of a known function; a floating point number uses up the place of a whole one, on the stack as well"""
         count = self.stack_count(target)
-        places = self.places_on_stack[target] if count else ()
+        if self.handed_end is not None and self.points_at_arguments(target): count = max(count, 8 + (self.handed_end - state.regs['r1'][1] - 0x50) // 8)
+        self.handed_end = None
+        places = self.places_on_stack[target] if self.stack_count(target) else ()
         values = {i: self.stacked(i, state, target) for i in places}
         if any(v is None for v in values.values()) or not any(r[0] == 'f' for r in takes): return self.on_stack(self.arguments(takes, state), count, state, target)
         return self.arguments(takes, state, stack=values)
@@ -1433,6 +1502,7 @@ class Translator:
     def stacked(self, i, state, target):
         """what stands at the place of argument i, or None"""
         at = state.regs['r1'][1] + 0x50 + 8 * (i - 8)
+        if self.f.frame == 0 and not any(at + k in state.stack for k in range(8)): return self.load(state, 'u32', ('sp', at + 4), None)          # what it was given itself
         if i in self.pairs(target):
             size, value = state.stack.get(at, ('', None))
             if size == 'u32':
@@ -1459,6 +1529,7 @@ class Translator:
                     value = ('pair', value, state.stack[at + 4][1])
                 args.append(value); continue
             found = next((state.stack[at + k] for k in (4, 7, 6, 0) if at + k in state.stack), None)
+            if found is None and self.f.frame == 0 and target: found = 'u32', self.stacked(i, state, target)
             if found is None: break
             args.append(found[1])
         return args
@@ -1552,7 +1623,8 @@ class Translator:
     def guess(self, state, first):
         """an argument register that was written and never read again was written for this call"""
         whole = [int(r[1:]) for r in self.unread if r[0] == 'r' and r in state.regs]
-        floats = [int(r[1:]) for r in self.unread if r[0] == 'f' and int(r[1:]) >= 1 and r in state.regs]
+        known = next((n for n in range(1, 14) if f'f{n}' not in state.regs and f'f{n}' not in state.given), 14)       # numbers are passed in f1, f2 ... without a gap: one further on is left over
+        floats = [n for n in range(1, known) if f'f{n}' in self.unread]
         takes = {f'f{n}' for n in range(1, max(floats, default=0) + 1)}
         top = max(whole, default=3)
         gaps = 0

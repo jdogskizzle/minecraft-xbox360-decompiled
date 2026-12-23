@@ -27,6 +27,7 @@ inline void store64(uint32_t a, uint64_t v) { *ptr<uint64_t>(a) = __builtin_bswa
 // the GPU or audio hardware (MmAllocatePhysicalMemory). Returned blocks are zeroed.
 void memoryInit();
 void openBeyondEnd();                             // for the harness: zeros after the last address
+void clearTopOfMemory();
 void protectFunctionTable();                         // a write to the table of functions faults from here on
 bool inFunctionTable(uint32_t address);
 void separatePhysicalMemory();                    // for the harness: copies of the process stop sharing physical memory

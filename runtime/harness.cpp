@@ -33,8 +33,12 @@ thread_local int demandPages = 0;      // set while guarded() runs; the fault ha
 namespace {
 std::vector<uint32_t> mappedOnDemand;      // pages demandPage() has handed out
 // memory the arguments point at when that is outside the sandbox: saved before the game's code runs, put back after
-constexpr uint32_t POINTED_AT = 0x1000;
-struct Outside { uint32_t address; uint8_t bytes[POINTED_AT]; };
+// how much is put back behind each pointer; MCX_HARNESS_REACH=<bytes> for code that writes further away (a cache of a section's blocks)
+const uint32_t REACH = [] { const char* wanted = getenv("MCX_HARNESS_REACH"); return wanted && *wanted ? uint32_t(std::strtoul(wanted, nullptr, 0)) : 0x1000u; }();
+struct Outside {
+    uint32_t address; std::vector<uint8_t> bytes;
+    explicit Outside(uint32_t at) : address(at), bytes(REACH) {}
+};
 std::vector<Outside> pointedAt;
 constexpr uint32_t BELOW = 0x1000;       // how far under the block a second base's methods may reach (their `this` is the block)
 constexpr uint32_t BLOCK = 0x5800, RANDOM = 0x5700, ARGUMENT = 0x5600, MOCK = 0x5000, MOCK_VTABLE = 0x5100, OBJECT = 0x0, OBJECT_SIZE = 0x2000, LEVEL = 0x2000, LEVEL_SIZE = 0x800,
@@ -243,7 +247,7 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
     for (BigArgument& big : bigArguments) big.afterGame.clear();
     // memory outside the sandbox that earlier runs may have written through null or garbage pointers
     guarded([] { std::memset(g_base, 0, 0x2000); });
-    guarded([] { std::memset(g_base + 0xFFFFF000u, 0, 0x1000); });
+    guarded(clearTopOfMemory);
     resetGlobals(false);
     resetFirstTimeFlags();
     for (uint32_t page : mappedOnDemand) madvise(ptr(page), 0x1000, MADV_DONTNEED);
@@ -305,6 +309,7 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
         for (uint32_t i = 1; i < 0x40; i++) store32(block + MOCK + 4 * i, method(i));
         for (uint32_t i = 0; i < 4; i++) store32(block + ARGUMENT + 0x40 * i, block + MOCK);
         shape(block, vtable, r);
+        if (getenv("MCX_HARNESS_NEUTRAL")) store32(block + OBJECT, block + MOCK);       // for a factory: what it is given is no object of its class
         sandbox.object[0] = sandbox.object[1] = block + OBJECT;
         sandbox.block[1] = block;
         { uint32_t mock = block + MOCK; guarded([&] { g_base[block + (mock >> 3) + 2524] = 0; }); }
@@ -314,18 +319,18 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
         for (uint32_t i = 0; i < 4; i++) {
             uint32_t target = load32(block + ARGUMENT + 0x40 * i);
             if (target < 0x2000 || (target >= block && target < block + BLOCK) || target > 0xFFFFF000u) continue;
-            Outside saved{target, {}};
-            if (guarded([&] { std::memcpy(saved.bytes, g_base + target, POINTED_AT); })) pointedAt.push_back(saved);
+            Outside saved(target);
+            if (guarded([&] { std::memcpy(saved.bytes.data(), g_base + target, REACH); })) pointedAt.push_back(saved);
         }
         // the same for what the object's own first words point at (a list head, say, that the code writes through)
         for (uint32_t o = 0; o < 0x400; o += 4) {
             uint32_t target = load32(block + OBJECT + o);
             if (target < 0x2000 || (target >= block - BELOW && target < block + BLOCK) || target > 0xFFFFF000u) continue;
             bool known = false;
-            for (const Outside& saved : pointedAt) known = known || (target >= saved.address && target < saved.address + POINTED_AT - 16);
+            for (const Outside& saved : pointedAt) known = known || (target >= saved.address && target < saved.address + REACH - 16);
             if (known) continue;
-            Outside saved{target, {}};
-            if (guarded([&] { std::memcpy(saved.bytes, g_base + target, POINTED_AT); })) pointedAt.push_back(saved);
+            Outside saved(target);
+            if (guarded([&] { std::memcpy(saved.bytes.data(), g_base + target, REACH); })) pointedAt.push_back(saved);
         }
     }
     return true;
@@ -341,16 +346,16 @@ void between(Sandbox& sandbox) {
     // what the game's code wrote through a null or garbage pointer goes too: the bottom of memory, and every page
     // that was only mapped because it was touched
     guarded([] { std::memset(g_base, 0, 0x2000); });
-    guarded([] { std::memset(g_base + 0xFFFFF000u, 0, 0x1000); });
+    guarded(clearTopOfMemory);
     // a bit set in a table at an offset computed from the mock object's address (LocalPlayer::awardStat)
     { uint32_t mock = sandbox.block[0] + MOCK; guarded([&] { g_base[sandbox.block[0] + (mock >> 3) + 2524] = 0; }); }
     guarded([] { std::memset(g_base, 0, 0x2000); });          // a null pointer led there
-    guarded([] { std::memset(g_base + 0xFFFFF000u, 0, 0x1000); });   // and a small negative one here
+    guarded(clearTopOfMemory);   // and a small negative one here
     resetGlobals(true);
     resetFirstTimeFlags();
     for (uint32_t page : mappedOnDemand) madvise(ptr(page), 0x1000, MADV_DONTNEED);
     for (const Outside& saved : pointedAt)
-        guarded([&] { if (std::memcmp(g_base + saved.address, saved.bytes, POINTED_AT)) std::memcpy(g_base + saved.address, saved.bytes, POINTED_AT); });
+        guarded([&] { if (std::memcmp(g_base + saved.address, saved.bytes.data(), REACH)) std::memcpy(g_base + saved.address, saved.bytes.data(), REACH); });
     // last: a garbage pointer may have led to one of these, and what it led to was just put back
     for (BigArgument& big : bigArguments) if (big.address) std::memcpy(ptr(big.address), big.initial.data(), big.initial.size());
 }
@@ -539,7 +544,7 @@ bool answer(PPCContext& ctx, uint32_t address) {
         default: ctx.r3.u64 = m.object; break;
     }
     if (!facts().keepsNumber.count(address)) ctx.f1.f64 = double(float((h >> 16) % 2000) / 100.0f - 10.0f);
-    if (getenv("MCX_HARNESS_TRACE")) log("harness: mock #%zu addr=%08X r3 now=%llX  (in r3=%llX r4=%llX) mem[r3+1528]=%08X mem[r3+248]=%08X", m.calls.size(), address, (unsigned long long)ctx.r3.u64, (unsigned long long)c.r[0], (unsigned long long)c.r[1], load32(c.r[0] + 1528), load32(c.r[0] + 248));
+    if (getenv("MCX_HARNESS_TRACE")) log("harness: mock #%zu addr=%08X r3 now=%llX f1 now=%g  (in r3=%llX r4=%llX) mem[r3+1528]=%08X mem[r3+248]=%08X", m.calls.size(), address, (unsigned long long)ctx.r3.u64, ctx.f1.f64, (unsigned long long)c.r[0], (unsigned long long)c.r[1], load32(c.r[0] + 1528), load32(c.r[0] + 248));
     m.calls.push_back(c);
     return true;
 }
@@ -665,7 +670,8 @@ int runAll() {
     separatePhysicalMemory();
     openBeyondEnd();
     protectFunctionTable();
-    constexpr int hangMilliseconds = 2000;     // a run that reports nothing for this long hangs
+    const char* patience = getenv("MCX_HARNESS_HANG");
+    const int hangMilliseconds = patience && *patience ? std::atoi(patience) : 2000;     // a run that reports nothing for this long hangs
     int tested = 0, clean = 0, different = 0, untestable = 0, totalRuns = 0;
     struct Stats { int same = 0, diff = 0, fault = 0; std::string first, faulted; };
     // Whether the game's code, with real callees, gets through the same start a second time (in a copy of the process).

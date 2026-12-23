@@ -72,8 +72,28 @@ def slot_numbers():
     return out
 
 
+def required(machine, counter, address):
+    """how many arguments a function reads at least: each has a place, whether it comes in a register for whole numbers, one for floating point, or on the stack"""
+    takes = machine.takes.get(address, ())
+    return max(len(takes), max((int(r[1:]) - 2 for r in takes if r[0] == 'r'), default=0), counter.stack_count(address))
+
+
+def own_slot(text, i):
+    """the slot of the virtual call whose arguments start at i, not that of a call among them"""
+    depth, start = 0, None
+    while i < len(text):
+        c = text[i]
+        if c in '([{': depth += 1
+        elif c in ')]}': depth -= 1
+        if depth < 0: return None
+        if depth == 0:
+            m = re.compile(r'(?<![\w:])(?:\w+::)*slot::(\w+)::(\w+)\s*[,)]').match(text, i)
+            if m: return m
+        i += 1
+
+
 def virtual_calls(machine):
-    """virtual calls that leave out arguments the methods read from the stack"""
+    """virtual calls that leave out arguments some version of the method reads"""
     from write_blocks import Known
     from translate import IMPORTS, Translator
     known, numbers, found, needed = Known(machine), slot_numbers(), 0, {}
@@ -81,10 +101,10 @@ def virtual_calls(machine):
     for path in sorted(glob.glob(os.path.join(GAME, 'src', '**', '*.cpp'), recursive=True)):
         text = open(path).read()
         for m in re.finditer(r'\bvcall(ResultFirst)?<[^()]*?>\(', text):
-            name = re.search(r'slot::(\w+)::(\w+)', text[m.end():m.end() + 300])
+            name = own_slot(text, m.end())
             if not name or f'{name[1]}::{name[2]}' not in numbers: continue
             key = name[1], numbers[f'{name[1]}::{name[2]}']
-            if key not in needed: needed[key] = max((counter.stack_count(v) for v in known.implementations(*key) if v in machine.takes and v not in IMPORTS), default=0)
+            if key not in needed: needed[key] = max((required(machine, counter, v) for v in known.implementations(*key) if v in machine.takes and v not in IMPORTS), default=0)
             got = arguments(text, m.end() - 1) - 1
             if got < needed[key]:
                 found += 1
@@ -93,7 +113,10 @@ def virtual_calls(machine):
 
 
 def main():
+    from translate import IMPORTS, Translator
+    from write_blocks import Known
     machine, known, found, text_at = Machine(), addresses(), 0, texts()
+    counter = Translator(machine, Known(machine))
     folders = sys.argv[1:] or ['']
     for path in sorted(p for f in folders for p in glob.glob(os.path.join(GAME, 'src', f, '**', '*.cpp'), recursive=True)):
         text = open(path).read()
@@ -113,7 +136,7 @@ def main():
                         found += 1
                         print(f'{os.path.relpath(path, GAME)}:{text.count(chr(10), 0, call.start()) + 1}: {m[2]} ({address:08X}) prints {wanted} values, given {got - (first - 3)}')
                     continue
-                if got < len(takes):
+                if got < required(machine, counter, address):
                     found += 1
                     print(f'{os.path.relpath(path, GAME)}:{text.count(chr(10), 0, call.start()) + 1}: {m[2]} ({address:08X}) takes {" ".join(sorted(takes, key=lambda r: (r[0] == "f", int(r[1:]))))}, given {got}')
     if not sys.argv[1:]: found += virtual_calls(machine)

@@ -275,24 +275,34 @@ class Machine:
 
     def outside(self, functions, callers):
         """what the console's own functions take: their code is not in the game, but whoever calls one sets registers for it that nothing else reads"""
+        def settings(a):
+            """for every call in a function, which places set the argument registers that arrive there, and which of those settings are read by the function itself"""
+            f, before, read, calls = functions[a], {}, set(), []
+            before[a], waiting = frozenset((r, None) for r in ARGUMENTS), [a]                     # None: as the function was given it
+            while waiting:
+                label = waiting.pop()
+                now, carrier = set(before[label]), None
+                for n, i in enumerate(f.blocks[label].code):
+                    read |= {s for s in now if s[0] in i.reads}
+                    if 'ca' in i.reads and carrier: read |= {s for s in now if s[0] == carrier}           # that difference was only made for its carry
+                    if 'ca' in i.writes: carrier = i.args[0] if i.op.rstrip('.') in ('subfic', 'subfc', 'addic', 'addc') and 'ca' not in i.reads else None
+                    elif carrier in i.writes: carrier = None
+                    if i.op in ('bl', 'b') and i.target not in f.blocks: calls.append((i.target, frozenset(now)))
+                    if i.op == 'bl' and not save_helper(i.target or 0) or i.op == 'bctrl': now = set()
+                    else: now = {s for s in now if s[0] not in i.writes} | {(r, (label, n)) for r in i.writes if r in ARGUMENTS and r[0] == 'r'}
+                for n in f.blocks[label].next:
+                    if n in f.blocks and not (n in before and now <= before[n]): before[n] = before.get(n, frozenset()) | now; waiting.append(n)
+            return read, calls
+        known = {}
         def given(target, seen):
             found = set()
             for a in callers[target] & functions.keys():
-                f, kept, own = functions[a], {}, set()
-                todo = [(a, frozenset(), True)]
-                done = set()
-                while todo:
-                    label, unread, fresh = todo.pop()
-                    if (label, unread, fresh) in done or label not in f.blocks: continue
-                    done.add((label, unread, fresh)); unread, ended = set(unread), False
-                    for i in f.blocks[label].code:
-                        if i.op in ('bl', 'b') and i.target == target:
-                            found |= unread
-                            if fresh: own.add(frozenset(ARGUMENTS) - unread)
-                        if i.op == 'bl' and not save_helper(i.target or 0) or i.op == 'bctrl': unread, fresh = set(), False
-                        else: unread = unread - i.reads | {r for r in i.writes if r in ARGUMENTS and r[0] == 'r'}
-                    todo += [(n, frozenset(unread), fresh) for n in f.blocks[label].next if n != 'return' and not isinstance(n, tuple)]
-                if own and a not in seen: found |= given(a, seen | {a}) & set().union(*own)       # what the function was given and hands on
+                if a not in known: known[a] = settings(a)
+                read, calls = known[a]
+                arriving = set().union(*(s for t, s in calls if t == target))
+                found |= {r for r, where in arriving if where is not None and (r, where) not in read}
+                own = {r for r, where in arriving if where is None}
+                if own and a not in seen: found |= given(a, seen | {a}) & own       # what the function was given and hands on
             return found
         for t in [t for t in callers if t not in functions and t not in IMPORTS and not save_helper(t)]:
             last = max((int(r[1:]) for r in given(t, {t})), default=2)
