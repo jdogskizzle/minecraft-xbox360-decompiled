@@ -289,6 +289,7 @@ STAND = {'SharedPtr*': 'SharedPtr', 'BlockPos*': 'BlockPlace', 'WideString*': 'W
 
 
 SHARE = 0x824F2308                      # shared pointer from an object and its count
+INSERT_RANGE = 0x82494E28               # into a vector: the list from one address up to another
 HOME = 0x60                             # above a function's frame its caller left room for eight arguments
 
 
@@ -330,6 +331,9 @@ class Frame:
         back = walked_back(lines)
         lowest = min(escaped, default=0)
         escaped = {o + back[o] if back.get(o) else o for o in escaped if o not in back or back[o] or o == lowest}
+        calls = [s.call for s in every(statements) if isinstance(s, Eval)] + [x[1] for s in every(statements) for e in expressions(s) for x in deep(e) if x[0] == 'call']
+        ends = {c.args[3][1] for c in calls if c.kind == 'direct' and c.target == INSERT_RANGE and len(c.args) > 3 and c.args[2][0] == c.args[3][0] == 'sp'}
+        escaped = {o for o in escaped if o not in ends}          # where a list ends is not something else that begins
         starts = sorted({o for o in escaped if any(o <= u for u in used)})
         starts = [o for i, o in enumerate(starts) if any(o <= u < (starts[i + 1] if i + 1 < len(starts) else 1 << 30) for u in used)]
         if used and starts and starts[0] - 8 <= min(used) < starts[0]: self.before = starts[0]          # an address just before a list, to step through it from
