@@ -16,7 +16,7 @@ CACHE = os.path.join(WORK, 'trace', 'machine.pickle')
 SOURCES = os.path.join(WORK, 'recomp', 'ppc', 'ppc_recomp.*.cpp')
 ARGUMENTS = [f'r{n}' for n in range(3, 11)] + [f'f{n}' for n in range(1, 14)]
 VOLATILE = {'r0'} | {f'r{n}' for n in range(3, 13)} | {f'f{n}' for n in range(0, 14)} | {'ctr', 'ca'} | {f'cr{n}' for n in (0, 1, 5, 6, 7)}
-STORES = {'stw', 'stb', 'sth', 'std', 'stfs', 'stfd', 'stwx', 'stbx', 'sthx', 'stfsx', 'stfdx', 'stfiwx', 'stdx', 'stwu', 'stbu', 'sthu', 'stdu', 'stfsu', 'stfdu', 'stwux'}
+STORES = {'stw', 'stb', 'sth', 'std', 'stfs', 'stfd', 'stwx', 'stbx', 'sthx', 'stfsx', 'stfdx', 'stfiwx', 'stdx', 'stwu', 'stbu', 'sthu', 'stdu', 'stfsu', 'stfdu', 'stwux', 'stbux', 'sthux', 'stfsux', 'stfdux'}
 CONDITIONS = {'beq', 'bne', 'blt', 'bge', 'bgt', 'ble'}
 
 
@@ -48,24 +48,26 @@ class Instruction:
         op, args = self.op, self.args
         regs = [r for a in args for r in re.findall(r'\b(?:r\d+|f\d+|cr\d)\b', a)]
         if op in STORES:
-            return set(regs), ({args[1]} if op == 'stwux' else {self.memory(args[-1])[1]} if op.endswith('u') else set())          # with u: the address becomes the new base
+            return set(regs), ({args[1]} if op.endswith('ux') else {self.memory(args[-1])[1]} if op.endswith('u') else set())          # with u: the address becomes the new base
         if op.startswith(('cmp', 'fcmp')):
             field = args[0] if args[0].startswith('cr') else 'cr0'
             return {r for r in regs if not r.startswith('cr')}, {field}
         if op in CONDITIONS or op.rstrip('lr') in CONDITIONS and op.endswith('lr'):
             return {next((r for r in regs if r.startswith('cr')), 'cr0')}, set()
         if op == 'mtctr': return set(regs), {'ctr'}
-        if op in ('mtlr', 'mflr', 'b', 'bl', 'blr', 'nop', 'twllei', 'twlgei', 'dcbt', 'lwsync', 'sync', '.long'): return set(regs) if op == 'mtlr' else set(), {'r12'} if op == 'mflr' else set()
+        if op in ('mtlr', 'mflr', 'b', 'bl', 'blr', 'nop', 'twllei', 'twlgei', 'tdllei', 'tdlgei', 'twi', 'dcbt', 'lwsync', 'sync', '.long'): return set(regs) if op == 'mtlr' else set(), {'r12'} if op == 'mflr' else set()
         if op in ('bctr', 'bctrl'): return {'ctr'}, set()
         if op in ('bdnz', 'bdz'): return {'ctr'}, {'ctr'}
         if op in ('bdzf', 'bdnzf'): return {'ctr', 'cr0', 'cr6'}, {'ctr'}
         if not regs: return set(), set()
         reads, writes = {r for r in regs[1:] if not r.startswith('cr')}, {regs[0]}
         if op in ('rlwimi', 'rldimi'): reads.add(regs[0])
-        if op in ('adde', 'subfe', 'addze', 'subfze', 'addme'): reads.add('ca')
-        if op.rstrip('.') in ('subfic', 'addic', 'subfc', 'addc', 'adde', 'subfe', 'addze', 'srawi', 'sradi', 'sraw'): writes.add('ca')
+        if op in ('adde', 'subfe', 'addze', 'subfze', 'addme', 'subfme'): reads.add('ca')
+        if op.rstrip('.') in ('subfic', 'addic', 'subfc', 'addc', 'adde', 'subfe', 'addze', 'subfze', 'srawi', 'sradi', 'sraw'): writes.add('ca')
         if op.endswith('.'): writes.add('cr0')
+        if op.startswith('atomic'): return {r for r in regs[1:]}, {regs[0]}
         if op.endswith('u') and op.startswith('l'): writes.add(self.memory(args[-1])[1])
+        if op.endswith('ux') and op.startswith('l'): writes.add(args[1])
         if op == 'fsel': pass
         return reads, writes
 
@@ -117,8 +119,12 @@ class Function:
         return bool(block.code) and (block.code[-1].op in ('b', 'blr', 'bctr') or bool(block.next))
 
 
-IMPORTS = {0x82C0AA5C: ('r3', 'r3')}            # functions of the console's kernel: what they take and give (KeTlsGetValue)
-NUMBERS_ONLY = {0x82B908A8, 0x82458350, 0x823BA658}      # pow, Mth::cos and Mth::round: they take no object, though their code looks at r3
+# functions of the console's kernel: name, what they take and what they give
+IMPORTS = {0x82C0AA5C: ('KeTlsGetValue', 1, True), 0x82C0AA3C: ('KeTlsSetValue', 2, True), 0x82C0AA4C: ('KeTlsAlloc', 0, True), 0x82C0AA6C: ('RtlLeaveCriticalSection', 1, False),
+           0x82C0AA7C: ('RtlEnterCriticalSection', 1, False), 0x82C0AA8C: ('RtlInitializeCriticalSection', 1, False), 0x82C0AA9C: ('RtlInitializeCriticalSectionAndSpinCount', 2, True),
+           0x82C0AAAC: ('RtlTryEnterCriticalSection', 1, True), 0x82C0B29C: ('KeGetCurrentProcessType', 0, True), 0x82C0B30C: ('KeSetEvent', 3, True), 0x82C0B3AC: ('ObDereferenceObject', 1, False),
+           0x82C0B42C: ('RtlInitAnsiString', 2, False), 0x82C0B4AC: ('NtClose', 1, True), 0x82C0B53C: ('KeQuerySystemTime', 1, False), 0x82C0B2FC: ('KeQueryPerformanceFrequency', 0, True)}
+NUMBERS_ONLY = {0x82B908A8, 0x82458350, 0x824582E8, 0x823BA658}      # pow, Mth::cos, Mth::sin and Mth::round: they take no object, though their code looks at r3
 
 
 class Machine:
@@ -133,8 +139,10 @@ class Machine:
             self.takes, self.gives, self.passed, self.clobbers = {}, {}, {}, {}
             self.solve()
             pickle.dump((self.lines, self.takes, self.gives, self.passed, self.clobbers), open(CACHE, 'wb'))
-        for a, (takes, gives) in IMPORTS.items(): self.takes[a], self.gives[a] = frozenset({takes}), frozenset({gives})
-        for a in NUMBERS_ONLY: self.takes[a] = frozenset(r for r in self.takes.get(a, ()) if r[0] == 'f')
+        for a, (_, count, gives) in IMPORTS.items(): self.takes[a], self.gives[a] = frozenset(f'r{3 + i}' for i in range(count)), frozenset({'r3'} if gives else ())
+        for a in NUMBERS_ONLY:
+            self.takes[a] = frozenset(r for r in self.takes.get(a, ()) if r[0] == 'f')
+            if 'f1' in self.gives.get(a, ()): self.gives[a] = frozenset({'f1'})
         self.made = {}
 
     def read(self):
@@ -162,7 +170,32 @@ class Machine:
                 if text.startswith('// ') and not text.startswith('// ERROR'): out[current].append(text[3:].strip())
                 elif re.match(r'loc_(\w+):', text): out[current].append('L ' + text[4:-1])
                 elif line.startswith('}'): current = None
+        for lines in out.values(): self.atomic(lines)
         return out
+
+    def atomic(self, lines):
+        """a loop that changes a word in one step with no interrupts in between, written as one instruction"""
+        i = 0
+        while i < len(lines):
+            if not lines[i].startswith('mfmsr') or not lines[i - 1].startswith('L '): i += 1; continue
+            end = next((j for j in range(i, min(i + 12, len(lines))) if lines[j] == f'bne 0x{lines[i - 1][2:].lower()}'), None)
+            body = [l.split(' ', 1) for l in lines[i:end] if not l.startswith(('mfmsr', 'mtmsr'))] if end else []
+            if len(body) in (2, 3) and body[0][0] == 'lwarx' and body[-1][0] == 'stwcx.':
+                old, _, address = body[0][1].split(',')
+                kept = body[-1][1].split(',')[0]
+                if len(body) == 2: made = [f'atomicswap {old},{address},{kept}']
+                elif body[1][0] == 'addi' and body[1][1].split(',')[1] == old:
+                    made = [f'atomicadd {kept},{address},{body[1][1].split(",")[2]}'] + ([f'addi {old},{kept},{-int(body[1][1].split(",")[2])}'] if kept != old else [])
+                elif body[1][0] == 'add' and old in body[1][1].split(',')[1:]:
+                    other = [r for r in body[1][1].split(',')[1:] if r != old]
+                    made = [f'atomicaddx {kept},{address},{other[0]}', f'subf {old},{other[0]},{kept}'] if other and kept != old else None
+                else: made = None
+                if made: lines[i:end + 1] = made
+            elif len(body) == 4 and body[0][0] == 'lwarx' and body[1][0] == 'cmpw' and body[2][0] == 'bne' and body[3][0] == 'stwcx.':
+                old, _, address = body[0][1].split(',')
+                field, x, y = body[1][1].split(',')
+                if x == old: lines[i:end + 1] = [f'atomiccompare {old},{address},{y},{body[3][1].split(",")[0]}', f'cmpw {field},{old},{y}', f'bne {body[2][1]}']
+            i += 1
 
     def function(self, address):
         if address not in self.made: self.made[address] = Function(address, self.lines[address])
@@ -178,6 +211,7 @@ class Machine:
                 for i in b.code:
                     if i.op in ('bl', 'b') and i.target and i.target != a: callers[i.target].add(a)
         self.spoil(functions, callers)
+        self.last = self.endless(functions)
         self.disprove(functions)
         self.settle(functions, callers, functions)
         # An argument that is only handed on to a virtual method is read by nothing here; that it is one shows in the callers, who
@@ -195,6 +229,15 @@ class Machine:
                     else: unread |= {r for r in i.writes if r in ARGUMENTS and r != 'r3'}
         self.passed = {a: frozenset(r) for a, r in more.items() if r}
         self.settle(functions, callers, self.passed)
+        # a function that gives a floating point number and never touches r3 does not take or give an object: what its callers find there is left over
+        more = True
+        while more:
+            more = False
+            for a, f in functions.items():
+                if self.gives[a] == {'r3', 'f1'} and 'r3' not in self.clobbers[a]: self.gives[a] = frozenset({'f1'})
+                if self.gives[a] == {'f1'} and 'r3' in self.takes[a]:
+                    takes = self.liveness(f)[0]
+                    if 'r3' not in takes: self.takes[a] = takes; more = True
 
     def spoil(self, functions, callers):
         """which of the registers a call may change each function really changes (the compiler looked, and keeps values in the others)"""
@@ -213,6 +256,31 @@ class Machine:
             for c in callers[a]:
                 if c in functions and not self.clobbers[a] <= self.clobbers[c]: self.clobbers[c] |= self.clobbers[a]; waiting.append(c)
 
+    def endless(self, functions):
+        """the functions that never come back: they throw, or call one that does, on every way through"""
+        def comes_back(f):
+            seen, todo = set(), [f.address]
+            while todo:
+                label = todo.pop()
+                if label in seen or label not in f.blocks: continue
+                seen.add(label)
+                for i in f.blocks[label].code:
+                    if i.op == 'bl' and i.target in found: break
+                    if i.op in ('bctr', 'blr') or i.op.endswith('lr') and i.op not in ('mtlr', 'mflr'): return True
+                    if i.op == 'b' and i.target not in f.blocks: 
+                        if i.target not in found: return True
+                        break
+                else:
+                    for n in f.blocks[label].next:
+                        if n == 'return' or isinstance(n, tuple): return True
+                        todo.append(n)
+            return False
+        found, before = set(), None
+        while before != len(found):
+            before = len(found)
+            found |= {a for a, f in functions.items() if a not in found and not comes_back(f)}
+        return found
+
     def disprove(self, functions):
         """a register that some caller does not care to set is no argument, however the function's code looks"""
         self.never = collections.defaultdict(set)
@@ -224,16 +292,17 @@ class Machine:
             unset, todo = {a: frozenset(self.never[a])}, [a]
             while todo:
                 label = todo.pop()
-                now, b = set(unset[label]), f.blocks[label]
+                now, b, ends = set(unset[label]), f.blocks[label], False
                 for i in b.code:
                     if i.op in ('bl', 'b') and i.target in functions and i.target not in f.blocks and not save_helper(i.target):
                         if not now <= self.never[i.target]:
                             self.never[i.target] |= now
                             if i.target not in queued: waiting.append(i.target); queued.add(i.target)
+                    if i.op == 'bl' and i.target in self.last: ends = True; break
                     if i.op == 'bl' and not save_helper(i.target or 0): now |= self.changed(i.target) & candidates - {'f1'}
                     elif i.op == 'bctrl': now |= candidates - {'f1'}
                     else: now -= i.writes
-                for n in b.next:
+                for n in b.next if not ends else ():
                     if n in f.blocks and (n not in unset or not now <= unset[n]): unset[n] = frozenset(now | unset.get(n, frozenset())); todo.append(n)
 
     def changed(self, target): return self.clobbers.get(target, VOLATILE)

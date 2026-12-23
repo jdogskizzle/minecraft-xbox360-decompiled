@@ -2739,3 +2739,49 @@ WaterDropParticle::Provider	0	createParticle	read from the code (high confidence
 
 AttributeInstance	3	setBaseValue	called with 10.0 and 0.2 for a cow's health and speed (medium confidence)
 Entity	200	getEyeHeight		How high above its feet an entity sees from (Java getEyeHeight). A mob that has a baby form uses its own height when it is a baby.
+Container	0	destructor	the order of the interface in Java Edition, and what the methods return
+Container	1	getContainerSize	the order of the interface in Java Edition, and what the methods return
+Container	2	isEmpty	the order of the interface in Java Edition, and what the methods return
+Container	3	getItem	the order of the interface in Java Edition, and what the methods return
+Container	13	getData	the order of the interface in Java Edition, and what the methods return
+Container	14	setData	the order of the interface in Java Edition, and what the methods return
+Container	15	getDataCount	the order of the interface in Java Edition, and what the methods return
+Nameable	0	getName	the order of the interface in Java Edition, and what the methods return
+Nameable	2	hasCustomName	the order of the interface in Java Edition, and what the methods return
+Nameable	3	getDisplayName	the order of the interface in Java Edition, and what the methods return
+Hopper	0	getLevel	the order of the interface in Java Edition, and what the methods return
+Hopper	1	getLevelX	the order of the interface in Java Edition, and what the methods return
+Hopper	2	getLevelY	the order of the interface in Java Edition, and what the methods return
+Hopper	3	getLevelZ	the order of the interface in Java Edition, and what the methods return
+DataInput	4	readBoolean	from what the method of the data streams does
+DataInput	5	readByte	from what the method of the data streams does
+DataInput	6	readUnsignedByte	from what the method of the data streams does
+DataInput	7	readFully	from what the method of the data streams does
+DataInput	8	readFullyAgain	from what the method of the data streams does
+DataInput	9	readDouble	from what the method of the data streams does
+DataInput	10	readFloat	from what the method of the data streams does
+DataInput	11	readInt	from what the method of the data streams does
+DataInput	12	readLong	from what the method of the data streams does
+DataInput	13	readShort	from what the method of the data streams does
+DataInput	14	readUnsignedShort	from what the method of the data streams does
+DataInput	15	readUTF	from what the method of the data streams does
+DataInput	16	readPlayerId	from what the method of the data streams does
+DataInput	17	skipBytes	from what the method of the data streams does
+DataInput	1	readRange	from what the method of the data streams does
+DataInput	2	readBuffer	from what the method of the data streams does
+DataInput	3	read	from what the method of the data streams does
+DataOutput	1	writeRange	from what the method of the data streams does
+DataOutput	2	writeBuffer	from what the method of the data streams does
+DataOutput	3	write	from what the method of the data streams does
+DataOutput	4	writeFully	from what the method of the data streams does
+DataOutput	5	writeByte	from what the method of the data streams does
+DataOutput	6	writeDouble	from what the method of the data streams does
+DataOutput	7	writeFloat	from what the method of the data streams does
+DataOutput	8	writeInt	from what the method of the data streams does
+DataOutput	9	writeLong	from what the method of the data streams does
+DataOutput	10	writeShort	from what the method of the data streams does
+DataOutput	11	writeBoolean	from what the method of the data streams does
+DataOutput	12	writeChar	from what the method of the data streams does
+DataOutput	13	writeChars	from what the method of the data streams does
+DataOutput	14	writeUTF	from what the method of the data streams does
+DataOutput	15	writePlayerId	from what the method of the data streams does

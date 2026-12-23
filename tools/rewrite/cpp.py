@@ -200,6 +200,12 @@ class Tidier:
 PRECEDENCE = {'*': 5, '/': 5, '%': 5, '+': 6, '-': 6, '<<': 7, '>>': 7, '<': 9, '<=': 9, '>': 9, '>=': 9, '==': 10, '!=': 10, '&': 11, '^': 12, '|': 13, '&&': 14, '||': 15, '?': 16}
 
 
+def as_float(text):
+    import struct
+    try: return struct.unpack('>f', struct.pack('>f', float(text)))[0]
+    except OverflowError: return None
+
+
 class Writer:
     def __init__(self, names): self.names = names
 
@@ -229,7 +235,7 @@ class Writer:
         while e[0] == 'u8': e = e[1]
         if e[0] == 'c' and e[1] & 0xFF not in (0, 1): raise Unsupported(f'returns {e[1]}, but its signature says bool')
         if e[0] == 'c': return C(1 if e[1] & 0xFF else 0)
-        if e[0] == 'call': e[1].boolean = True
+        if e[0] == 'call' and not e[1].numeric: e[1].boolean = True
         if e[0] == 'sel': return select(e[1], self.truth(e[2]), self.truth(e[3]))
         return e
 
@@ -271,7 +277,7 @@ class Writer:
         if k == 'var': return e[1].floating
         if k == 'ld': return e[1] in ('f32', 'f64')
         if k == 'sel': return self.floating(e[2])
-        return k in ('fc', 'fop', 'i2d', 'single', 'fneg', 'fabs', 'fma', 'fsqrt')
+        return k in ('fc', 'fop', 'i2d', 'single', 'fneg', 'fabs', 'fma', 'fsqrt', 'bitsf', 'bitsd')
 
     def block(self, statements, depth):
         pad, out = '    ' * depth, []
@@ -323,7 +329,7 @@ class Writer:
         if self.result == 'bool':
             while e[0] in ('u8',): e = e[1]
             if e[0] == 'c': return 'true' if e[1] & 0xFF else 'false'
-            if not boolean(e) and not (e[0] == 'call'): return f'uint8_t({self.text(e)}) != 0' if e[0] != 'arg' or self.parameters[e[1]][0] != 'bool' else self.text(e)
+            if not boolean(e): return f'uint8_t({self.text(e)}) != 0' if e[0] != 'arg' or self.parameters[e[1]][0] != 'bool' else self.text(e)
         return self.text(e)
 
     # ---- expressions
@@ -352,7 +358,8 @@ class Writer:
         if k == 'fc':
             v = e[1]
             if e[2] == 'f32':
-                short = next((f'{v:.{n}g}' for n in range(1, 10) if __import__('struct').unpack('>f', __import__('struct').pack('>f', float(f'{v:.{n}g}')))[0] == v), repr(v))
+                short = next((f'{v:.{n}g}' for n in range(1, 10) if as_float(f'{v:.{n}g}') == v), repr(v))
+                if v != v or v in (float('inf'), float('-inf')): return ('std::numeric_limits<float>::quiet_NaN()' if v != v else ('-' if v < 0 else '') + 'std::numeric_limits<float>::infinity()'), 0
                 t = short if any(c in short for c in '.en') else short + '.0'
                 return (t + 'f' if float(t) != v else t), 0
             return repr(v), 0
@@ -384,6 +391,16 @@ class Writer:
         if k in ('s64', 'u64'): return (f'int64_t({integer(e[1])})' if k == 's64' else f'uint64_t({self.text(e[1])})'), 0
         if k == 'seeds': return f'nextSeed({self.text(e[1])})', 0
         if k == 'slot': return self.names.slot(e[1], e[2]), 0
+        if k == 'c64':
+            n = signed(e[1], 64)
+            return (str(n) if abs(n) < 1 << 31 else f'0x{e[1]:X}'), 0
+        if k == 'op64': return self.long(e)
+        if k == 'd2l': return f'truncatedLong({self.text(e[1])})', 0
+        if k == 'bits64': return f'std::bit_cast<uint64_t>({self.text(e[1])})', 0
+        if k == 'bitsd': return f'std::bit_cast<double>(uint64_t({self.text(e[1])}))', 0
+        if k == 'bitsf': return f'double(std::bit_cast<float>(uint32_t({self.text(e[1])})))', 0
+        if k == 'bitsi': return f'std::bit_cast<uint32_t>(float({self.text(e[1])}))', 0
+        if k == 'mulhighu': return f'uint32_t(uint64_t({self.text(e[1])}) * {self.text(e[2], 4)} >> 32)', 0
         if k == 'sub64': return f'{self.text(e[1], 6)} - {self.text(e[2], 5)}', 6
         if k == 'low32': return f'uint32_t({self.text(e[1])})', 0
         draws = two_draws(e)
@@ -397,7 +414,7 @@ class Writer:
             if is_c(b, 0) and op in ('==', '!=') and a[0] == 'arg' and self.parameters.get(a[1], ('',))[0].endswith('*'): return ('' if op == '!=' else '!') + self.parameters[a[1]][1], 3 if op == '==' else 0
             if is_c(b, 0) and op in ('==', '!=') and kind != 'f' and (a[0] in ('call', 'ld', 'arg', 'var', 'u8', 'sp')): return (('' if op == '!=' else '!') + self.text(a, 3)), 3 if op == '==' else 0
             if kind == 's' and b[0] == 'c' and 0x82000000 <= b[1] < 0x83000000: kind = 'u'          # an address in the game's image
-            if kind == 's' and wide(a) and op not in ('==', '!='): return f'int64_t({self.text(a)}) {op} {integer(b)}', PRECEDENCE[op]
+            if kind == 's' and wide(a) and op not in ('==', '!='): return f'int64_t({self.text(a)}) {op} {integer(b) if not wide(b) else f"int64_t({self.text(b)})"}', PRECEDENCE[op]
             if b[0] == 'c' and b[1] and a[0] == 'call' and a[1].kind == 'get' and a[1].boolean:          # the byte itself is compared
                 a[1].boolean = False
             if kind == 's' and op not in ('==', '!='): return f'{integer(a)} {op} {integer(b)}', PRECEDENCE[op]
@@ -426,6 +443,25 @@ class Writer:
             t = f'{self.text(a, 5)} * {self.text(b, 4)} {"-" if "sub" in op else "+"} {self.text(c, 5)}'       # one step for the processor, and for the compiler
             return (f'-({t})', 3) if op.startswith('fn') else (t, 6)
         raise Unsupported(f'cannot write {k}')
+
+    def long(self, e):
+        """arithmetic on numbers of 64 bits; a shorter operand is made as long first"""
+        op, x, y = e[1:]
+        def operand(v, level, sign=False):
+            if v[0] == 'c': v = ('c64', signed(v[1]) & (1 << 64) - 1)
+            if v[0] == 'c64': return self.text(v, level)
+            if sign: return f'int64_t({self.text(v[1] if v[0] == "s64" else v)})' if v[0] != 's64' else self.text(v)
+            if wide(v) or v[0] in ('s64', 'u64'): return self.text(v, level)
+            return f'uint64_t({self.text(v)})'
+        if op == '~': return f'~{operand(x, 3)}', 3
+        if op == 'mulhigh': return f'highProduct({operand(x, 20)}, {operand(y, 20)})', 0
+        if op in '/%': return f'uint64_t({operand(x, 5, True)} {op} {operand(y, 4, y[0] not in ("c", "c64"))})', 0
+        if op in ('>>', '>>u'):
+            by = str(y[1]) if y[0] == 'c' else f'({self.text(y)} & 63)'
+            return (f'uint64_t({operand(x, 7, True)} >> {by})', 0) if op == '>>' else (f'{operand(x, 7)} >> {by}', 7)
+        if op == '<<': return f'{operand(x, 7)} << ' + (str(y[1]) if y[0] == 'c' else f'({self.text(y)} & 63)'), 7
+        level = PRECEDENCE[op]
+        return f'{operand(x, level)} {op} {operand(y, level - 1)}', level
 
     def mixed(self, e):
         text, level = self.expression(e)

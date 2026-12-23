@@ -18,7 +18,7 @@ from block_methods import BONEMEAL, NEW_BLOCK_ENTITY, helpers, split, table
 from block_methods import method as signature
 from cpp import bodies, BYTES, KEYWORDS, WIDTH, Tidier, Writer, deep, every, expressions
 from decomp import ROOT, WORK, functions
-from machine import Machine
+from machine import IMPORTS, Machine
 from tidy_slots import load_table
 from translate import RELEASE, C, Call, Eval, If, Let, Return, Store, Translator, Types, Unsupported, add, boolean, is_c, signed, walk, wide
 import translate
@@ -52,7 +52,7 @@ class Known(Types):
             self.kind_of[int(re.search(r'valueType = 0x(\w+)', m[3])[1], 16)] = m[1]
             for which, a in re.findall(r'(getFrom|setOn) = 0x(\w+)', m[3]): self.accessors[int(a, 16)] = which, m[1]
         self.symbols, _ = asm.symbols()
-        self.functions = {int(a, 16): n for n, a, _ in functions()} | {a: n for a, n in self.symbols.items() if 0x821E0000 <= a < 0x82C10000}
+        self.functions = {a: n for a, (n, _, _) in IMPORTS.items()} | {int(a, 16): n for n, a, _ in functions()} | {a: n for a, n in self.symbols.items() if 0x821E0000 <= a < 0x82C10000}
         self.properties, self.property_names = {}, set()
         group = None
         for line in open(os.path.join(layout.HEADERS, 'common', 'BlockProperties.h')):
@@ -182,6 +182,73 @@ class Known(Types):
         else: return None
         return RESULTS.get(name)
 
+    def truthful(self, address, depth=0):
+        """does every way through a function give 0 or 1?"""
+        if address in TRUTHFUL: return TRUTHFUL[address]
+        if depth > 6 or address not in self.machine.lines: return False
+        TRUTHFUL[address] = False
+        known = self
+        class Plain(Types):
+            def certain(self, call): return call.kind == 'direct' and known.truthful(call.target, depth + 1)
+        def fine(v):
+            while v[0] in ('u8', 'var') and (v[0] == 'u8' or v[1].init): v = v[1] if v[0] == 'u8' else v[1].init
+            if v[0] == 'sel': return fine(v[2]) and fine(v[3])
+            if v[0] == 'call': return v[1].kind == 'direct' and v[1].result == 'r3' and known.truthful(v[1].target, depth + 1)
+            return boolean(v)
+        try:
+            values = [s.value for s in every(Translator(self.machine, Plain()).translate(address, 'r3')) if isinstance(s, Return)]
+            TRUTHFUL[address] = bool(values) and all(v is not None and fine(v) for v in values)
+        except (Unsupported, RecursionError, KeyError, IndexError): pass
+        return TRUTHFUL[address]
+
+    def long_function(self, address, depth=0):
+        """does a function give a number of 64 bits?"""
+        if address in LONG: return LONG[address]
+        LONG[address] = False
+        lines = self.machine.lines.get(address, ())
+        last = [l for l in lines if l.startswith('b 0x') and l[2:] != f'0x{address:08x}' and int(l[4:], 16) in self.machine.lines]
+        if depth > 4 or 'r3' not in self.machine.gives.get(address, ()) or not (last or any(l.startswith(('ld r3,', 'ldx r3', 'mulld r3', 'divd r3', 'rldi', 'add r3', 'subf r3', 'sradi r3', 'or r3', 'mr r3')) for l in lines)): return False
+        if not last and not any(re.match(r'(ld |ldx|mulld|divd|rldi|sradi|mulhd)', l) and not re.match(r'ld r(1[4-9]|2\d|3[01]),-?\d+\(r1\)', l) for l in lines): return False
+        known = self
+        class Plain(Types):
+            def long(self, call): return call.kind == 'direct' and known.long_function(call.target, depth + 1)
+        try:
+            values = [s.value for s in every(Translator(self.machine, Plain()).translate(address, 'r3')) if isinstance(s, Return)]
+            real = [v for v in values if v is not None and v[0] != 'c']
+            LONG[address] = bool(real) and all(wide(v) for v in real)
+        except (Unsupported, RecursionError, KeyError, IndexError): pass
+        return LONG[address]
+
+    def long(self, call):
+        if call.kind == 'direct': return self.long_function(call.target)
+        if not call.owner or call.owner not in self.vtable: return False
+        if (call.owner, call.slot) not in ALL_LONG:
+            line = self.chain if hasattr(self, 'chain') else self.up
+            versions = {self.word(self.vtable[c] + 4 * call.slot) for c in self.vtable if self.count.get(c, 0) > call.slot and call.owner in line(c)}
+            ALL_LONG[call.owner, call.slot] = any(self.long_function(v) for v in versions)
+        return ALL_LONG[call.owner, call.slot]
+
+    def always_truthful(self, owner, slot):
+        """the same for all versions of a virtual method"""
+        if (owner, slot) not in ALL_TRUTHFUL:
+            line = self.chain if hasattr(self, 'chain') else self.up
+            versions = {self.word(self.vtable[c] + 4 * slot) for c in self.vtable if self.count.get(c, 0) > slot and owner in line(c)}
+            versions = {v for v in versions if v in self.machine.lines}
+            ALL_TRUTHFUL[owner, slot] = bool(versions) and all(self.truthful(v) for v in versions)
+        return ALL_TRUTHFUL[owner, slot]
+
+    def certain(self, call):
+        if call.kind == 'get': return call.target == 'Bool'
+        if call.kind == 'direct':
+            if self.accessors.get(call.target) == ('getFrom', 'Bool'): return True
+            name = self.functions.get(call.target, '').split('::')[-1]
+            if self.truthful(call.target): return True
+        elif call.kind == 'virtual':
+            name = self.slot_name(call)[1]
+            if call.owner and self.always_truthful(call.owner, call.slot): return True
+        else: return False
+        return bool(re.match(r'(is|has|can|should|may|will|equals|contains|matches)([A-Z_]|$)', name))
+
     def slot_name(self, call):
         """(group, name) of a virtual method"""
         owner, slot = call.owner, call.slot
@@ -214,6 +281,7 @@ SHAPES = {'SharedPtr': (8, {0: ('object', 'u32'), 4: ('refcount', 'u32')}),
 STAND = {'SharedPtr*': 'SharedPtr', 'BlockPos*': 'BlockPlace', 'WideString*': 'WideString', 'AABB*': 'Bounds'}
 
 
+SHARE = 0x824F2308                      # shared pointer from an object and its count
 HOME = 0x60                             # above a function's frame its caller left room for eight arguments
 
 
@@ -240,7 +308,8 @@ class Frame:
             calls = [s.call] if isinstance(s, Eval) else []
             calls += [x[1] for e in expressions(s) for x in deep(e) if x[0] == 'call' and x[1].inline]
             for c in calls:
-                if c.kind in ('text', 'free') and c.args[0][0] == 'sp': hint(c.args[0][1], 'WideString')
+                if c.kind in ('text', 'free', 'empty') and c.args[0][0] == 'sp': hint(c.args[0][1], 'WideString')
+                if c.kind == 'share': hint(c.args[0][1], 'SharedPtr')
                 if c.kind == 'step': hint(c.args[0][1], 'BlockPlace')
                 if c.kind == 'direct' and c.target == RELEASE and c.args[0][0] == 'ld' and c.args[0][2][0] == 'sp': hint(c.args[0][2][1] - 4, 'SharedPtr')
                 if c.kind in ('virtual', 'direct'):
@@ -259,7 +328,7 @@ class Frame:
             if r.kind:
                 fields = SHAPES[r.kind][1]
                 if any(k not in fields or v - {fields[k][1]} for k, v in inside.items() if v): r.kind = None
-            label = {'SharedPtr': 'shared', 'BlockPlace': 'place', 'WideString': 'text', 'Bounds': 'box', None: 'buffer'}[r.kind]
+            label = {'SharedPtr': 'shared', 'BlockPlace': 'place', 'WideString': 'string', 'Bounds': 'box', None: 'buffer'}[r.kind]
             r.name = writer.unique(label)
             r.size = SHAPES[r.kind][0] if r.kind else r.size
             self.declarations.append(f'OnStack<{r.kind}> {r.name};' if r.kind else f'OnStack<char[{r.size}]> {r.name};')
@@ -307,8 +376,63 @@ class Names:
             for b in bodies(s): self.idioms(b)
         i = 0
         while i < len(body):
-            if self.free_text(body, i) or self.neighbour(body, i): i = max(0, i - 1); continue
+            if self.free_text(body, i) or self.neighbour(body, i) or self.share(body, i) or self.last_release(body, i): i = max(0, i - 1); continue
             i += 1
+        for i in range(len(body) - 1, -1, -1): self.empty_text(body, i)
+        for s in body:
+            for b in bodies(s):
+                for i in range(len(b) - 1, -1, -1): self.empty_text(b, i)
+
+    def share(self, body, i):
+        """a new shared pointer to what another holds: two empty words, then the game's own function that fills them"""
+        s = body[i]
+        if not isinstance(s, Eval) or s.call.kind != 'direct' or s.call.target != SHARE or len(s.call.args) != 4 or s.call.args[3] != C(0) or s.call.args[0][0] != 'sp': return False
+        place, found = s.call.args[0], {}
+        for k in range(i - 1, -1, -1):
+            x = body[k]
+            if isinstance(x, Store) and x.address in (place, add(place, C(4))) and x.address not in found:
+                if x.size != 'u32' or x.value != C(0): return False
+                found[x.address] = k
+                if len(found) == 2: break
+                continue
+            inside = [y for e in expressions(x) for y in deep(e)]
+            if not isinstance(x, (Let, Store)) or any(y[0] == 'call' or y in (place, add(place, C(4))) for y in inside): return False
+            if isinstance(x, Store) and x.address[0] != 'sp': return False
+        if len(found) != 2: return False
+        s.call.kind, s.call.args = 'share', s.call.args[:3]
+        for k in sorted(found.values(), reverse=True): del body[k]
+        return True
+
+    def last_release(self, body, i):
+        """`if (!count) return x; release(count); return x;` gives the pointer back and returns either way"""
+        s = body[i]
+        if not isinstance(s, If) or s.other or len(s.then) != 1 or not isinstance(s.then[0], Return) or s.condition[0] != 'cmp' or s.condition[1] != '==' or not is_c(s.condition[4], 0): return False
+        rest, kept, count = body[i + 1:], None, s.condition[3]
+        while rest and isinstance(rest[0], Let) and rest[0].value is not None:
+            if rest[0].value == s.condition[3]: count = ('var', rest[0].var)
+            elif kept is None: kept = rest[0]
+            else: return False
+            rest = rest[1:]
+        if len(rest) == 1 and s.then[0].value is None: rest = rest + [Return(None)]
+        if len(rest) != 2 or not isinstance(rest[0], Eval) or not isinstance(rest[1], Return): return False
+        c, value = rest[0].call, rest[1].value
+        if c.kind != 'direct' or c.target != RELEASE or c.args[0] not in (count, s.condition[3]) or count != s.condition[3] and value is not None and count in walk(value): return False
+        if kept: same = value == ('var', kept.var) and s.then[0].value == kept.value and not any(y[0] == 'call' for y in deep(kept.value))
+        else: same = value == s.then[0].value
+        if not same: return False
+        c.args = [s.condition[3]]
+        s.condition, s.then = ('cmp', '!=') + tuple(s.condition[2:]), [rest[0]]
+        body[i:] = ([kept] if kept else []) + [s, rest[1]]
+        return True
+
+    def empty_text(self, body, i):
+        """a std::wstring made without characters"""
+        three = body[i:i + 3]
+        if len(three) < 3 or not all(isinstance(s, Store) for s in three) or not (three[0].size == 'u32' and three[0].value == C(7)): return
+        base, offset = self.split(three[0].address)
+        text = add(base, C(offset - 20)) if base[0] != 'sp' else ('sp', base[1] - 20)
+        if {(s.address, s.size, s.value) for s in three[1:]} != {(add(text, C(16)), 'u32', C(0)), (text, 'u16', C(0))}: return
+        body[i:i + 3] = [Eval(Call('empty', None, [text]))]
 
     def free_text(self, body, i):
         """the end of a std::wstring: its characters are given back when they did not fit inside it"""
@@ -319,6 +443,9 @@ class Names:
             a = x.call.args[0]
             if a[0] == 'var' and a[1].init: a = a[1].init
             return a[2] if a[0] == 'ld' and a[1] == 'u32' else None
+        kept = [x for x in s.then if isinstance(x, Let)]
+        if s.condition[1] == '>=' and kept and len(kept) == len(s.then) - 1 and all(x.value is not None and all(y[0] != 'ld' or self.split(y[2])[0][0] in ('sp', 'arg', 'c') for y in walk(x.value)) for x in kept) and deletes(s.then[-1]):
+            body[i:i] = kept; del s.then[:-1]; return True          # what it keeps for later can be kept before it just as well
         if s.condition[1] == '>=' and len(s.then) == 1: text = deletes(s.then[0])
         elif s.condition[1] == '<' and len(s.then) == 1 and isinstance(s.then[0], Return) and rest and (len(rest) == 1 and s.then[0].value is None or len(rest) == 2 and isinstance(rest[1], Return) and rest[1].value == s.then[0].value): text = deletes(rest[0])
         else: return False
@@ -462,6 +589,8 @@ class Names:
         if call.kind == 'set': return 'changed'
         if call.kind == 'virtual': name = self.known.slot_name(call)[1]
         elif call.kind == 'direct': name = self.known.functions.get(call.target, 'result').split('::')[-1].split('<')[0]
+        elif call.kind == 'atomic': return 'count'
+        elif call.kind == 'pointer': return 'result'
         else: return 'text'
         if re.match(r'(slot\d|vfunc|FUN_|Function_|thunk)', name) or name.startswith('~'): return {'BlockState': 'state', 'Block': 'block'}.get(self.known.returned(call), 'result')
         name = {'get3DDataValue': 'dataValue', 'operator_new': 'memory', 'allocate': 'memory'}.get(name, name)
@@ -493,7 +622,16 @@ class Names:
 
     def call(self, call, writer):
         args = [self.operand(a, writer) for a in call.args]
+        if call.kind == 'atomic': return {'add': 'addAtomically', 'swap': 'swapAtomically', 'compare': 'replaceAtomically'}[call.target] + f'({", ".join(args)})'
+        if call.kind == 'pointer': return f'callAt<{self.returned(call) if self.is_used(call, writer) else "void"}>({", ".join(args)})'
         if call.kind == 'text': return f'nameText({", ".join(args)})'
+        if call.kind == 'empty': return f'emptyText({args[0]})'
+        if call.kind == 'share':
+            a, b = call.args[1:]
+            if a[0] == 'ld' == b[0] and a[1] == b[1] == 'u32' and b[2] == add(a[2], C(4)):
+                source = a[2]
+                if source[0] == 'arg' and writer.parameters.get(source[1], ('',))[0] == 'SharedPtr*': return f'shareInto({args[0]}, {writer.parameters[source[1]][1]})'
+            return f'shareInto({", ".join(args)})'
         if call.kind == 'free': return f'freeText({args[0]})'
         if call.kind == 'step': return f'{writer.regions.find(call.args[0][1])[0].name}->move({args[1]}, {args[2]}{"" if is_c(call.args[3], 1) else ", " + args[3]})'
         if call.kind == 'direct' and call.target in self.known.accessors:
@@ -542,6 +680,7 @@ class Names:
 METHOD_NAMES = {m[1] for m in METHODS.values()} | {m[2][1] for m in helpers().values()} | {'newBlockEntity', 'getSerializedName', 'toString'} | set(BONEMEAL)          # a class's own method would be called in place of a constant of that name
 PARAMETER_KINDS = {}                 # (address of a function, argument) -> the type of what it is given the address of
 FILE_FUNCTIONS, SLOTS_USED = {}, set()
+TRUTHFUL, ALL_TRUTHFUL, LONG, ALL_LONG = {}, {}, {}, {}
 AS_BOOL, AS_NUMBER = '\x01', '\x02'          # after a function's name until the file is written: how its result is used here
 
 
@@ -549,6 +688,7 @@ def results(constants, texts):
     """the constants of a file as (name, address, result type), and its methods; a function used both ways gets one constant for each"""
     out = []
     for n, (a, used) in constants.items():
+        if a is None: continue                                # one the file has already
         def shown(mark): return any(re.search(rf'\b{n}{mark}', t) for t in texts)
         kinds = [k for k, mark in (('bool', AS_BOOL), ('uint32_t', AS_NUMBER)) if k in used and shown(mark)] + sorted(used - {'void', 'bool', 'uint32_t'}) or ['void']
         both = 'bool' in kinds and 'uint32_t' in kinds
@@ -556,7 +696,7 @@ def results(constants, texts):
         if both: texts = [re.sub(rf'\b{n}{AS_NUMBER}', n + 'Value', t) for t in texts]
     return sorted(out, key=lambda x: (x[1], x[0])), [t.replace(AS_BOOL, '').replace(AS_NUMBER, '') for t in texts]
 
-RESERVED = {'twoDraws', 'isSet', 'isSetProperty', 'stateIs', 'member', 'setMember', 'wordAt', 'word', 'nameText', 'stateValue', 'stateWith', 'releaseReference', 'releaseIfHeld', 'valueOf', 'withValue', 'valueOfProperty', 'withValueProperty', 'pairOf', 'product', 'truncated', 'threadArea', 'floor', 'printf', 'memcpy', 'exit', 'abs'}
+RESERVED = {'shareInto', 'addAtomically', 'swapAtomically', 'replaceAtomically', 'callAt', 'highProduct', 'truncatedLong', 'emptyText', 'freeText', 'threadArea', 'nextSeed', 'addressOf', 'twoDraws', 'isSet', 'isSetProperty', 'stateIs', 'member', 'setMember', 'wordAt', 'word', 'nameText', 'stateValue', 'stateWith', 'releaseReference', 'releaseIfHeld', 'valueOf', 'withValue', 'valueOfProperty', 'withValueProperty', 'pairOf', 'product', 'truncated', 'threadArea', 'floor', 'printf', 'memcpy', 'exit', 'abs'}
 RENAMED = {'pow': 'power', 'cos': 'cosine', 'sin': 'sine', '_Ref_count': 'takeOwnership', 'wcslen': 'lengthOfText', 'operator_new[]': 'operator_new_array'}          # names that say little, or that the C library has too
 _fields = None
 
@@ -754,7 +894,7 @@ class Files:
         if cls not in self.index:
             base = None if cls == 'Block' or not self.known.is_block(cls) else self.known.up(cls)[1]
             path = os.path.join(layout.HEADERS, 'block', cls + '.h')
-            include = f'#include "{os.path.relpath(self.header(base), layout.HEADERS)}"' if base else '#include "common/BlockTypes.h"'
+            include = f'#include "{os.path.relpath(self.header(base), layout.HEADERS)}"' if base else '#include "common/GameTypes.h"'
             open(path, 'w').write(f'#pragma once\n{include}\n\nclass {cls}{f" : public {base}" if base else ""} {{\npublic:\n{"" if base or cls == "Block" else "    // test fixture: none\n"}}};\n')
             self.index[cls] = path
         return self.index[cls]
@@ -769,7 +909,7 @@ class Files:
         open(path, 'w').write(text[:m.end()] + lines + text[m.end():])
         source = layout.locate_source(cls) or os.path.join(layout.SRC, 'block', cls + '.cpp')
         body = open(source).read() if os.path.exists(source) else HEAD + f'#include "{os.path.relpath(path, layout.HEADERS)}"\n'
-        if '#include "common/BlockCode.h"' not in body: body = re.sub(r'((?:#include [^\n]*\n)+)', lambda i: i[1] + '#include "common/BlockCode.h"\n', body, count=1)
+        if '#include "common/GameCode.h"' not in body: body = re.sub(r'((?:#include [^\n]*\n)+)', lambda i: i[1] + '#include "common/GameCode.h"\n', body, count=1)
         constants, texts = results(FILE_FUNCTIONS.get(cls, {}), [t for _, _, t in methods])
         if constants:
             made = ''.join(f'constexpr mcx::GameCall<0x{a:08X}, {r}> {n}{{}};\n' for n, a, r in constants)

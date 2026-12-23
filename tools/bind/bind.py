@@ -52,6 +52,9 @@ def parse_params(text):
     return out
 
 
+def identifier(name): return re.sub(r'\W+', '', re.sub(r'<(\w)', lambda m: m[1].upper(), name))
+
+
 class Binder:
     """Finds the virtual slot and the address of a class's own implementation of a method."""
 
@@ -70,6 +73,8 @@ class Binder:
             self.vtable.setdefault(re.sub(r'^(?:\w+::)+', '', name), self.vtable[name])
         for name, offset in [k for k in self.secondary if '::' in k[0]]:
             self.secondary.setdefault((name.split('::')[-1], offset), self.secondary[name, offset])
+        for name in list(self.vtable): self.vtable.setdefault(identifier(name), self.vtable[name])          # Outer::Inner is OuterInner in this source
+        for name, offset in list(self.secondary): self.secondary.setdefault((identifier(name), offset), self.secondary[name, offset])
         self.slot_rows = {}                            # (class, name) -> slot
         for line in open(os.path.join(ROOT, 'symbols', 'tu75_vslots.tsv')):
             p = line.rstrip('\n').split('\t')

@@ -31,6 +31,8 @@ class Call:
     def __init__(self, kind, target, args, slot=None, owner=None, result='r3'):
         self.kind, self.target, self.args, self.slot, self.owner = kind, target, args, slot, owner
         self.result, self.name, self.inline, self.loop, self.boolean = result, None, False, None, False
+        self.wide = False            # is its result a number of 64 bits?
+        self.site, self.numeric = None, False          # where it is in the machine code; is its result used as a number (and not only looked at for zero)?
         self.first = False           # the object is the second argument, the place for the result the first
 
 
@@ -64,7 +66,7 @@ class Goto:
 def children(e):
     """the expressions inside an expression"""
     k = e[0]
-    if k in ('c', 'arg', 'sp', 'var', 'fc'): return ()
+    if k in ('c', 'arg', 'sp', 'var', 'fc', 'c64'): return ()
     if k == 'call': return ()
     return tuple(x for x in e[1:] if isinstance(x, tuple))
 
@@ -100,8 +102,19 @@ def wide(e):
     if k == 'ld': return e[1] == 'u64'
     if k == 'var': return e[1].wide
     if k == 'sel': return wide(e[2])
-    if k == 'call': return e[1].kind == 'direct' and e[1].target in WIDE_RESULTS
-    return k in ('seeds', 'pair', 'shl64', 'sum64', 'sub64')
+    if k == 'call': return e[1].wide or e[1].kind == 'direct' and e[1].target in WIDE_RESULTS
+    return k in ('seeds', 'pair', 'shl64', 'sum64', 'sub64', 'op64', 'c64', 'd2l', 'bits64')
+
+
+SHORT = {'cmpwi', 'cmplwi', 'cmpw', 'cmplw', 'rlwinm', 'rlwimi', 'clrlwi', 'rotlwi', 'slw', 'srw', 'sraw', 'srawi', 'mullw', 'mulhw', 'mulhwu', 'divw', 'divwu', 'extsw', 'extsh', 'extsb', 'cntlzw'}          # these look at the lower half of a register only
+def long(e): return wide(e) or e[0] in ('s64', 'u64')
+def c64(n): return ('c64', n & (1 << 64) - 1)
+def whole(e):
+    """a constant of 64 bits as a signed number, or None"""
+    if e[0] == 'c64': return signed(e[1], 64)
+    if e[0] == 'c': return signed(e[1])
+    if e[0] == 'pair' and e[1][0] == e[2][0] == 'c': return signed(e[1][1] << 32 | e[2][1], 64)
+    return None
 RANDOM = ('pair', ('c', 5), ('c', 0xDEECE66D))              # java.util.Random's multiplier
 
 
@@ -131,7 +144,7 @@ def compare(op, kind, a, b):
         return C(int({'==': x == y, '!=': x != y, '<': x < y, '>=': x >= y, '>': x > y, '<=': x <= y}[op]))
     if is_c(b, 0) and op in ('==', '!='):
         inner = a[1] if a[0] == 'u8' and a[1][0] == 'call' else a
-        if a[0] == 'u8' and inner[0] == 'call': inner[1].boolean = True; return inner if op == '!=' else ('not1', inner)
+        if a[0] == 'u8' and inner[0] == 'call' and not inner[1].numeric: inner[1].boolean = True; return inner if op == '!=' else ('not1', inner)
         if boolean(a) and a[0] != 'c': return a if op == '!=' else negate(a)
     return ('cmp', op, kind, a, b)
 
@@ -159,6 +172,9 @@ class Types:
     def object(self, expression): return None                     # the class of the object at an address
     def virtual(self, owner, slot, written): return None           # registers a virtual method takes, or None; `written` are those that seem to be given
     def arity(self, owner, slot): return 0                          # how many arguments a virtual method takes, when they are more than fit in registers
+    def doubt(self, function, expression): return False          # an object did not take what a caller gave it: is its class only a guess?
+    def long(self, call): return False                         # does it give a number of 64 bits?
+    def certain(self, call): return False                      # does it give true or false and nothing else?
     def kinds(self): return {}                                     # address of a value type -> property kind
     boxed = {}                                                      # address of a boxed value's table -> property kind
 
@@ -169,11 +185,58 @@ BOX, UNBOX, TIDY = 0x82848050, 0x82848068, 0x82226D38
 GET_VALUE, SET_VALUE, IS_TYPE = 42, 43, 1
 
 
+class LongResult(Exception):
+    """the result of a call turns out to be a number of 64 bits: once more from the start, knowing that"""
+    def __init__(self, site): self.site = site
+
+
+def numeric_uses(statements):
+    """where the calls are whose result was taken for true or false, although some of the code uses it as a number"""
+    found, kept = set(), {}
+    def all_of(body):
+        for s in body:
+            yield s
+            for b in ([s.then, s.other] if isinstance(s, If) else [s.body] if isinstance(s, Loop) else []): yield from all_of(b)
+    def look(e, truth):
+        while e[0] == 'u8' and truth: e = e[1]
+        k = e[0]
+        if k == 'call':
+            if not truth and e[1].boolean and e[1].site is not None: found.add(e[1].site)
+        elif k in ('not1', 'and2', 'or2'):
+            for x in e[1:]: look(x, True)
+        elif k == 'sel': look(e[1], True); look(e[2], truth); look(e[3], truth)
+        elif k == 'cmp' and is_c(e[4], 0) and e[1] in ('==', '!='): look(e[3], True)
+        else:
+            for x in children(e): look(x, False)
+    every = list(all_of(statements))
+    returned = [s.value for s in every if isinstance(s, Return) and s.value is not None]
+    answers = all(boolean(v[1] if v[0] == 'u8' else v) for v in returned)
+    truths = set()                                              # variables that hold a result and are only looked at for zero
+    for s in every:
+        if isinstance(s, If): look(s.condition, True)
+        elif isinstance(s, Return) and s.value is not None: look(s.value, answers)
+        elif isinstance(s, Store): look(s.address, False); look(s.value, False)
+        elif isinstance(s, Eval):
+            for a in s.call.args: look(a, False)
+        elif isinstance(s, (Let, Assign)) and s.value is not None: look(s.value, False)
+    return found
+
+
 class Translator:
     def __init__(self, machine, types=None):
         self.machine, self.types = machine, types or Types()
 
     def translate(self, address, returns=None, start={}):
+        self.numbers = set()                                     # the calls whose result is a number, though it is also held against zero
+        self.long_results = set()                                # the calls that give a number of 64 bits
+        while True:
+            try: out = self.translate_once(address, returns, start)
+            except LongResult as e: self.long_results.add(e.site); continue
+            more = numeric_uses(out) - self.numbers
+            if not more: return out
+            self.numbers |= more
+
+    def translate_once(self, address, returns, start):
         """[statements]; `returns` is None, 'r3' or 'f1', `start` what registers hold that is not simply an argument"""
         self.f = f = self.machine.function(address)
         self.returns = returns
@@ -182,12 +245,12 @@ class Translator:
         self.takes, self.smallness = self.machine.takes[address], {}
         self.predecessors = collections.Counter(n for b in f.blocks.values() for n in b.next)
         self.find_loops()
-        self.loops, self.budget = [], 60 + 8 * len(f.order)
+        self.loops, self.budget = [], 120 + 16 * len(f.order)
         state = State({r: ('arg', r) for r in [f'r{n}' for n in range(3, 11)] + [f'f{n}' for n in range(1, 14)]})
         for n in range(14, 32): state.regs[f'r{n}'], state.regs[f'f{n}'] = ('arg', f'r{n}'), ('arg', f'f{n}')
         state.regs['r1'], state.regs['r13'] = ('sp', f.frame), ('arg', 'r13')
         state.regs.update(start)
-        self.unread, self.fresh = {}, True
+        self.unread, self.fresh, self.site = {}, True, None
         out, end = self.run(address, None, state)
         if end is not None: raise Unsupported('falls off the end')
         while out and isinstance(out[-1], Return) and out[-1].value is None: out.pop()
@@ -393,7 +456,7 @@ class Translator:
         if k == 'var': return e[1].floating
         if k == 'ld': return e[1] in ('f32', 'f64')
         if k == 'sel': return self.floating(e[2])
-        return k in ('fc', 'fop', 'i2d', 'single', 'fneg', 'fabs', 'fma', 'fsel')
+        return k in ('fc', 'fop', 'i2d', 'single', 'fneg', 'fabs', 'fma', 'fsel', 'fsqrt', 'bitsf', 'bitsd', 'fctid', 'fctiw')
 
     def short_circuit(self, condition, yes, no, state, out):
         """`a || b` and `a && b`: a block that only works out the second half and shares one way out with the first"""
@@ -549,13 +612,14 @@ class Translator:
         def fix(e):
             if not self.loads(e): return e
             if e[0] == 'compared': return ('compared', e[1], fix(e[2]), fix(e[3]))
-            if e[0] in ('s64', 'u64', 'fctiw', 'bits', 'seedtimes', 'seedplus'): return (e[0], fix(e[1]))
+            if e[0] in ('s64', 'u64', 'fctiw', 'fctid', 'bits', 'seedtimes', 'seedplus'): return (e[0], fix(e[1]))
+            if e[0] in ('subfc', 'sarcarry', 'carry'): return (e[0], *[fix(x) if isinstance(x, tuple) else x for x in e[1:]])
             if only_stack and not any(x[0] == 'ld' and x[2][0] == 'sp' for x in walk(e)): return e
             if e not in made:
                 made[e] = Var(e, self.floating(e), self.here(), 'load'); out.append(Let(made[e], e))
             return ('var', made[e])
         for r, e in list(state.regs.items()):
-            if r in live or r[:2] == 'cr': state.regs[r] = fix(e)
+            if r in live or r[:2] == 'cr' or r == 'ca': state.regs[r] = fix(e)
             elif self.loads(e): del state.regs[r]
         for o, (size, e) in list(state.stack.items()): state.stack[o] = (size, fix(e))
 
@@ -572,7 +636,9 @@ class Translator:
                 kept, value = state.stack[o]
                 if kept == size: return value
                 if kept == 'u64' and size == 'f64': return ('bits', value)
-                if kept == 'f64' and size == 'u64': return ('bits', value)
+                if kept == 'f64' and size == 'u64': return ('d2l', value[1]) if value[0] == 'fctid' else ('bits', value)
+                if kept == 'u32' and size == 'f32': return ('bitsf', value)
+                if kept == 'f32' and size == 'u32': return ('bitsi', value)
             if size == 'u64' and o in state.stack and o + 4 in state.stack and state.stack[o][0] == state.stack[o + 4][0] == 'u32': return ('pair', state.stack[o][1], state.stack[o + 4][1])
             if size == 'u8' and o < self.f.frame and o not in state.stack and not self.pointed_at(o): return C(0)          # never set: the empty allocator the library hands around
             if size == 'u32' and o in state.stack and state.stack[o][0] == 'u64':          # the upper half of two words copied together
@@ -580,6 +646,7 @@ class Translator:
                 return ('ld', 'u32', x[2]) if x[0] == 'ld' and x[1] == 'u64' else ('shr64', x, C(32))
             for d in (4,):
                 if size == 'u32' and o - d in state.stack and state.stack[o - d][0] == 'f64' and state.stack[o - d][1][0] == 'fctiw': return ('d2i', state.stack[o - d][1][1])
+                if size == 'u32' and o - d in state.stack and state.stack[o - d][0] == 'f64' and state.stack[o - d][1][0] == 'fctid': return ('low32', ('d2l', state.stack[o - d][1][1]))
                 if size == 'u32' and o - d in state.stack and state.stack[o - d][0] == 'u64': return self.low(state.stack[o - d][1])
             if o >= self.f.frame:                                   # an argument that did not fit in the registers
                 at = o - self.f.frame - 0x10
@@ -608,6 +675,7 @@ class Translator:
     def low(self, e):
         if e[0] in ('s64', 'u64'): e = e[1]
         if e[0] == 'ld' and e[1] == 'u64': return ('ld', 'u32', add(e[2], C(4)))
+        if e[0] == 'c64': return C(e[1])
         return ('low32', e) if wide(e) else e
 
     def float_constant(self, size, address):
@@ -626,7 +694,7 @@ class Translator:
             if value[0] == 'arg' and re.fullmatch(r'[rf](1[4-9]|2\d|3[01])', value[1]) and size in ('u64', 'f64'): state.stack[o] = (size, value); return
             if size in ('u8', 'u16'): value = narrow(value, int(size[1:]))
             if self.private(o) or o >= self.f.frame and o not in self.escaped or o < 0: state.stack[o] = (size, value); return
-            if size in ('u64', 'f64') and value[0] in ('s64', 'u64', 'fctiw'): state.stack[o] = (size, value); return      # a number on its way between the two kinds of register
+            if size in ('u64', 'f64') and value[0] in ('s64', 'u64', 'fctiw', 'fctid'): state.stack[o] = (size, value); return      # a number on its way between the two kinds of register
             self.settle(state, out, set(live) | set(self.unread), only_stack=True)
             if self.simple(value): state.stack[o] = (size, value)
             out.append(Store(size, address, value)); return
@@ -675,14 +743,15 @@ class Translator:
             if op == 'blr': out.append(self.give_back(state)); return None
             if op == 'bctr': self.indirect(state, out, set(), tail=True); return None
             self.step(i, state, out, after[k])
-        if not b.next: raise Unsupported('ends without returning')
+        if not b.next:                                           # the last call does not come back
+            out.append(Return(C(0) if self.returns == 'r3' else ('fc', 0.0, 'f64') if self.returns else None)); return None
         return (b.next[0],)
 
     def give_back(self, state):
         if not self.returns: return Return(None)
         value = state.regs.get(self.returns)
         if value is None: raise Unsupported('returns a value it did not work out')
-        return Return(value)
+        return Return(self.as_bits(value))
 
     def condition(self, op, state, args):
         field = next((x for x in args if x.startswith('cr')), 'cr0')
@@ -696,13 +765,14 @@ class Translator:
         return compare({'beq': '==', 'bne': '!=', 'blt': '<', 'bge': '>=', 'bgt': '>', 'ble': '<='}[op], kind, x, y)
 
     def step(self, i, state, out, live):
+        self.site = id(i)
         op, a, regs = i.op, i.args, state.regs
         def R(name):
             if name not in regs: raise Unsupported(f'{i.text}: {name} holds nothing known')
             return regs[name]
         def put(value, name=None):
             regs[name or a[0]] = value
-        if op in ('twllei', 'twlgei', 'mflr', 'mtlr', 'nop', 'lwsync', 'sync', 'dcbt'): return
+        if op in ('twllei', 'twlgei', 'tdllei', 'tdlgei', 'twi', 'mflr', 'mtlr', 'nop', 'lwsync', 'sync', 'dcbt'): return
         if op == 'bl':
             if save_helper(i.target): return
             self.direct(i.target, state, out, live); return
@@ -716,6 +786,11 @@ class Translator:
         spilled = op in ('stfs', 'stfd') and i.memory(a[1])[1] == 'r1'           # kept for later: still there for this call
         for r in i.reads:
             if not (spilled and r == a[0]): self.unread.pop(r, None)
+        if op in ('sradi', 'cmpdi', 'cmpldi', 'cmpd', 'cmpld', 'divd', 'divdu', 'mulhd', 'mulhdu', 'mulld', 'fcfid', 'neg64'):
+            for r in i.reads:
+                x = regs.get(r, ('',))
+                if x[0] == 'bits': x = x[1]
+                if x[0] == 'call' and not wide(x) and x[1].result == 'r3' and x[1].kind in ('virtual', 'direct') and x[1].site is not None: raise LongResult(x[1].site)
         self.compute(i, op, a, R, put, state, out, live)
         for r in i.writes:
             if re.fullmatch(r'r([3-9]|10)|f([1-9]|1[0-3])', r): self.unread[r] = True
@@ -725,6 +800,20 @@ class Translator:
 
     def compute(self, i, op, a, R, put, state, out, live):
         dotted, op = op.endswith('.'), op.rstrip('.')
+        if op.startswith('atomic'): self.atomic(op, a, state, out, live, put); return
+        if op.endswith('u') and op[:-1] in self.LOADS or op == 'ldu':
+            offset, base = i.memory(a[1])
+            address = add(R(base), C(offset)); value = self.load(state, self.LOADS[op[:-1]], address, out); state.regs[base] = address; put(value); return
+        if op.endswith('u') and op[:-1] in self.STORE:
+            offset, base = i.memory(a[1])
+            address = add(R(base), C(offset)); value = R(a[0])
+            state.regs[base] = address
+            self.store(state, self.STORE[op[:-1]], address, value, out, set(live) | {base}); return
+        if op in ('lwzux', 'lbzux', 'lhzux', 'lfsux', 'stwux', 'stbux', 'sthux', 'stfsux'):
+            address = add(R(a[1]), R(a[2])); state.regs[a[1]] = address
+            plain = op[:-2] if op[0] == 's' else op[:-2]
+            if op[0] == 'l': put(self.load(state, self.LOADS[plain], address, out)); return
+            self.store(state, self.STORE[plain], address, R(a[0]), out, set(live) | {a[1]}); return
         if op in self.LOADS:
             offset, base = i.memory(a[1])
             if a[0] in ('r12', 'r13'): put(('arg', a[0])); return
@@ -748,15 +837,25 @@ class Translator:
             if x[0] == 's64' and x[1][0] == 'shr64': x = x[1]
             if x[0] == 'shr64': x = ('u64', x)
             if wide(x) or x[0] in ('u64', 's64'): put(('shl64', x, C(int(a[2])))); return
-        if op == 'sradi' and wide(R(a[1])): put(('shr64', R(a[1]), C(int(a[2])))); return
+        if op == 'sradi' and wide(R(a[1])) and R(a[1])[0] != 'op64':
+            x = R(a[1]); put(('shr64', x, C(int(a[2])))); state.regs['ca'] = ('sarcarry', x, int(a[2])); return
         if op == 'rldimi' and a[2:] == ['32', '0']: put(('pair', R(a[1]), R(a[0]))); return
         if op == 'rldicr' and a[2:] == ['32', '63']: put(('pair', R(a[1]), C(0))); return
-        if op in ('lwzx', 'lbzx', 'lhzx', 'lfsx', 'lfdx', 'lhax'):
+        if op in ('lwzx', 'lbzx', 'lhzx', 'lfsx', 'lfdx', 'lhax', 'ldx'):
             address = add(R(a[1]), R(a[2])) if a[1] not in ('0', 'r0') else R(a[2])
-            put(self.load(state, {'lwzx': 'u32', 'lbzx': 'u8', 'lhzx': 'u16', 'lfsx': 'f32', 'lfdx': 'f64', 'lhax': 's16'}[op], address, out)); return
-        if op in ('stwx', 'stbx', 'sthx', 'stfsx'):
+            put(self.load(state, {'lwzx': 'u32', 'lbzx': 'u8', 'lhzx': 'u16', 'lfsx': 'f32', 'lfdx': 'f64', 'lhax': 's16', 'ldx': 'u64'}[op], address, out)); return
+        if op in ('stwx', 'stbx', 'sthx', 'stfsx', 'stfdx', 'stdx'):
             address = add(R(a[1]), R(a[2])) if a[1] not in ('0', 'r0') else R(a[2])
-            self.store(state, {'stwx': 'u32', 'stbx': 'u8', 'sthx': 'u16', 'stfsx': 'f32'}[op], address, R(a[0]), out, live); return
+            self.store(state, {'stwx': 'u32', 'stbx': 'u8', 'sthx': 'u16', 'stfsx': 'f32', 'stfdx': 'f64', 'stdx': 'u64'}[op], address, R(a[0]), out, live); return
+        self.now_regs = state.regs
+        if self.long_step(op, a, R, put):
+            if dotted: state.regs['cr0'] = ('compared', 's', state.regs[a[0]], C(0))
+            return
+        if op in SHORT:
+            inner = R
+            def R(name):
+                e = inner(name)
+                return self.low(e) if e[0] in ('op64', 'c64') or wide(e) and e[0] in ('ld', 'call', 'var') else e
         if op == 'mr': put(R(a[1]))
         elif op == 'li': put(C(int(a[1])))
         elif op == 'lis': put(C(int(a[1]) << 16))
@@ -821,7 +920,9 @@ class Translator:
             x = R(a[1]); put(C(signed(x[1]) >> int(a[2])) if x[0] == 'c' else ('sar', x, C(int(a[2])))); state.regs['ca'] = ('sarcarry', x, int(a[2]))
         elif op == 'addze':
             carry = state.regs.get('ca')
-            if carry and carry[0] == 'sarcarry' and R(a[1]) == ('sar', carry[1], C(carry[2])): put(('sdiv', carry[1], C(1 << carry[2])))
+            if carry and carry[0] == 'sarcarry' and R(a[1]) == ('shr64', carry[1], C(carry[2])): put(('op64', '/', carry[1], c64(1 << carry[2])))
+            elif carry and carry[0] == 'sarcarry' and R(a[1]) == ('op64', '>>', carry[1], C(carry[2])): put(('op64', '/', carry[1], c64(1 << carry[2])))
+            elif carry and carry[0] == 'sarcarry' and self.origin(R(a[1])) == self.origin(('sar', carry[1], C(carry[2]))): put(('sdiv', carry[1], C(1 << carry[2])))
             elif carry and carry[0] == 'subfc' and R(a[1]) in (('shr', ('not', ('xor', carry[1], carry[2])), C(31)), ('shr', ('not', ('xor', carry[2], carry[1])), C(31))):
                 put(('lowbit', ('cmp', '>', 's', carry[1], carry[2])))          # same sign, and the carry of the difference: only the lowest bit is used
             else: raise Unsupported(i.text)
@@ -834,11 +935,29 @@ class Translator:
         elif op == 'subfic':
             n, x = int(a[2]), R(a[1])
             put(self.sub(C(n), x)); state.regs['ca'] = compare('<=', 'u', x, C(n)) if n else compare('==', 'u', x, C(0))
-        elif op == 'subfe' and state.regs.get('ca', ('',))[0] == 'subfc':
+        elif op == 'subfe' and a[1] != a[2] and state.regs.get('ca', ('',))[0] == 'subfc':
             y, x = state.regs['ca'][1:]
             top = lambda e: C(e[1] >> 31) if e[0] == 'c' else ('shr', e, C(31))
             if (R(a[1]), R(a[2])) != (top(x), top(y)): raise Unsupported(i.text)
             put(select(('cmp', '<', 's', x, y), C(-1), C(0)))
+        elif op == 'subfe' and a[1] == a[2] and state.regs['ca'][0] == 'subfc':
+            _, x, y = state.regs['ca']; put(select(compare('>=', 'u', y, x), C(0), C(-1)))
+        elif op == 'addc':
+            x, y = R(a[1]), R(a[2])
+            put(add(x, y))
+            top = lambda e: C(e[1] ^ 0x80000000) if e[0] == 'c' else e[1] if e[0] == 'xor' and is_c(e[2], 0x80000000) else None
+            for p, q in ((x, y), (y, x)):                    # a - b + (b ^ the highest bit) carries when a < b
+                b = top(q)
+                if b is None: continue
+                if p[0] == 'sub' and p[2] == b: state.regs['ca'] = compare('<', 's', p[1], b); break
+                if b[0] == 'c' and p[0] == 'add' and p[2] == C(-b[1]): state.regs['ca'] = compare('<', 's', p[1], b); break
+            else: state.regs['ca'] = ('cmp', '<', 'u', state.regs[a[0]], y)
+        elif op == 'subfze' and is_c(R(a[1]), -1) and boolean(state.regs.get('ca', ('',))): put(state.regs['ca'])
+        elif op == 'subfze' and is_c(R(a[1]), -1) and state.regs.get('ca', ('',))[0] == 'subfc':
+            _, x, y = state.regs['ca']; put(compare('>=', 'u', y, x))
+        elif op == 'addme' and R(a[1])[0] == 'shr' and state.regs.get('ca') == compare('==', 'u', R(a[1])[1], C(0)) and is_c(R(a[1])[2], 31):
+            put(select(('cmp', '>', 's', R(a[1])[1], C(0)), C(-1), C(0)))
+        elif op == 'mulhwu': put(('mulhighu', R(a[1]), R(a[2])))
         elif op == 'subfe' and a[1] == a[2]:
             put(select(state.regs['ca'], C(0), C(-1)))
         elif op == 'addic':
@@ -848,6 +967,7 @@ class Translator:
             # addic r,x,-1; subfe r,r,x: x != 0
             carry, x, y = state.regs['ca'], R(a[2]), R(a[1])
             if y == add(x, C(-1)) and carry == compare('!=', 'u', x, C(0)): put(carry)
+            elif self.origin(y) == self.origin(add(x, C(-1))) and self.origin(carry) == self.origin(compare('!=', 'u', x, C(0))): put(compare('!=', 'u', x, C(0)))
             else: raise Unsupported(i.text)
         elif op in ('cmpwi', 'cmplwi', 'cmpw', 'cmplw', 'cmpld', 'cmpldi', 'cmpd', 'cmpdi'):
             field = a[0] if a[0].startswith('cr') else 'cr0'
@@ -869,15 +989,105 @@ class Translator:
         elif op == 'frsp': put(('single', R(a[1])))
         elif op == 'fneg': put(('fneg', R(a[1])))
         elif op == 'fabs': put(('fabs', R(a[1])))
+        elif op == 'fctidz': put(('fctid', R(a[1])))
         elif op == 'fctiwz': put(('fctiw', R(a[1])))
         elif op == 'fcfid':
             x = R(a[1])
             if x[0] == 'bits' and wide(x[1]): put(('i2d', 'wide', x[1])); return
+            if x[0] == 'bits' and (x[1][0] in ('u8', 'u16', 'and', 'shr', 'ld') or x[1][0] == 'var' and not x[1][1].wide and not x[1][1].floating): put(('i2d', 'u64', x[1])); return
+            if x[0] == 'bits' and x[1][0] == 'c': put(('i2d', 's64', x[1])); return
+            if x[0] == 'fctid': put(('i2d', 'wide', ('d2l', x[1]))); return
+            if x[0] == 'ld' and x[1] == 'f64': put(('i2d', 'wide', ('ld', 'u64', x[2]))); return
+            if x[0] != 'bits' and self.floating(x): put(('i2d', 'wide', ('bits64', x))); return
             if x[0] != 'bits' or x[1][0] not in ('s64', 'u64'): raise Unsupported('a conversion from an unknown number')
             put(('i2d', x[1][0], x[1][1]))
+        elif op == 'fsqrts': put(('single', ('fsqrt', R(a[1]))))
         elif op == 'sqrt' or op == 'fsqrt': put(('fsqrt', R(a[1])))
         else: raise Unsupported(i.text)
         if dotted: state.regs['cr0'] = ('compared', 's', state.regs[a[0]], C(0))
+
+    def long_step(self, op, a, R, put):
+        """arithmetic on numbers of 64 bits"""
+        if op in ('add', 'subf', 'and', 'or', 'xor', 'andc'):
+            x, y = R(a[1]), R(a[2])
+            if not (wide(x) or wide(y) or x[0] == y[0] == 's64') or x[0] in ('shl64',) or y[0] in ('shl64',): return False
+            if op == 'subf':
+                if wide(x) and wide(y) and 'op64' not in (x[0], y[0]): return False
+                q = self.quotient_times(x)
+                if q and q[0] == y: put(('op64', '%', y, c64(q[1]))); return True
+                put(('op64', '-', y, x)); return True
+            if op == 'add':
+                for p, sign in ((x, y), (y, x)):               # a division by a constant: the high half of a product, and one more when that is negative
+                    if sign == ('op64', '>>u', p, C(63)):
+                        s, h = (p[3][1], p[2]) if p[:2] == ('op64', '>>') else (0, p)
+                        if h[:2] == ('op64', 'mulhigh') and whole(h[3]): put(('op64', '/', h[2], c64(round((1 << 64 + s) / whole(h[3]))))); return True
+                        if h[:2] == ('op64', 'mulhigh') and whole(h[2]): put(('op64', '/', h[3], c64(round((1 << 64 + s) / whole(h[2]))))); return True
+                n = whole(y)
+                if n is not None and n < 0: put(('op64', '-', x, c64(-n))); return True
+                p, q = (x, y) if x[0] == 'op64' and x[1] == '<<' else (y, x)
+                if p[:2] == ('op64', '<<') and p[2] == q: put(('op64', '*', q, c64((1 << p[3][1]) + 1))); return True
+                put(('op64', '+', x, y)); return True
+            if op == 'andc': put(('op64', '&', x, ('op64', '~', y, C(0)))); return True
+            put(('op64', {'and': '&', 'or': '|', 'xor': '^'}[op], x, y)); return True
+        if op == 'addi' and wide(R(a[1])) and R(a[1])[0] != 'pair':
+            n = int(a[2]); put(('op64', '+' if n >= 0 else '-', R(a[1]), c64(abs(n)))); return True
+        if op == 'mulld': put(('op64', '*', R(a[1]), R(a[2]))); return True
+        if op == 'mulli' and wide(R(a[1])): put(('op64', '*', R(a[1]), c64(int(a[2])))); return True
+        if op == 'mulhd': put(('op64', 'mulhigh', R(a[1]), R(a[2]))); return True
+        if op == 'divd': put(('op64', '/', R(a[1]), R(a[2]))); return True
+        if op == 'neg' and wide(R(a[1])): put(('op64', '-', c64(0), R(a[1]))); return True
+        if op == 'not' and wide(R(a[1])): put(('op64', '~', R(a[1]), C(0))); return True
+        if op in ('sld', 'srd', 'srad'): put(('op64', {'sld': '<<', 'srd': '>>u', 'srad': '>>'}[op], R(a[1]), R(a[2]))); return True
+        if op == 'sradi' and R(a[1])[0] in ('op64', 'arg', 'd2l', 'c', 'c64'):
+            put(('op64', '>>', R(a[1]), C(int(a[2])))); self.now_regs['ca'] = ('sarcarry', R(a[1]) if a[0] != a[1] else self.now_regs[a[0]][2], int(a[2])); return True
+        if op == 'rotldi': put(('op64', '|', ('op64', '<<', R(a[1]), C(int(a[2]))), ('op64', '>>u', R(a[1]), C(64 - int(a[2]))))); return True
+        if op == 'rldimi':
+            x, y, sh, mb = R(a[1]), R(a[0]), int(a[2]), int(a[3])
+            if (sh, mb) == (32, 0): return False
+            mask = ((1 << 64 - mb) - 1) & ~((1 << sh) - 1)
+            moved = ('op64', '<<', x, C(sh)) if mb == 0 else ('op64', '&', ('op64', '<<', x, C(sh)), c64(mask))
+            small = mb == 0 and y[0] == 'u64' and y[1][0] in ('u8', 'u16', 'and') and (y[1][2][1] if y[1][0] == 'and' and is_c(y[1][2]) else {'u8': 255, 'u16': 65535}.get(y[1][0], 1 << 63)) < 1 << sh
+            put(('op64', '|', moved, y if small else ('op64', '&', y, c64(~mask)))); return True
+        if op == 'sradi' and R(a[1])[0] == 's64': put(('s64', ('sar', R(a[1])[1], C(min(31, int(a[2])))))); return True
+        if op == 'rldicl':
+            x, sh, mb = R(a[1]), int(a[2]), int(a[3])
+            if sh == 0: put(('op64', '&', x, c64((1 << 64 - mb) - 1))); return True
+            if mb == 64 - sh: put(('op64', '>>u', x, C(mb))); return True
+            if mb > 64 - sh: put(('op64', '&', ('op64', '>>u', x, C(64 - sh)), c64((1 << 64 - mb) - 1))); return True
+            return False
+        if op == 'clrldi':
+            x, n = R(a[1]), int(a[2])
+            if n == 32 and wide(x) and x[0] != 'shr64': put(('u64', self.low(x))); return True
+            if x[0] in ('shr64', 'seedplus', 'seedtimes') or n == 32: return False
+            if n > 32 and not wide(x): put(('u64', narrow(x[1] if x[0] in ('s64', 'u64') else x, 64 - n))); return True
+            put(('op64', '&', x, c64((1 << 64 - n) - 1))); return True
+        if op == 'rldicr':
+            x, sh, me = R(a[1]), int(a[2]), int(a[3])
+            if sh == 32 and me == 63 or sh == 0: return False if sh else put(('op64', '&', x, c64(((1 << me + 1) - 1) << 63 - me))) or True
+            if sh + me == 63 and x[0] in ('op64', 'ld', 'call', 'var', 's64', 'u64') and (wide(x) and x[0] != 'call' or x[0] in ('s64', 'u64')) and not (x[0] in ('s64', 'u64') and x[1][0] == 'shr64'):
+                q = whole(x[3]) if x[:2] == ('op64', '*') else None
+                put(('op64', '*', x[2], c64(q << sh)) if q else ('op64', '<<', x, C(sh))); return True
+            if sh + me == 63 and sh == 32: put(('op64', '<<', x, C(sh))); return True
+            if sh + me == 63 and x[0] in ('add', 'sub', 'arg', 'c'): put(('op64', '<<', x, C(sh))); return True
+            if sh + me < 63: put(('op64', '&', ('op64', '<<', x, C(sh)), c64(((1 << me + 1) - 1) << 63 - me))); return True
+        return False
+
+    @staticmethod
+    def quotient_times(e):
+        """x and n of `x / n * n`"""
+        if e[:2] == ('op64', '*') and e[2][:2] == ('op64', '/') and whole(e[3]) and whole(e[2][3]) == whole(e[3]): return e[2][2], whole(e[3])
+        return None
+
+    def atomic(self, op, a, state, out, live, put):
+        """a word changed in one step, whatever other threads do"""
+        R = state.regs.get
+        kind = {'atomicadd': 'add', 'atomicaddx': 'add', 'atomicswap': 'swap', 'atomiccompare': 'compare'}[op]
+        args = [R(a[1])] + ([C(int(a[2]))] if op == 'atomicadd' else [R(r) for r in a[2:]])
+        if None in args: raise Unsupported(op)
+        self.settle(state, out, set(live) | set(self.unread) | {r for r in a[1:] if r[0] == 'r'})
+        args = [R(a[1])] + ([C(int(a[2]))] if op == 'atomicadd' else [R(r) for r in a[2:]])
+        call = Call('atomic', kind, args); call.loop = self.here()
+        out.append(Eval(call)); put(('call', call))
 
     def refuse(self, text): raise Unsupported(text)
 
@@ -886,6 +1096,7 @@ class Translator:
     def sub(self, a, b):
         if b[0] == 'c': return add(a, C(-b[1]))
         if a == b: return C(0)
+        if a[0] == 'add' and a[2][0] == 'c' and a[1][0] == 'arg': return add(('sub', a[1], b), a[2])          # an object's address, moved by what the object says
         return ('sub', a, b)
 
     def rotate(self, x, sh, mb, me):
@@ -898,6 +1109,9 @@ class Translator:
             if y[0] == 'add' and y[2][0] == 'c': return compare('==', 'u', y[1], C(-y[2][1]))
             return compare('==', 'u', y, C(0))
         if x[0] == 'sign' and (sh, mb, me) == (1, 31, 31): return x[1]
+        if x[0] == 'and' and (sh, mb, me) == (1, 31, 31):          # -y & ~y is negative only for a positive y
+            for a, b in ((x[1], x[2]), (x[2], x[1])):
+                if a[0] == 'neg' and b == ('not', a[1]): return compare('>', 's', a[1], C(0))
         mask = self.mask(mb, me)
         if sh and me == 31 - sh and mb == 0: return ('shl', x, C(sh))
         if sh and mb == 32 - sh and me == 31: return ('shr', x, C(32 - sh))
@@ -929,19 +1143,30 @@ class Translator:
             elif floats: r = f'f{floats.pop(0)}'
             else: r = f'r{position + 3}'
             if r not in state.regs and r not in takes: out.append(C(0)); position += 1; continue
-            if r not in state.regs: raise Unsupported(f'a call without a value for {r}')
-            out.append(state.regs[r]); position += 1
+            if r not in state.regs and r[0] == 'f':                  # the callee looks at more than it is given here: this one and those after it are left out
+                floats = []; count = min(count, position); continue
+            out.append(state.regs.get(r, C(0))); position += 1
         return out
+
+    def as_bits(self, e):
+        """a number whose bits went from one kind of register to the other as they are"""
+        if e[0] == 'bits' and self.floating(e[1]): return ('bits64', self.as_bits(e[1]))
+        if e[0] == 'bits' and wide(e[1]): return ('bitsd', self.as_bits(e[1]))
+        return rebuild(e, self.as_bits)
 
     def finish_call(self, call, state, out, live, tail):
         for x in [x for e in call.args for x in walk(e)]:
-            if x[0] == 'fctiw' or x[0] == 'bits': raise Unsupported('half a conversion as an argument')
+            if x[0] == 'fctiw' or x[0] == 'bits' and not (wide(x[1]) or self.floating(x[1])): raise Unsupported('half a conversion as an argument')
+        call.args = [self.as_bits(e) for e in call.args]
         keep = set(live)
         changed = self.machine.changed(call.target) if call.kind == 'direct' else VOLATILE
         self.settle(state, out, {r for r in keep if r not in changed})
         self.now = state
         for o in [o for o in state.stack if self.escaped and o >= self.escaped[0] and o < self.f.frame and not self.untouched(o, call)]: del state.stack[o]
         call.loop = self.here()
+        call.site = self.site
+        call.wide = call.site in self.long_results and call.site is not None or call.kind in ('direct', 'virtual') and self.types.long(call)
+        call.numeric = call.site in self.numbers and not self.types.certain(call)
         out.append(Eval(call))
         for r in list(state.regs):
             if r in changed: del state.regs[r]
@@ -957,7 +1182,7 @@ class Translator:
         elif 'f1' in live and 'f1' in changed and call.kind == 'direct' and self.machine.gives.get(call.target) == {'f1'}: call.result = 'f1'
         elif 'f1' in live and 'f1' in changed: raise Unsupported('two results of one call')
 
-    def untouched(self, offset, call): return self.now.stack[offset][1][0] in ('s64', 'u64', 'fctiw')          # a number between the two kinds of register
+    def untouched(self, offset, call): return self.now.stack[offset][1][0] in ('s64', 'u64', 'fctiw', 'fctid')          # a number between the two kinds of register
 
     def direct(self, target, state, out, live, tail=False):
         if target not in self.machine.takes: raise Unsupported(f'calls {target:08X}, which is not known')
@@ -990,7 +1215,7 @@ class Translator:
         for i in range(max(8, len(args)), count):
             at = base + 0x50 + 8 * (i - 8)
             found = next((state.stack[at + k] for k in (4, 7, 6, 0) if at + k in state.stack), None)
-            if found is None: raise Unsupported('an argument on the stack that was not put there')
+            if found is None: break
             args.append(found[1])
         return args
 
@@ -999,6 +1224,7 @@ class Translator:
         if target: target = self.origin(target)
         if target and target[0] == 'ld' and target[1] == 'u32' and target[2][0] == 'c' and target[2][1] < 0x821E0000:      # a word of a table in read-only memory
             self.direct(self.types.word(target[2][1]), state, out, live, tail); return
+        raw = state.regs.get('ctr')
         choice = self.chosen_slot(state, target)
         table = target[2] if target and target[0] == 'ld' and target[1] == 'u32' else None
         if choice: table = self.choice[2]
@@ -1006,10 +1232,10 @@ class Translator:
         if table is not None and table[0] == 'add' and table[2][0] == 'c': slot, holder = table[2][1], table[1]
         if holder is not None and holder[0] == 'var' and holder[1].init: holder = holder[1].init
         if holder is not None and holder[0] == 'sel' and holder[2][0] == holder[3][0] == 'ld' and holder[2][1] == holder[3][1]: holder = ('ld', holder[2][1], ('sel', holder[1], holder[2][2], holder[3][2]))
-        if holder is None or holder[0] != 'ld' or holder[1] != 'u32' or slot % 4: raise Unsupported('a call through a pointer')
+        if holder is None or holder[0] != 'ld' or holder[1] != 'u32' or slot % 4: self.through_pointer(raw, state, out, live, tail); return
         object_, slot = holder[2], slot // 4
         first = self.origin(state.regs.get('r3', C(0))) != object_
-        if first and self.origin(state.regs.get('r4', C(0))) != object_: raise Unsupported('a virtual call of something else')
+        if first and self.origin(state.regs.get('r4', C(0))) != object_: self.through_pointer(raw, state, out, live, tail); return
         owner = self.types.object(object_)
         written = self.guess(state, first) | {r for r in self.machine.passed.get(self.f.address, ()) if state.regs.get(r) == ('arg', r)}
         takes = self.types.virtual(owner, slot, written) if owner else None
@@ -1019,6 +1245,9 @@ class Translator:
         for kind in 'rf':
             top = max([int(r[1:]) for r in given if r[0] == kind], default=0)
             takes = {r for r in takes if r[0] != kind or int(r[1:]) <= top}
+        top = {kind: max([int(r[1:]) for r in set(takes) | {'r3'} if r[0] == kind], default=0) for kind in 'rf'}
+        # an argument that the method does not take: the object is not what its name says (a method's own object always is)
+        if owner and [r for r in self.unread if r[0] == 'r' and r in written and r in state.regs and int(r[1:]) == top['r'] + 1] and self.types.doubt(self.f.address, self.origin(object_)): owner, takes = None, written
         args = self.arguments(set(takes) | {'r3'} | ({'r4'} if first else set()), state)
         args = self.on_stack(args, self.types.arity(owner, slot), state)
         given = {'r': len(args) + 2, 'f': sum(self.floating(x) for x in args)}
@@ -1026,6 +1255,14 @@ class Translator:
         if more: self.DROPPED[self.f.address, owner, slot] = sorted(more)
         call = Call('virtual', None, args, slot, owner); call.first = first
         if choice: args.insert(1, choice(owner)); call.chosen = True
+        self.finish_call(call, state, out, live, tail)
+
+    def through_pointer(self, target, state, out, live, tail):
+        """a call of whatever function an address leads to"""
+        if target is None: raise Unsupported('a call through nothing known')
+        takes = self.guess(state, False) | ({'r3'} if 'r3' in self.unread or 'r3' in state.regs else set())
+        args = self.arguments(takes, state)
+        call = Call('pointer', None, [target] + args)
         self.finish_call(call, state, out, live, tail)
 
     def chosen_slot(self, state, target):

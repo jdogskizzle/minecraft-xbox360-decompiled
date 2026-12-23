@@ -4,7 +4,8 @@
 work/game has two trees with the same folders:  headers/ (the .h files, and what #include names are relative to)
 and src/ (the .cpp files). Under entity/, a class that has subclasses gets a folder named after it, holding its own
 files and those of its subclasses; so every Zombie variant sits in zombie/, which sits in monster/, and so on along
-the inheritance chain; block/ does the same for the blocks. Everything else (shared types and helpers) is in common/.
+the inheritance chain; block/ does the same for the blocks, and the other systems (SYSTEMS) for theirs. Everything else
+(shared types and helpers) is in common/.
 
     python3 tools/rewrite/layout.py        moves every file to where the rule puts it and fixes the includes
 
@@ -20,6 +21,8 @@ HEADERS, SRC = os.path.join(GAME, 'headers'), os.path.join(GAME, 'src')
 # classes the shared game.h declares: their .cpp files are placed by the same rule
 BUILT_IN_BASE = {'LivingEntity': 'Entity', 'Mob': 'LivingEntity'}
 ROOTS = {'Entity', 'Block'}       # the classes at the top of a tree of folders
+# the game's other systems: a class stays in its system's folder, with its subclasses in a folder of its name there
+SYSTEMS = {'blockentity', 'item', 'worldgen', 'world', 'storage', 'network', 'menu', 'rendering', 'rules'}
 SHARED_SOURCES = {'Level', 'SynchedEntityData'}       # sources of classes in game.h that are not entities
 CLASS = re.compile(r'^class\s+(\w+)\s*(?::\s*public\s+(\w+))?\s*\{', re.M)
 
@@ -54,8 +57,16 @@ def plan():
     def folder_of_family(cls):                  # the folder a class with subclasses owns
         if cls in ROOTS: return cls.lower()
         return folder_of_family(base[cls]) + '/' + cls.lower()
+    top = {}
+    for tree, ext in ((SRC, '.cpp'), (HEADERS, '.h')):
+        for path in _files(tree, ext): top[os.path.splitext(os.path.basename(path))[0]] = os.path.relpath(path, tree).split(os.sep)[0]
     out = {}
     for name in names:
+        if top[name] in SYSTEMS:
+            line = [c for c in chain(name) if top.get(c) == top[name]]
+            parents = [c for c in reversed(line[1:])] + ([name] if any(top.get(k) == top[name] for k in kids.get(name, ())) else [])
+            out[name] = '/'.join([top[name]] + [c.lower() for c in parents if c.lower() != top[name]])
+            continue
         if name in SHARED_SOURCES or not ROOTS & set(chain(name)):
             out[name] = 'common'
             continue
