@@ -227,6 +227,7 @@ class Writer:
     def truth(self, e):
         """a value of which only the lowest byte counts, being true or false"""
         while e[0] == 'u8': e = e[1]
+        if e[0] == 'c' and e[1] & 0xFF not in (0, 1): raise Unsupported(f'returns {e[1]}, but its signature says bool')
         if e[0] == 'c': return C(1 if e[1] & 0xFF else 0)
         if e[0] == 'call': e[1].boolean = True
         if e[0] == 'sel': return select(e[1], self.truth(e[2]), self.truth(e[3]))

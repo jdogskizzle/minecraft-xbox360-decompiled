@@ -90,7 +90,8 @@ class Known(Types):
                 if kind == 'double': floats += 1; out.add(f'f{floats}')
                 elif i < 8: out.add(f'r{i + 3}')
             return out
-        if self.signature(owner, slot): return set(self.signature(owner, slot))
+        declared = self.signature(owner, slot)
+        if declared and len(declared) > 1: return set(declared)          # one without parameters may be only a name someone gave the slot
         votes = self.votes[owner, slot]
         self.sites[owner, slot] += 1
         for r in written: votes[r] += 1
@@ -790,6 +791,9 @@ def write(family, classes):
         if made or c != 'BlockImpl': files.add(c, made); count += len(made)
     layout.relayout(False)
     print(f'{count} methods written')
+    from translate import Translator
+    print(len(Translator.DROPPED), 'virtual calls with registers written before them that the signature does not name (left over, or the signature is wrong):')
+    for (at, owner, slot), registers in sorted(Translator.DROPPED.items(), key=lambda x: (str(x[0][1]), x[0][2])): print(f'  {at:08X} -> {owner} slot {slot}: {" ".join(registers)}')
 
 
 def main():

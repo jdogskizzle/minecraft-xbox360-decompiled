@@ -713,7 +713,9 @@ class Translator:
             offset, base = i.memory(a[1])
             address = add(R(base), C(offset))
             self.store(state, 'u32', address, R(a[0]), out, live); regs[base] = address; return
-        for r in i.reads: self.unread.pop(r, None)
+        spilled = op in ('stfs', 'stfd') and i.memory(a[1])[1] == 'r1'           # kept for later: still there for this call
+        for r in i.reads:
+            if not (spilled and r == a[0]): self.unread.pop(r, None)
         self.compute(i, op, a, R, put, state, out, live)
         for r in i.writes:
             if re.fullmatch(r'r([3-9]|10)|f([1-9]|1[0-3])', r): self.unread[r] = True
@@ -975,6 +977,7 @@ class Translator:
             self.lines_on_stack[target] = (top - 0x50) // 8 + 9 if top is not None else 0
         return self.lines_on_stack[target]
     lines_on_stack = {}
+    DROPPED = {}                # (function, class, slot) -> registers written before the call that its signature does not name: left over, or the signature is wrong
 
     def on_stack(self, args, count, state):
         """the arguments with those that go on the stack: each has eight bytes, from 80 above the stack pointer on"""
@@ -1018,6 +1021,9 @@ class Translator:
             takes = {r for r in takes if r[0] != kind or int(r[1:]) <= top}
         args = self.arguments(set(takes) | {'r3'} | ({'r4'} if first else set()), state)
         args = self.on_stack(args, self.types.arity(owner, slot), state)
+        given = {'r': len(args) + 2, 'f': sum(self.floating(x) for x in args)}
+        more = [r for r in self.unread if r in state.regs and int(r[1:]) > given[r[0]]]
+        if more: self.DROPPED[self.f.address, owner, slot] = sorted(more)
         call = Call('virtual', None, args, slot, owner); call.first = first
         if choice: args.insert(1, choice(owner)); call.chosen = True
         self.finish_call(call, state, out, live, tail)
