@@ -749,7 +749,7 @@ int runAll() {
             }
             close(fds[0]);
             int status; waitpid(child, &status, 0);
-            if (last < runs - 1 && !(WIFEXITED(status) && WEXITSTATUS(status) == 0)) {   // the run after the last report ended the process
+            if (last < runs - 1) {   // the run after the last report ended the process: crashed, hung, or called the game's own exit
                 if (gameDone && !mocked && (gameRepeating || !getsThroughTwice(c, seedFor, start, last + 1))) {
                     if (!fault++) faulted = "not comparable for real: the game's own code does not get through the same start twice";
                 } else if (gameDone) {
