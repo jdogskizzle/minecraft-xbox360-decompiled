@@ -292,10 +292,30 @@ SHARE = 0x824F2308                      # shared pointer from an object and its 
 HOME = 0x60                             # above a function's frame its caller left room for eight arguments
 
 
+def walked_back(lines):
+    """the addresses in the frame that the code goes backwards from, and how far with a fixed distance: they are inside a list, not at the start of one"""
+    stepped_down = {m[1] for l in lines for m in [re.fullmatch(r'addi (r\d+),\1,-\d+', l)] if m}
+    held, found = {}, {}
+    for l in lines:
+        given = re.fullmatch(r'addi (r\d+),r1,(\d+)', l)
+        if given:
+            if given[1] not in ('r1', 'r12'): held[given[1]] = int(given[2])
+            continue
+        op, _, rest = l.partition(' ')
+        args = rest.split(',')
+        if re.fullmatch(r'(l|st)\w*x', op) and len(args) == 3:
+            for base, index in (args[1:], args[:0:-1]):
+                if base in held and index in stepped_down: found.setdefault(held[base], 0)
+        before = re.search(r',(-\d+)\((r\d+)\)$', l)
+        if before and before[2] in held: found[held[before[2]]] = min(found.get(held[before[2]], 0), int(before[1]))
+        if args[0] in held and not op.startswith(('st', 'cmp', 'mt', 'b')): held.pop(args[0])
+    return found
+
+
 class Frame:
     before = None
     """the objects a function keeps in its stack frame, for others to fill in or read"""
-    def __init__(self, names, writer, statements, escaped, frame):
+    def __init__(self, names, writer, statements, escaped, frame, lines=()):
         self.declarations, self.regions = [], []
         used, sizes, hints = set(), collections.defaultdict(set), {}
         for s in every(statements):
@@ -307,6 +327,9 @@ class Frame:
                         if base[0] == 'sp': sizes[base[1]].add(x[1])
             if isinstance(s, Store) and s.address[0] == 'sp': sizes[s.address[1]].add(s.size)
         used |= set(sizes)
+        back = walked_back(lines)
+        lowest = min(escaped, default=0)
+        escaped = {o + back[o] if back.get(o) else o for o in escaped if o not in back or back[o] or o == lowest}
         starts = sorted({o for o in escaped if any(o <= u for u in used)})
         starts = [o for i, o in enumerate(starts) if any(o <= u < (starts[i + 1] if i + 1 < len(starts) else 1 << 30) for u in used)]
         if used and starts and starts[0] - 8 <= min(used) < starts[0]: self.before = starts[0]          # an address just before a list, to step through it from
@@ -372,7 +395,7 @@ class Names:
 
     def frame(self, writer, statements):
         self.constants = {}
-        return Frame(self, writer, statements, self.translator.escaped, self.translator.f.frame)
+        return Frame(self, writer, statements, self.translator.escaped, self.translator.f.frame, self.translator.machine.lines.get(self.translator.f.address, ()))
 
     def parameter_kind(self, call, i):
         if call.kind == 'virtual' and call.owner and self.known.is_block(call.owner) and self.known.method_of(call.owner, call.slot):
