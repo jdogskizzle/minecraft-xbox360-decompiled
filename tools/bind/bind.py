@@ -31,7 +31,7 @@ KIND = re.compile(r'^struct (\w+) \{ *// instance ([^\n]+)\n(.*?)^\};', re.M | r
 METHOD = re.compile(r'^\s*([\w:*&<> ]+?)\s+(\w+)\(([^)]*)\)\s*;(?:[ \t]*//[ \t]*(.*))?', re.M)
 
 
-FIXTURE = re.compile(r'\b(list|table|image|ring|definition|number|lists|combinations) at 0x([0-9A-Fa-f]+)(?: of argument (\d))?')
+FIXTURE = re.compile(r'\b(list|table|image|ring|definition|number|lists|combinations|object|level|place|grid|bounds|material) at 0x([0-9A-Fa-f]+)(?: of argument (\d))?')
 
 
 def fixtures(key, *notes):
@@ -184,7 +184,7 @@ def template_glue(binder, headers, sources, root):
                 if not re.search(rf'\b{cls}<{parameter}>::{name}\(', everything): raise SystemExit(f'{cls}<>::{name} is declared but has no body')
                 for kind, qualified, game, constants in kinds:
                     table = binder.vtable.get(f'{cls}<{game}>')
-                    if not table: continue
+                    if not table and not (constant and 'test fixture' in note): continue      # functions of a kind, of no class with a table
                     if constant and constant.group(1) not in constants: continue
                     address = constants[constant.group(1)].upper() if constant else binder.entry(f'{cls}<{game}>', int(slot.group(1)))
                     if address in hooked: continue

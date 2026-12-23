@@ -40,6 +40,7 @@ constexpr uint32_t BELOW = 0x1000;       // how far under the block a second bas
 constexpr uint32_t BLOCK = 0x5800, RANDOM = 0x5700, ARGUMENT = 0x5600, MOCK = 0x5000, MOCK_VTABLE = 0x5100, OBJECT = 0x0, OBJECT_SIZE = 0x2000, LEVEL = 0x2000, LEVEL_SIZE = 0x800,
                    SYNCHED = 0x2800, VTABLE = 0x2C00, ITEMS = 0x3000, ITEM_COUNT = 64, SHAPES = 0x4600, CONSTANTS = 0x82010000;
 uint32_t noop = 0;
+constexpr uint32_t NO_FUNCTIONS = 0x81000000;      // guest addresses below the game's code
 #define MCX_HEX_(x) 0x##x
 #define MCX_HEX(x) MCX_HEX_(x)
 constexpr uint32_t STRING_CONSTRUCTOR = MCX_HEX(MCX_ADDR_std_wstring_wstring), STRING_TIDY = MCX_HEX(MCX_ADDR_std_wstring__Tidy), OPERATOR_DELETE = 0x82B8E638, THROWS_OUT_OF_RANGE = 0x82AE5FA0, WCSLEN = 0x82B8EEA0, STRING_ASSIGN = 0x82228648, STRING_ASSIGN_CSTR = 0x8222B130;
@@ -66,6 +67,7 @@ void scramble(uint32_t at, uint32_t size, Rng& rng) {
 }
 } // namespace
 
+bool callsAreMocked = false;
 std::vector<uint32_t>& needed() { static std::vector<uint32_t> v; return v; }
 struct Item { uint32_t accessorGlobal, vtable; bool flag; };      // a synched value the entities use, and its item class
 std::vector<Item>& items() { static std::vector<Item> v; return v; }
@@ -112,6 +114,40 @@ void shape(uint32_t block, uint32_t key, Rng& r) {
         else if (s.kind == Fixture::Image) store32(at, CONSTANTS);
         else if (s.kind == Fixture::Number) store32(at, r.next() % 32);
         else if (s.kind == Fixture::Lists) lists(at);
+        else if (s.kind == Fixture::Object) store32(at, block + MOCK);
+        else if (s.kind == Fixture::Level) store32(at, block + LEVEL);
+        else if (s.kind == Fixture::Place) {
+            static const int heights[] = {-1, 0, 255, 256};
+            store32(at, r.next() % 48); store32(at + 8, r.next() % 48);
+            store32(at + 4, r.next() % 3 ? r.next() % 256 : heights[r.next() % 4]);
+        } else if (s.kind == Fixture::Grid) {
+            constexpr uint32_t side = 3;
+            uint32_t grid = room(8), rows = room(4 * side);
+            store32(at - 8, r.next() % 2); store32(at - 4, r.next() % 2);
+            store32(at, grid); store32(grid, rows); store32(grid + 4, side);
+            for (uint32_t i = 0; i < side; i++) {
+                uint32_t row = room(8), entries = room(4 * side);
+                store32(rows + 4 * i, row); store32(row, entries); store32(row + 4, side);
+                for (uint32_t n = 0; n < side; n++) store32(entries + 4 * n, r.next() % 5 ? block + MOCK : 0);
+            }
+        } else if (s.kind == Fixture::Bounds) {
+            constexpr uint32_t most = 4, places = most * most * most;
+            for (uint32_t axis = 0; axis < 3; axis++) {
+                uint32_t low = r.next() % 3;
+                store32(at + 4 * axis, low); store32(at + 12 + 4 * axis, low + r.next() % most);
+            }
+            uint32_t ids = room(2 * places), states = room(4 * places);
+            for (uint32_t i = 0; i < places; i++) {
+                uint32_t id = r.next() % 2 ? 0xFFFF : r.next() % 4096;
+                store8(ids + 2 * i, id >> 8); store8(ids + 2 * i + 1, id);
+                store32(states + 4 * i, r.next() % 2 ? block + MOCK : 0);
+            }
+            store32(at + 60, ids); store32(at + 64, states); store32(at + 76, block + MOCK);
+        } else if (s.kind == Fixture::Material) {
+            static const uint32_t materials[] = {0x82C6C168, 0x82C6C170, 0x82C6C14C};      // Material::water, lava, air
+            uint32_t pick = r.next() % 6;
+            store32(block + MOCK + s.offset, pick < 5 ? load32(materials[pick < 3 ? 0 : pick - 2]) : block + MOCK);
+        }
         else if (s.kind == Fixture::Combinations) {
             uint32_t all = room(16), count = lists(all), places = room(16), values = room(16), pointers = load32(all);
             for (uint32_t i = 0; i < count; i++) {
@@ -136,6 +172,31 @@ void shape(uint32_t block, uint32_t key, Rng& r) {
         }
     }
 }
+struct BigArgument { uint32_t address = 0; std::vector<uint8_t> initial, afterGame; };
+BigArgument bigArguments[8];
+
+uint32_t bigArgument(Rng& rng, int copy, int index, uint32_t bytes) {
+    constexpr uint32_t registry = 0x82C64AB4, firstEntry = 46, entries = 319, lastPlainId = 256, extraIds = 768;      // Block::REGISTRY
+    BigArgument& big = bigArguments[index & 7];
+    uint64_t seed = rng.next();
+    if (copy) return big.address;
+    if (big.initial.size() != bytes) { if (big.address) mcx::free(big.address); big.address = alloc(bytes, 0x10000); }
+    Rng r{seed * 2 + 1};
+    big.initial.resize(bytes);
+    uint32_t value = 0, table = load32(registry);
+    for (uint32_t i = 0; i + 1 < bytes; i += 2) {
+        if (r.next() % 8 == 0) {
+            uint32_t entry = r.next() % 4 ? r.next() % entries : 0;
+            if (!table || !load32(table + 4 * (firstEntry + entry))) entry = 0;
+            value = (entry > lastPlainId ? entry + extraIds : entry) << 4 | (r.next() & 15);
+        }
+        big.initial[i] = uint8_t(value >> 8); big.initial[i + 1] = uint8_t(value);
+    }
+    std::memcpy(ptr(big.address), big.initial.data(), bytes);
+    big.afterGame.clear();
+    return big.address;
+}
+
 struct FilledOnce { uint32_t address, bytes; };
 std::vector<FilledOnce>& filledOnce() { static std::vector<FilledOnce> v; return v; }
 void declareFilledOnce(uint32_t address, uint32_t bytes) { filledOnce().push_back({address, bytes}); }
@@ -179,6 +240,7 @@ void resetGlobals(bool keepGameResult) {
 bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
     if (!noop) return false;
     demandPages = 0;
+    for (BigArgument& big : bigArguments) big.afterGame.clear();
     // memory outside the sandbox that earlier runs may have written through null or garbage pointers
     guarded([] { std::memset(g_base, 0, 0x2000); });
     resetGlobals(false);
@@ -234,10 +296,12 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
         }
         // an object that mocked calls can return: its vtable's every entry is a function that does nothing
         store32(block + MOCK, block + MOCK_VTABLE);
-        for (uint32_t i = 0; i < 0x100; i++) store32(block + MOCK_VTABLE + 4 * i, noop);
+        // When calls are mocked, every entry is an address of its own (of no function), so that calling the wrong method shows.
+        auto method = [&](uint32_t slot) { return callsAreMocked ? NO_FUNCTIONS + 4 * slot : noop; };
+        for (uint32_t i = 0; i < 0x100; i++) store32(block + MOCK_VTABLE + 4 * i, method(i));
         // An argument is either an object itself or a shared_ptr to one. Its first word points at the mock object, which
         // works as both: as the pointed-to object it has the mock vtable, and as a vtable its entries do nothing.
-        for (uint32_t i = 1; i < 0x40; i++) store32(block + MOCK + 4 * i, noop);
+        for (uint32_t i = 1; i < 0x40; i++) store32(block + MOCK + 4 * i, method(i));
         for (uint32_t i = 0; i < 4; i++) store32(block + ARGUMENT + 0x40 * i, block + MOCK);
         shape(block, vtable, r);
         sandbox.object[0] = sandbox.object[1] = block + OBJECT;
@@ -267,6 +331,9 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
 }
 
 void between(Sandbox& sandbox) {
+    for (BigArgument& big : bigArguments) if (big.address) {
+        big.afterGame.assign(ptr(big.address), ptr(big.address) + big.initial.size());
+    }
     sandbox.afterGame.assign(ptr(sandbox.block[0]), ptr(sandbox.block[0]) + BLOCK);
     std::memcpy(ptr(sandbox.block[0]), sandbox.initial.data(), BLOCK);
     if (!sandbox.below.empty()) std::memcpy(ptr(sandbox.block[0]) - BELOW, sandbox.below.data(), BELOW);
@@ -280,10 +347,20 @@ void between(Sandbox& sandbox) {
     for (uint32_t page : mappedOnDemand) madvise(ptr(page), 0x1000, MADV_DONTNEED);
     for (const Outside& saved : pointedAt)
         guarded([&] { if (std::memcmp(g_base + saved.address, saved.bytes, POINTED_AT)) std::memcpy(g_base + saved.address, saved.bytes, POINTED_AT); });
+    // last: a garbage pointer may have led to one of these, and what it led to was just put back
+    for (BigArgument& big : bigArguments) if (big.address) std::memcpy(ptr(big.address), big.initial.data(), big.initial.size());
 }
 
 std::string differences(const Sandbox& sandbox) {
     if (sandbox.afterGame.empty()) return "";
+    for (BigArgument& big : bigArguments)
+        for (size_t o = 0; o + 4 <= big.afterGame.size(); o += 4) {
+            uint32_t a = __builtin_bswap32(*reinterpret_cast<const uint32_t*>(big.afterGame.data() + o)), b = load32(big.address + uint32_t(o));
+            if (a == b) continue;
+            char text[160];
+            std::snprintf(text, sizeof text, "big argument %d +0x%zX differs: 0x%08X in the game, 0x%08X in the rewrite", int(&big - bigArguments), o, a, b);
+            return text;
+        }
     const uint8_t* game = sandbox.afterGame.data();
     const uint8_t* rewrite = ptr(sandbox.block[0]);
     auto word = [](const uint8_t* at) { uint32_t v; std::memcpy(&v, at, 4); return __builtin_bswap32(v); };

@@ -64,6 +64,27 @@ def callers(targets):
     return found
 
 
+def state_accessors():
+    """value type -> {'getFrom': , 'setOn': } : BlockState::getValue<T> and setValue<T>, all with the code of the ones for a direction"""
+    end = dict(zip(code.starts, code.starts[1:]))
+    def shape(address):
+        stop, out = end.get(address, address), []
+        while stop > address and word(stop - 4) == 0: stop -= 4
+        for pc in range(address, stop, 4):
+            w = word(pc); op = w >> 26
+            if op in (14, 15): w &= 0xFFFF0000                        # an address being built
+            elif op in (34, 32, 36, 38): w &= 0x03FFFFFF              # a byte (bool) or a word
+            elif op == 18: w = op << 26
+            out.append(w)
+        return out
+    found = {}
+    for name, example in (('getFrom', 0x82222998), ('setOn', 0x82222B48)):
+        wanted, size = shape(example), end[example] - example
+        for a in code.starts[:-1]:
+            if end[a] - a <= size + 8 and shape(a) == wanted: found.setdefault(code(a)[0][0], {})[name] = a
+    return found
+
+
 def kind_name(game):
     if game in ('bool', 'int'): return game.capitalize()
     text = game.replace('_const', '').rstrip('*')
@@ -79,6 +100,7 @@ def main():
         if m2 := re.match(r'BlockStatePredicate::PredicateConversion<(.*)>$', p[0]): converted[m2.group(1)] = int(p[2], 16)
         if m and p[3] == '0': tables.setdefault(m.group(2), {})[m.group(1)] = int(p[2], 16)
     property_type = 0x82C16630
+    accessors = state_accessors()
     users = references({t for v in tables.values() for t in v.values()})
     entry = lambda table, name: word(table + 4 * SLOT[name])
     out = ['// Written by tools/rewrite/property_kinds.py. Do not edit.',
@@ -119,6 +141,7 @@ def main():
             own = {'bool': 0x82246590, 'int': 0x823C67F0}[game]           # BooleanProperty's and IntegerProperty's hashCode
             hashing = code(own)[2][1]
             rows += [('hashValues', hashing), ('hasherMade', code(hashing)[1][0])]
+        rows += accessors.get(built[0], {}).items()
         if game in converted:
             conversions.append(kind_name(game))
             rows.append(('conversionVtable', converted[game]))

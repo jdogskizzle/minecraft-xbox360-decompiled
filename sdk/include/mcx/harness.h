@@ -90,6 +90,12 @@ enum class Fixture {
     Number,         // a small number, for what is used as an index
     Lists,          // a begin and an end: up to three pointers to Lists of a few numbers
     Combinations,   // a pointer to Lists, then a place in each of them, how many, room for the numbers there, how many (a Cartesian product's iterator)
+    Object,         // a pointer to an object whose calls are mocked
+    Level,          // a pointer to the sandbox's level
+    Place,          // three numbers: a block position, inside the world's height or just outside it
+    Grid,           // a pointer to rows of objects (some missing) and their number; the two words before it are where the grid starts
+    Bounds,         // a BlockStateCache: a small box, the box asked for, and the two arrays with a place for every block in it
+    Material,       // not in the object, but at that offset in the object mocked calls return: water, lava, air or something else
 };
 // Global data that the game fills in the first time it is asked for: empty at the start of every run.
 void declareFilledOnce(uint32_t address, uint32_t bytes);
@@ -100,8 +106,15 @@ inline void addUntested(const char* name) {
     add({name, [](Rng&, std::string& detail, bool) { detail = "not tested: the harness cannot make its arguments (is a pointer declared as a number?)"; return Verdict::Fault; }});
 }
 
+// Memory for an argument too big for the sandbox (its class says how big, as `testBytes`), the same for both runs:
+// block ids of the game's own blocks. What the runs leave in it is compared.
+uint32_t bigArgument(Rng& rng, int copy, int index, uint32_t bytes);
+
+extern bool callsAreMocked;      // in the run being prepared
+
 template <class T> T generate(Rng& rng, const Sandbox& sandbox, int copy, int index) {
-    if constexpr (std::is_pointer_v<T>) return fromAddress<std::remove_pointer_t<T>>(argumentObject(sandbox, copy, index));
+    if constexpr (requires { std::remove_pointer_t<T>::testBytes; }) return fromAddress<std::remove_pointer_t<T>>(bigArgument(rng, copy, index, std::remove_pointer_t<T>::testBytes));
+    else if constexpr (std::is_pointer_v<T>) return fromAddress<std::remove_pointer_t<T>>(argumentObject(sandbox, copy, index));
     else if constexpr (std::is_same_v<T, bool>) return rng.next() & 1;
     else if constexpr (std::is_floating_point_v<T>) {
         static const float common[] = {0, 1, -1, 0.5f, 2, 3, 10, 100};
@@ -140,6 +153,7 @@ void addCase(const char* name, uint32_t vtable, int slot, int first, bool hasPoi
         // memory, so two runs of the same code need not agree: only the mocked pass is meaningful.
         if (!mocked && hasPointer) { detail = "not run for real: it takes a pointer argument"; return Verdict::Fault; }
         Sandbox sandbox;
+        callsAreMocked = mocked;
         if (!prepare(sandbox, vtable, rng)) return Verdict::Fault;
         Rng forGame = rng, forRewrite = rng;
         auto make = [&](Rng& r, int copy) {
