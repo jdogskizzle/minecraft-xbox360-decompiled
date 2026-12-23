@@ -464,22 +464,17 @@ void mockWhenCalled(uint32_t address) { answeredFor().insert(address); }
 
 // What is known of the game's functions from their code (tools/harness/function_facts.py): those that leave their first argument
 // in r3, or f1 as it was, for which a canned answer must do the same; and those that do not look at r3 at all.
-struct FunctionFacts { std::set<uint32_t> keepsFirst, keepsNumber, ignoresFirst; };
-const FunctionFacts& facts() {
-    static const FunctionFacts all = [] {
-        FunctionFacts f;
+enum class Fact : uint32_t { keepsFirst = 1, keepsNumber = 2, ignoresFirst = 4 };
+struct FunctionFacts { uint32_t address, facts; };
+constexpr FunctionFacts FUNCTION_FACTS[] = {          // in the order of their addresses
 #if __has_include("function_facts.inc")
-#define KEEPS_FIRST(address) f.keepsFirst.insert(f.keepsFirst.end(), address);
-#define KEEPS_NUMBER(address) f.keepsNumber.insert(f.keepsNumber.end(), address);
-#define IGNORES_FIRST(address) f.ignoresFirst.insert(f.ignoresFirst.end(), address);
 #include "function_facts.inc"
-#undef KEEPS_FIRST
-#undef KEEPS_NUMBER
-#undef IGNORES_FIRST
 #endif
-        return f;
-    }();
-    return all;
+    {0xFFFFFFFF, 0}};
+bool known(uint32_t address, Fact fact) {
+    const FunctionFacts* found = std::lower_bound(std::begin(FUNCTION_FACTS), std::end(FUNCTION_FACTS), address,
+                                                  [](const FunctionFacts& f, uint32_t wanted) { return f.address < wanted; });
+    return found != std::end(FUNCTION_FACTS) && found->address == address && found->facts & uint32_t(fact);
 }
 
 bool answer(PPCContext& ctx, uint32_t address);
@@ -538,12 +533,12 @@ bool answer(PPCContext& ctx, uint32_t address) {
         store32(ctx.r3.u32, 0);
         store32(ctx.r3.u32 + 4, (h >> 32) & 1 ? m.object : 0);
     }
-    if (!facts().keepsFirst.count(address)) switch (h & 3) {
+    if (!known(address, Fact::keepsFirst)) switch (h & 3) {
         case 0: ctx.r3.u64 = 0; break;
         case 1: case 2: ctx.r3.u64 = 1; break;       // 0 and 1 only: the callee may return a bool, which the game never sees as anything else
         default: ctx.r3.u64 = m.object; break;
     }
-    if (!facts().keepsNumber.count(address)) ctx.f1.f64 = double(float((h >> 16) % 2000) / 100.0f - 10.0f);
+    if (!known(address, Fact::keepsNumber)) ctx.f1.f64 = double(float((h >> 16) % 2000) / 100.0f - 10.0f);
     if (getenv("MCX_HARNESS_TRACE")) log("harness: mock #%zu addr=%08X r3 now=%llX f1 now=%g  (in r3=%llX r4=%llX) mem[r3+1528]=%08X mem[r3+248]=%08X", m.calls.size(), address, (unsigned long long)ctx.r3.u64, ctx.f1.f64, (unsigned long long)c.r[0], (unsigned long long)c.r[1], load32(c.r[0] + 1528), load32(c.r[0] + 248));
     m.calls.push_back(c);
     return true;
@@ -588,7 +583,7 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite) {
         }
         // a call the rewrite made itself says which registers it passed; for one made by game code inside the rewrite only the first is compared
         // (and not when the callee ignores it, or there is none: a call through an empty slot of a made-up method table)
-        bool firstMatters = b[i].function && !facts().ignoresFirst.count(b[i].function);
+        bool firstMatters = b[i].function && !known(b[i].function, Fact::ignoresFirst);
         int mask = b[i].integers < 0 ? firstMatters : b[i].integers, floats = b[i].floats < 0 ? 0 : std::min(b[i].floats, 4);
         for (int k = 0; k < 8; k++) {
             if (!(mask >> k & 1)) continue;

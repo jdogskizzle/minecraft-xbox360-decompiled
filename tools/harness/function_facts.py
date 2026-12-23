@@ -15,6 +15,10 @@ machine = Machine()
 facts = {'KEEPS_FIRST': [a for a, changed in machine.clobbers.items() if 'r3' not in changed],
          'KEEPS_NUMBER': [a for a, changed in machine.clobbers.items() if 'f1' not in changed],
          'IGNORES_FIRST': [a for a, takes in machine.takes.items() if 'r3' not in takes]}
-text = ''.join(f'{kind}(0x{a:08X})\n' for kind, found in facts.items() for a in sorted(found))
+BIT = {'KEEPS_FIRST': 1, 'KEEPS_NUMBER': 2, 'IGNORES_FIRST': 4}          # Fact in runtime/harness.cpp
+known = {}
+for kind, found in facts.items():
+    for a in found: known[a] = known.get(a, 0) | BIT[kind]
+text = ''.join(f'{{0x{a:08X}, {bits}}},\n' for a, bits in sorted(known.items()))
 if not os.path.exists(sys.argv[1]) or open(sys.argv[1]).read() != text: open(sys.argv[1], 'w').write(text)
 print('function facts: ' + ', '.join(f'{len(found)} {kind.lower()}' for kind, found in facts.items()))
