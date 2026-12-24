@@ -33,6 +33,9 @@ NAMES = {'BlockPos': 'pos', 'BlockState': 'state', 'CompoundTag': 'tag', 'Living
          'LevelChunk': 'chunk', 'ChunkPrimer': 'primer', 'BoundingBox': 'box', 'WideString': 'text', 'ConsoleSaveFile': 'save', 'DamageSource': 'source'}
 STANDARD = {'std::wstring': 'WideString', 'wstring': 'WideString'}
 FIELDS[('BlockEntity', 0x10)] = 'Level'
+FIELDS[('FJ_FuiNode', 0x4)] = 'fuiRenderNode'              # what a control of the interface is drawn with, and back
+FIELDS[('fuiRenderNode', 0xDC)] = 'fuiRenderNodeTimeline'
+FIELDS[('fuiRenderNode', 0xE0)] = 'FJ_FuiNode'
 
 
 def identifier(name):

@@ -1415,6 +1415,7 @@ class Translator:
 
     def leaves_number(self, address):
         """does the code of a function put a number in f1 for its caller? (Whether any caller was seen to read it does not say: it may be passed on.)"""
+        if address in (RELEASE, DELETE): return False
         lines, gives = self.machine.lines.get(address, ()), self.machine.gives.get(address)
         writes = any(re.match(r'(l|f)\w+ f1(,|$)', l) and not l.startswith('fcmp') for l in lines)
         called = [int(l.split()[-1][2:], 16) for l in lines if re.match(r'bl? 0x', l)]
@@ -1590,7 +1591,7 @@ class Translator:
         if first and self.origin(state.regs.get('r4', C(0))) != object_: self.through_pointer(raw, state, out, live, tail); return
         owner = self.types.object(object_)
         self.site_slot = slot
-        written = self.guess(state, first) | {r for r in self.machine.passed.get(self.f.address, ()) if state.regs.get(r) == ('arg', r)}
+        written = self.guess(state, first) | {r for r in self.machine.passed.get(self.f.address, ()) if state.regs.get(r) == ('arg', r)} | self.handed_on(state)
         takes = self.types.virtual(owner, slot, written) if owner else None
         if takes is None: takes = written
         elif first: takes = set(takes) | {'r3', 'r4'}
@@ -1624,10 +1625,14 @@ class Translator:
         if choice: args.insert(1, choice(owner)); call.chosen = True
         self.finish_call(call, state, out, live, tail)
 
+    def handed_on(self, state):
+        """the numbers a method was given that its own code never looks at: they are for the first one it calls"""
+        return {r for r in self.takes if r[0] == 'f' and state.regs.get(r) == ('arg', r) and r in self.machine.untouched(self.f)}
+
     def through_pointer(self, target, state, out, live, tail):
         """a call of whatever function an address leads to"""
         if target is None: raise Unsupported('a call through nothing known')
-        takes = self.guess(state, False) | ({'r3'} if 'r3' in self.unread or 'r3' in state.regs else set())
+        takes = self.guess(state, False) | self.handed_on(state) | ({'r3'} if 'r3' in self.unread or 'r3' in state.regs else set())
         args = self.arguments(takes, state)
         call = Call('pointer', None, [target] + args)
         self.finish_call(call, state, out, live, tail)
