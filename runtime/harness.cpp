@@ -538,6 +538,8 @@ bool answer(PPCContext& ctx, uint32_t address) {
         case 1: case 2: ctx.r3.u64 = 1; break;       // 0 and 1 only: the callee may return a bool, which the game never sees as anything else
         default: ctx.r3.u64 = m.object; break;
     }
+    // the upper half too: whoever keeps all 64 bits has to be given them by the rewrite as well
+    if (!known(address, Fact::keepsFirst)) ctx.r3.u64 |= (h | 1) << 32;
     if (!known(address, Fact::keepsNumber)) ctx.f1.f64 = double(float((h >> 16) % 2000) / 100.0f - 10.0f);
     if (getenv("MCX_HARNESS_TRACE")) log("harness: mock #%zu addr=%08X r3 now=%llX f1 now=%g  (in r3=%llX r4=%llX) mem[r3+1528]=%08X mem[r3+248]=%08X", m.calls.size(), address, (unsigned long long)ctx.r3.u64, ctx.f1.f64, (unsigned long long)c.r[0], (unsigned long long)c.r[1], load32(c.r[0] + 1528), load32(c.r[0] + 248));
     m.calls.push_back(c);
@@ -564,8 +566,8 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite) {
         log("harness: calls, rewrite:%s", r.c_str());
     }
     // a pointer into the object's own block compares by position; a pointer into the stack just as a stack object
-    auto same = [&](uint64_t x64, uint64_t y64, int width) {
-        if (width == 8) return x64 == y64;                 // a structure of two words (a list and its length): compared as is
+    std::function<bool(uint64_t, uint64_t, int)> same = [&](uint64_t x64, uint64_t y64, int width) {
+        if (width == 8) return x64 == y64 || same(x64 >> 32, y64 >> 32, 4) && same(uint32_t(x64), uint32_t(y64), 4);          // a structure of two words (a list and its length), or a number
         uint32_t x = uint32_t(x64), y = uint32_t(y64);
         if (x == y) return true;
         uint32_t bx = game.impl->block, by = rewrite.impl->block;

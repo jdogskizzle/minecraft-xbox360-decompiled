@@ -127,10 +127,14 @@ template <class T> T generate(Rng& rng, const Sandbox& sandbox, int copy, int in
         switch (rng.next() % 3) {
             case 0: return T(rng.next() % 4);
             case 1: return T(int(rng.next() % 200) - 100);
-            default: return T(rng.next());
+            default:
+                if constexpr (sizeof(T) == 8) return T(uint64_t(rng.next()) << 32 | rng.next());
+                else return T(rng.next());
         }
     }
 }
+
+constexpr uint32_t JUNK = 0x5A17C3E9;      // for the upper halves of registers that hold a word
 
 template <class R> bool same(const R& a, const R& b) { return std::memcmp(&a, &b, sizeof(R)) == 0; }
 template <class R> std::string show(const R& v) {
@@ -171,7 +175,7 @@ void addCase(const char* name, uint32_t vtable, int slot, int first, bool hasPoi
         std::string returned;
         std::conditional_t<std::is_void_v<R>, int, R> a{}, b{};
         if constexpr (std::is_void_v<R>) {
-            ok = guarded([&] { clearStack(); Switch s(gameCalls, mocked); std::apply([&](A... x) { gameCall(sandbox, original, x...); }, gameArgs); });
+            ok = guarded([&] { clearStack(); Switch s(gameCalls, mocked); abi::upperHalves = JUNK; std::apply([&](A... x) { gameCall(sandbox, original, x...); }, gameArgs); });
             if (!ok) { detail = "the game's code faulted: " + where(); return Verdict::Fault; }
             between(sandbox);
             gameFinished();
@@ -184,7 +188,7 @@ void addCase(const char* name, uint32_t vtable, int slot, int first, bool hasPoi
             }
             ok = guarded([&] { clearStack(); Switch s(rewriteCalls, mocked); abi::OverrideScope scope(slot >= 0 ? rewritten : nullptr, slot); std::apply([&](A... x) { rewriteCall(sandbox, rewritten, x...); }, rewriteArgs); });
         } else {
-            ok = guarded([&] { clearStack(); Switch s(gameCalls, mocked); a = std::apply([&](A... x) { return gameCall(sandbox, original, x...); }, gameArgs); });
+            ok = guarded([&] { clearStack(); Switch s(gameCalls, mocked); abi::upperHalves = JUNK; a = std::apply([&](A... x) { return gameCall(sandbox, original, x...); }, gameArgs); });
             if (!ok) { detail = "the game's code faulted: " + where(); return Verdict::Fault; }
             between(sandbox);
             gameFinished();

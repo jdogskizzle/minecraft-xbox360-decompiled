@@ -13,14 +13,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, '..', 'analysis'))
 sys.path.insert(0, os.path.join(HERE, '..', 'java'))
-import asm, layout
+import asm, doublewords, layout
 from block_methods import BONEMEAL, NEW_BLOCK_ENTITY, helpers, split, table
 from block_methods import method as signature
 from cpp import bodies, BYTES, KEYWORDS, WIDTH, Tidier, Writer, deep, every, expressions
 from decomp import ROOT, WORK, functions
 from machine import IMPORTS, Machine
 from tidy_slots import load_table
-from translate import RELEASE, C, Call, Eval, If, Let, Return, Store, Translator, Types, Unsupported, add, boolean, is_c, signed, walk, wide
+from translate import RELEASE, Assign, C, Call, Eval, If, Let, Return, Store, Translator, Types, Unsupported, add, boolean, is_c, signed, walk, wide
 import translate
 
 GAME = os.path.join(WORK, 'game')
@@ -208,13 +208,19 @@ class Known(Types):
         except (Unsupported, RecursionError, KeyError, IndexError): pass
         return TRUTHFUL[address]
 
+    def doublewords(self):
+        """what the callers show of arguments and results that fill 64 bits: ({(function, register)}, {function})"""
+        if not hasattr(self, 'surveyed'): self.surveyed = doublewords.survey(self.machine)
+        return self.surveyed
+
     def long_function(self, address, depth=0):
         """does a function give a number of 64 bits?"""
         if address in LONG: return LONG[address]
+        if address in self.doublewords()[1]: LONG[address] = True; return True
         LONG[address] = False
         lines = self.machine.lines.get(address, ())
         last = [l for l in lines if l.startswith('b 0x') and l[2:] != f'0x{address:08x}' and int(l[4:], 16) in self.machine.lines]
-        if depth > 4 or 'r3' not in self.machine.gives.get(address, ()) or not (last or any(l.startswith(('ld r3,', 'ldx r3', 'mulld r3', 'divd r3', 'rldi', 'add r3', 'subf r3', 'sradi r3', 'or r3', 'mr r3')) for l in lines)): return False
+        if depth > 4 or 'r3' not in self.machine.gives.get(address, ()) and not any(l.startswith('ld r3,') and '(r1)' not in l for l in lines) or not (last or any(l.startswith(('ld r3,', 'ldx r3', 'mulld r3', 'divd r3', 'rldi', 'add r3', 'subf r3', 'sradi r3', 'or r3', 'mr r3')) for l in lines)): return False
         if not last and not any(re.match(r'(ld |ldx|mulld|divd|rldi|sradi|mulhd)', l) and not re.match(r'ld r(1[4-9]|2\d|3[01]),-?\d+\(r1\)', l) for l in lines): return False
         known = self
         class Plain(Types):
@@ -868,8 +874,54 @@ class Family:
         self.known.parameters, self.known.owner = registers, cls
         translator = Translator(self.machine, self.known)
         this = 'r4' if first else 'r3'
-        code = translator.translate(address, {'void': None, 'double': 'f1'}.get(result, 'r3'), {this: ('add', ('arg', this), ('c', base))} if base else {})
+        wide_arguments = {r for r, (kind, _) in registers.items() if r[0] == 'r' and kind in ('uint64_t', 'int64_t')}
+        code = translator.translate(address, {'void': None, 'double': 'f1'}.get(result, 'r3'), {this: ('add', ('arg', this), ('c', base))} if base else {}, wide_arguments)
+        translate.WIDE_ARGUMENTS.clear(); translate.WIDE_ARGUMENTS.update(wide_arguments)          # for the writing, which asks as well
+        widen(code, result == 'uint64_t', self.known.doublewords()[0])
         return registers, translator, code
+
+
+PLAIN_SUMS = ('add', 'sub', 'xor', 'or')
+LONG_SUMS = ('sum64', 'sub64', 'op64')
+
+
+def widen(code, result, arguments):
+    """Values that are kept, handed on, returned or calculated with all their 64 bits have 64 bits, and so has a variable that is given such
+    a value anywhere. `result` says whether the function gives so many, `arguments` are the (function, register) that take them."""
+    code = list(every(code))
+    changed = True
+    def is_wide(e): return wide(e) or e[0] in PLAIN_SUMS and any(is_wide(x) for x in e[1:3])
+    def whole(e):
+        """all 64 bits of a value are looked at"""
+        nonlocal changed
+        if e is None: return
+        if e[0] == 'call' and not wide(e) and e[1].result != 'f1': e[1].wide = changed = True
+        elif e[0] == 'sel': whole(e[2]); whole(e[3])
+        elif e[0] in PLAIN_SUMS: whole(e[1]); whole(e[2])
+        elif e[0] == 'var' and not e[1].wide and not e[1].floating:
+            e[1].wide = changed = True
+            whole(e[1].init)
+            for s in code:
+                if isinstance(s, (Let, Assign)) and s.var is e[1]: whole(s.value)
+    def given(call):
+        if call.kind != 'direct': return
+        for i, value in enumerate(call.args[:8]):
+            if (call.target, 3 + i) in arguments: whole(value)
+    def look(e):
+        if e[0] == 'call': given(e[1])
+        if e[0] in LONG_SUMS or is_wide(e) and e[0] in PLAIN_SUMS:          # a sum of 64 bits takes all of what goes into it
+            operands = e[1:3] if e[0] != 'op64' else e[2:3] if e[1] in ('<<', '>>', '>>u', '~') else e[2:4]
+            for x in operands:
+                if x[0] in ('call', 'var'): whole(x)
+    while changed:
+        changed = False
+        for s in code:
+            if isinstance(s, Return) and result: whole(s.value)
+            if isinstance(s, Store) and s.size == 'u64': whole(s.value)
+            if isinstance(s, Eval): given(s.call)
+            if isinstance(s, (Let, Assign)) and s.value is not None and not s.var.wide and not s.var.floating and is_wide(s.value): s.var.wide = changed = True
+            for e in expressions(s):
+                for x in deep(e): look(x)
 
 
 def hand_on(family):

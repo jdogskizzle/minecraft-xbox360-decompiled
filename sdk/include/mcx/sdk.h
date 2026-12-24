@@ -93,7 +93,10 @@ inline be<uint64_t>& stackSlot(PPCContext& c, int i) { return *reinterpret_cast<
 struct Slots { int integer = 0, floating = 0, integerSlots = 0; uint8_t width[8] = {}; };   // integerSlots: bit i set when register slot i holds an integer or pointer
 // Which integer registers (a bit mask) and how many floating-point registers the last SDK call to the game passed (the test harness compares those).
 extern thread_local int lastCallIntegers, lastCallFloats;
-extern thread_local uint8_t lastCallWidth[8];     // bytes the call passed in each integer register (1, 2 or 4)
+extern thread_local uint8_t lastCallWidth[8];     // bytes the call passed in each integer register (1, 2, 4 or 8)
+// What the upper halves of the registers that hold a word are filled with in the next call (the test harness: code that looks at them
+// takes 64 bits, and a rewrite that says it is given a word is wrong).
+extern thread_local uint32_t upperHalves;
 
 // a structure in game layout that the game passes by value and that does not fit in one register
 template <class T> constexpr bool byValue = std::is_class_v<T> && sizeof(T) > 8 && sizeof(T) % 8 == 0;
@@ -116,7 +119,7 @@ template <class T> void put(PPCContext& c, Slots& s, T v) {
         else stackSlot(c, s.integer) = uint64_t(v);
     } else {
         s.integerSlots |= 1 << s.integer;
-        s.width[s.integer] = std::is_pointer_v<T> ? 4 : sizeof(T) > 4 ? 4 : sizeof(T);
+        s.width[s.integer] = std::is_pointer_v<T> ? 4 : sizeof(T);
         if constexpr (std::is_pointer_v<T>) gpr(c, s.integer).u64 = toAddress(v);
         else if constexpr (std::is_signed_v<T>) gpr(c, s.integer).u64 = uint64_t(int64_t(v));
         else gpr(c, s.integer).u64 = uint64_t(v);
@@ -162,6 +165,12 @@ template <class R, class... A> R invoke(PPCFunc* function, A... args) {
     [[maybe_unused]] Slots s;
     (put(c, s, args), ...);
     lastCallIntegers = s.integerSlots; lastCallFloats = s.floating; std::memcpy(lastCallWidth, s.width, 8);
+#ifdef MCX_HARNESS_BUILD
+    if (upperHalves) {
+        for (int i = 0; i < 8; i++) if (s.width[i] == 4) gpr(c, i).u64 = uint64_t(upperHalves) << 32 | gpr(c, i).u32;
+        upperHalves = 0;
+    }
+#endif
     function(c, g_base);
     return result<R>(c);
 }

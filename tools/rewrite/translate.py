@@ -102,11 +102,15 @@ def truth(e): return boolean(e) and e[0] != 'c'
 WIDE_RESULTS = {0x82458F10, 0x82400300}              # Mth::getSeed, Level::getGameTime
 
 
+WIDE_ARGUMENTS = set()                               # the registers of the arguments of 64 bits, in the function that is being translated
+
+
 def wide(e):
     """does a value have 64 bits?"""
     k = e[0]
     if k == 'ld': return e[1] == 'u64'
     if k == 'var': return e[1].wide
+    if k == 'arg': return e[1] in WIDE_ARGUMENTS
     if k == 'sel': return wide(e[2])
     if k == 'call': return e[1].wide or e[1].kind == 'direct' and e[1].target in WIDE_RESULTS
     return k in ('seeds', 'pair', 'shl64', 'sum64', 'sub64', 'op64', 'c64', 'd2l', 'bits64')
@@ -276,7 +280,14 @@ class Translator:
     def __init__(self, machine, types=None):
         self.machine, self.types = machine, types or Types()
 
-    def translate(self, address, returns=None, start={}):
+    def translate(self, address, returns=None, start={}, wide_arguments=()):
+        """the function's statements; `wide_arguments` are the registers of its arguments of 64 bits"""
+        outside = set(WIDE_ARGUMENTS)                            # a function is looked at while another one is translated
+        WIDE_ARGUMENTS.clear(); WIDE_ARGUMENTS.update(wide_arguments)
+        try: return self.translate_all(address, returns, start)
+        finally: WIDE_ARGUMENTS.clear(); WIDE_ARGUMENTS.update(outside)
+
+    def translate_all(self, address, returns, start):
         self.numbers = set()                                     # the calls whose result is a number, though it is also held against zero
         self.long_results = set()                                # the calls that give a number of 64 bits
         self.cut, self.unset, self.patience, self.wanted = None, {}, 1, set()

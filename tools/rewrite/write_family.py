@@ -445,6 +445,7 @@ class System(Family):
         for i, r in enumerate(places):
             kind, label = self.parameter(r, merged[r], named[i], i, r in self.known.doubted[a])
             if i < len(hint) and hint[i] and (hint[i][0] is None or r[0] != 'f') and r not in self.known.doubted[a]: kind, label = hint[i][0] or kind, hint[i][1]
+            if r[0] == 'r' and kind != 'uint64_t' and any((v, int(r[1:])) in k.doublewords()[0] for v in [a] + versions): kind, label = 'uint64_t', label if kind == 'uint32_t' else 'value' if i == 0 else f'value{i + 1}'
             if r[0] != 'f' and name.startswith('set') and len(places) == 1 and len(name) > 3 and label.startswith(('value', 'object')): label = name[3].lower() + name[4:]
             base, n = label, 2
             while label in used or label in KEYWORDS: label = f'{base}{n}'; n += 1
@@ -455,7 +456,7 @@ class System(Family):
             values = [strip(v) for v in self.returned[a]]
             others = [strip(v) for x in versions if self.returned.get(x) and self.gives(x) is not False for v in self.returned[x]]
             if all(boolean(v) for v in values + others): result = 'bool'
-            elif any(wide(v) for v in values): result = 'uint64_t'
+            elif any(wide(v) for v in values + others) or any(k.long_function(v) for v in [a] + versions): result = 'uint64_t'
         if first:
             shapes = {u[1:] for u in self.usage[a]['r3'] if isinstance(u, tuple) and u[0] == 'stored'}
             out = 'SharedPtr*' if shapes and {(0, 'u32'), (4, 'u32')} == shapes else 'BlockPos*' if shapes == {(0, 'u32'), (4, 'u32'), (8, 'u32')} else 'void*'

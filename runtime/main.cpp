@@ -3,6 +3,7 @@
 // variable imports, and runs the title's entry point on a guest main thread.
 //
 // usage: mcx <default.xex> <game directory> <title update files directory> <user data directory>
+#include <execinfo.h>
 #include <csetjmp>
 #include "guest.h"
 #include "thread.h"
@@ -41,6 +42,8 @@ void log(const char* fmt, ...) {
     va_end(ap);
 }
 
+static constexpr int MOST_FRAMES_SHOWN = 40;
+
 void fatal(const char* fmt, ...) {
     if (harness::guard) {            // the test harness gave the game's code an object it could not work with
         harness::faultAddress = 0;
@@ -55,6 +58,10 @@ void fatal(const char* fmt, ...) {
     va_end(ap);
     if (GuestThread* t = currentThread())
         std::fprintf(stderr, "[mcx]   guest thread %u, lr 0x%08X\n", t->id, t->ctx.lr == 0 ? 0u : uint32_t(t->ctx.lr));
+    // which functions led here, the game's and the rewritten ones
+    void* frames[MOST_FRAMES_SHOWN];
+    std::fflush(stderr);
+    backtrace_symbols_fd(frames, backtrace(frames, MOST_FRAMES_SHOWN), 2);
     std::fflush(stderr);
     std::_Exit(1);
 }

@@ -88,6 +88,7 @@ namespace {
 thread_local std::vector<std::pair<const void*, int>> running;
 }
 thread_local int abi::lastCallIntegers = -1, abi::lastCallFloats = -1;
+thread_local uint32_t abi::upperHalves = 0;
 thread_local uint8_t abi::lastCallWidth[8] = {4, 4, 4, 4, 4, 4, 4, 4};
 abi::OverrideScope::OverrideScope(const void* object, int slot) { running.push_back({object, slot}); }
 abi::OverrideScope::~OverrideScope() { running.pop_back(); }
