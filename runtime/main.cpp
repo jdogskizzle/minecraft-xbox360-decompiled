@@ -4,6 +4,8 @@
 //
 // usage: mcx <default.xex> <game directory> <title update files directory> <user data directory>
 #include <execinfo.h>
+#include <unistd.h>
+#include <sys/mman.h>
 #include <csetjmp>
 #include "guest.h"
 #include "thread.h"
@@ -167,6 +169,29 @@ void onFault(int sig, siginfo_t* info, void*) {
 
 using namespace mcx;
 
+// For finding out which rewritten method makes a run go wrong: MCX_MOD_LEFT_TO_THE_GAME names a file with pairs of places in this program
+// (tools/rewrite/left_to_the_game.py writes it). The function at the first is made to go on to the one at the second: a rewritten method
+// to the game's own code. The first line is the place of leaveToTheGame itself.
+extern "C" __attribute__((noinline, used)) void leaveToTheGame() {
+    const char* path = getenv("MCX_MOD_LEFT_TO_THE_GAME");
+    if (!path || !*path) return;
+    std::ifstream file(path);
+    if (!file) fatal("cannot open %s", path);
+    uint64_t own = 0, from = 0, to = 0;
+    file >> std::hex >> own;
+    uint8_t* start = reinterpret_cast<uint8_t*>(&leaveToTheGame) - own;
+    const uintptr_t pageSize = uintptr_t(sysconf(_SC_PAGESIZE));
+    while (file >> from >> to) {
+        uint8_t* place = start + from;
+        const uint64_t target = reinterpret_cast<uint64_t>(start + to);
+        uint8_t jump[] = {0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xE0};          // mov rax, target; jmp rax
+        std::memcpy(jump + 2, &target, sizeof target);
+        void* page = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(place) & ~(pageSize - 1));
+        if (mprotect(page, 2 * pageSize, PROT_READ | PROT_WRITE | PROT_EXEC)) fatal("cannot change the function at %llx", (unsigned long long)from);
+        std::memcpy(place, jump, sizeof jump);
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc < 5) { std::fprintf(stderr, "usage: %s <default.xex> <game dir> <title update files dir> <user data dir>\n", argv[0]); return 2; }
     g_gameDir = argv[2]; g_updateDir = argv[3]; g_userDir = argv[4];
@@ -174,6 +199,7 @@ int main(int argc, char** argv) {
     if (!f) fatal("cannot open %s", argv[1]);
     std::vector<uint8_t> xex((std::istreambuf_iterator<char>(f)), {});
 
+    leaveToTheGame();
     struct sigaction sa{};
     sa.sa_sigaction = onFault; sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
     sigaction(SIGSEGV, &sa, nullptr); sigaction(SIGBUS, &sa, nullptr); sigaction(SIGILL, &sa, nullptr);

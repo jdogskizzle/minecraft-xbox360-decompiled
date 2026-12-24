@@ -4,6 +4,8 @@ Two addresses in a function's stack frame are two objects only if nothing that i
 Otherwise the second address is a part of the first object: a base class inside it, or the end of a list."""
 import re
 
+from machine import save_helper
+
 SIZES = {'b': 1, 'h': 2, 'w': 4, 'd': 8, 'fs': 4, 'fd': 8}
 MEMORY = re.compile(r'(?:l|st)(fs|fd|b|h|w|d)[az]?(u?)$')
 PLACE = re.compile(r'(-?\d+)\((r\d+)\)$')
@@ -32,7 +34,7 @@ class Extents:
             if callee is None: end = offset
             else:
                 size = self.given(callee, register_, constants, depth + 1)
-                end = offset + size if size else 0
+                end = offset + size if size else offset + SIZES['w'] if offset > 0 else 0          # what is inside it and handed on is at least a word
             if end <= LARGEST: most = max(most, end)
         if complete: self.known[key] = most
         else: del self.known[key]
@@ -69,6 +71,7 @@ class Extents:
                     offset = held[base] + int(place[1])
                     yield base, offset + SIZES[memory[1]], line, None, constants
                     if memory[2] and base != STACK: held.pop(base)
+            if op == 'bl' and save_helper(int(args[-1], 16)): continue          # puts registers aside and changes none
             if op == 'bl' or op == 'b' and args[-1].startswith('0x'):
                 callee = int(args[-1], 16) if args[-1].startswith('0x') else None
                 if callee is not None:
