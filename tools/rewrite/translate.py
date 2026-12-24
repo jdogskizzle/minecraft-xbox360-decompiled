@@ -8,6 +8,7 @@ statement, in the game's order; a value read from memory is kept in a variable w
 the value is used. Branches become if/else up to where the ways meet again, and loops become loops. Afterwards the common
 idioms of the compiler are recognised (reading and setting a block state's property, making and freeing a text, releasing a
 shared pointer). What the translator does not know it refuses (Unsupported) instead of guessing."""
+import results
 import collections, copy, os, re, struct, sys
 from extents import separate_objects
 
@@ -500,7 +501,11 @@ class Translator:
             then, a = self.run(yes, meet, state.copy())
             left, self.unread = self.unread if a is not None else {}, before
             other, b = self.run(no, meet, state.copy())
-            self.unread = left if b is None else {**left, **self.unread}          # a way that returned leaves nothing for what comes after
+            if b is not None:
+                both = {**left, **self.unread}
+                if 'result' in (left.get('f1'), self.unread.get('f1')) and a is not None and not (left.get('f1') and self.unread.get('f1')): del both['f1']          # one way called something that gives a number, the other did not: it is for nobody
+                left = both
+            self.unread = left          # a way that returned leaves nothing for what comes after
             if a is None and b is None: self.add_if(out, condition, then, other); return out, None
             if a is None:
                 self.add_if(out, condition, then, []); out += other; state = b
@@ -1401,7 +1406,7 @@ class Translator:
             return
         for r in ('r3', 'f1'):
             if r in changed: state.regs[r] = ('call', call)
-        if 'f1' in changed and self.only_floating(call): self.unread['f1'] = True          # nobody asks for a number only to throw it away: unless it is read, it is for the next call
+        if 'f1' in changed and self.only_floating(call): self.unread['f1'] = 'result'          # nobody asks for a number only to throw it away: unless it is read, it is for the next call
         if 'f1' in live and 'f1' in changed and not ('r3' in live and 'r3' in changed): call.result = 'f1'
         elif 'f1' in live and 'f1' in changed and call.kind == 'direct' and self.machine.gives.get(call.target) == {'f1'}: call.result = 'f1'
         elif 'f1' in live and 'f1' in changed: call.result = 'f1'; del state.regs['r3']          # what is left in r3 is nobody's: whoever reads it is refused
@@ -1417,9 +1422,11 @@ class Translator:
         """does the code of a function put a number in f1 for its caller? (Whether any caller was seen to read it does not say: it may be passed on.)"""
         if address in (RELEASE, DELETE): return False
         lines, gives = self.machine.lines.get(address, ()), self.machine.gives.get(address)
+        if not hasattr(self.machine, 'looked_at'): self.machine.looked_at = results.survey(self.machine)
+        if set(self.machine.looked_at.get(address, ())) == {'f1'}: return True          # its other callers look at the number and never at r3
         writes = any(re.match(r'(l|f)\w+ f1(,|$)', l) and not l.startswith('fcmp') for l in lines)
         called = [int(l.split()[-1][2:], 16) for l in lines if re.match(r'bl? 0x', l)]
-        if gives == {'f1'}: return writes or bool(called) and called[-1] != address and self.leaves_number(called[-1])
+        if gives == {'f1'}: return writes or not called and lines[-1] == 'bctr' or bool(called) and called[-1] != address and self.leaves_number(called[-1])
         return not gives and writes and not called and lines[-1] == 'blr' and not any(re.match(r'\w+ r3,', l) and not l.startswith(('st', 'cmp')) for l in lines)
 
 
