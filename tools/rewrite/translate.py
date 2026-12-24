@@ -1401,9 +1401,26 @@ class Translator:
             return
         for r in ('r3', 'f1'):
             if r in changed: state.regs[r] = ('call', call)
+        if 'f1' in changed and self.only_floating(call): self.unread['f1'] = True          # nobody asks for a number only to throw it away: unless it is read, it is for the next call
         if 'f1' in live and 'f1' in changed and not ('r3' in live and 'r3' in changed): call.result = 'f1'
         elif 'f1' in live and 'f1' in changed and call.kind == 'direct' and self.machine.gives.get(call.target) == {'f1'}: call.result = 'f1'
         elif 'f1' in live and 'f1' in changed: call.result = 'f1'; del state.regs['r3']          # what is left in r3 is nobody's: whoever reads it is refused
+
+    def only_floating(self, call):
+        """does a call give a floating point number and nothing else?"""
+        if call.kind == 'direct': versions = [call.target]
+        elif call.kind == 'virtual' and call.owner: versions = [v for v in self.types.implementations(call.owner, call.slot) if v in self.machine.lines]
+        else: return False
+        return bool(versions) and all(self.leaves_number(v) for v in versions)
+
+    def leaves_number(self, address):
+        """does the code of a function put a number in f1 for its caller? (Whether any caller was seen to read it does not say: it may be passed on.)"""
+        lines, gives = self.machine.lines.get(address, ()), self.machine.gives.get(address)
+        writes = any(re.match(r'(l|f)\w+ f1(,|$)', l) and not l.startswith('fcmp') for l in lines)
+        called = [int(l.split()[-1][2:], 16) for l in lines if re.match(r'bl? 0x', l)]
+        if gives == {'f1'}: return writes or bool(called) and called[-1] != address and self.leaves_number(called[-1])
+        return not gives and writes and not called and lines[-1] == 'blr' and not any(re.match(r'\w+ r3,', l) and not l.startswith(('st', 'cmp')) for l in lines)
+
 
     def untouched(self, offset, call):
         if self.now.stack[offset][1][0] not in ('s64', 'u64', 'fctiw', 'fctid'): return False
