@@ -16,9 +16,9 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, '..', 'analysis'))
 sys.path.insert(0, os.path.join(HERE, '..', 'java'))
 sys.path.insert(0, os.path.join(HERE, '..', 'site'))
-import layout, write_blocks
+import layout, results, write_blocks
 from cpp import every, expressions, deep, KEYWORDS
-from family_methods import hints
+from family_methods import NUMBERS, hints
 from decomp import ROOT, WORK, functions, library, signature
 from machine import save_helper, CONDITIONS
 from match import Hierarchy
@@ -261,15 +261,36 @@ class System(Family):
             if e in (0x82B8E638, 0x82223410): return False       # operator delete, and letting go of a shared pointer
         return False if a in self.callers else None
 
+    def is_number(self, a):
+        """does a function give a floating point number, going by its own code and by its callers?"""
+        read, gives, ends = self.read.get(a, {}), self.machine.gives.get(a, frozenset()), self.ends(a)
+        return set(read) == {'f1'} or not read and ('f1' in gives and 'r3' not in gives or 'new' in ends['f1'] and 'new' not in ends['r3'])
+
+    def hands_on_a_number(self, a):
+        """is all a function does to go on to another one that gives a floating point number?"""
+        lines = self.machine.lines.get(a, ())
+        onward = [l for l in lines if l == 'bctr' or re.match(r'b 0x', l) and int(l[4:], 16) in self.machine.lines]
+        if not onward or 'blr' in lines: return False
+        if 'bctr' not in onward: return all(self.is_number(int(l[4:], 16)) for l in onward)
+        if len(onward) != lines.count('bctr'): return False
+        code = Translator(self.machine, self.known).translate(a, 'f1')
+        calls = [s.value[1] for s in every(code) if isinstance(s, Return) and s.value is not None and s.value[0] == 'call']
+        found = [v for c in calls if c.kind == 'virtual' for v in self.known.implementations(c.owner, c.slot) if v != a]
+        return bool(found) and all(self.is_number(v) for v in found if v != PURE_CALL and len(self.machine.lines.get(v, ())) and not any(l == 'bctr' for l in self.machine.lines[v]))
+
     def result(self, a, versions):
         """the C++ type of what a method returns"""
+        if not hasattr(self, 'read'): self.read = results.survey(self.machine)
+        read = set().union(*(self.read.get(v, {}) for v in [a] + versions))
+        if (self.where[a][0], self.where[a][3]) in NUMBERS: return 'double'
+        if read == {'f1'} or not read and any(self.hands_on_a_number(v) for v in [a] + versions): return 'double'
         gives = self.machine.gives.get(a, frozenset())
         if 'f1' in gives and 'r3' not in gives: return 'double'
         ends = self.ends(a)
         if 'new' in ends['f1'] and 'new' not in ends['r3'] and 'r3' not in gives: return 'double'
         if 'r3' in gives: return 'uint32_t'
         verdicts = [self.gives(v) for v in versions or [a]]
-        if self.gives(a) is False: return 'void'
+        if self.gives(a) is False and 'r3' not in read: return 'void'
         if True in verdicts: return 'uint32_t'
         return 'void' if False in verdicts else 'uint32_t'
 

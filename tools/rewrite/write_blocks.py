@@ -877,7 +877,7 @@ class Family:
         wide_arguments = {r for r, (kind, _) in registers.items() if r[0] == 'r' and kind in ('uint64_t', 'int64_t')}
         code = translator.translate(address, {'void': None, 'double': 'f1'}.get(result, 'r3'), {this: ('add', ('arg', this), ('c', base))} if base else {}, wide_arguments)
         translate.WIDE_ARGUMENTS.clear(); translate.WIDE_ARGUMENTS.update(wide_arguments)          # for the writing, which asks as well
-        widen(code, result == 'uint64_t', self.known.doublewords()[0])
+        widen(code, result == 'uint64_t', self.known.doublewords()[0], self.known.implementations)
         return registers, translator, code
 
 
@@ -885,9 +885,10 @@ PLAIN_SUMS = ('add', 'sub', 'xor', 'or')
 LONG_SUMS = ('sum64', 'sub64', 'op64')
 
 
-def widen(code, result, arguments):
+def widen(code, result, arguments, versions):
     """Values that are kept, handed on, returned or calculated with all their 64 bits have 64 bits, and so has a variable that is given such
-    a value anywhere. `result` says whether the function gives so many, `arguments` are the (function, register) that take them."""
+    a value anywhere. `result` says whether the function gives so many, `arguments` are the (function, register) that take them,
+    `versions` tells the functions a virtual method can be."""
     code = list(every(code))
     changed = True
     def is_wide(e): return wide(e) or e[0] in PLAIN_SUMS and any(is_wide(x) for x in e[1:3])
@@ -904,9 +905,9 @@ def widen(code, result, arguments):
             for s in code:
                 if isinstance(s, (Let, Assign)) and s.var is e[1]: whole(s.value)
     def given(call):
-        if call.kind != 'direct': return
+        targets = [call.target] if call.kind == 'direct' else versions(call.owner, call.slot) if call.kind == 'virtual' else ()
         for i, value in enumerate(call.args[:8]):
-            if (call.target, 3 + i) in arguments: whole(value)
+            if any((target, 3 + i) in arguments for target in targets): whole(value)
     def look(e):
         if e[0] == 'call': given(e[1])
         if e[0] in LONG_SUMS or is_wide(e) and e[0] in PLAIN_SUMS:          # a sum of 64 bits takes all of what goes into it

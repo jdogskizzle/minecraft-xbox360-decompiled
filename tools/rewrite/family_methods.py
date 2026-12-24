@@ -116,6 +116,10 @@ Boxed equals other
 '''
 
 
+# methods that only go on to the same question of an object whose class the code does not tell, and whose answer is a floating point number
+NUMBERS = {('FlippedIcon', 'getU0'), ('FlippedIcon', 'getU1'), ('FlippedIcon', 'getV0'), ('FlippedIcon', 'getV1'), ('LivingEntityRenderer', 'getAttackAnim')}
+
+
 def hints():
     """(class, method) -> (is the result's place first, [(type or None, name) or None])"""
     out = {}
