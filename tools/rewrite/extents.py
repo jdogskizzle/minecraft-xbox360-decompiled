@@ -12,6 +12,8 @@ STACK = 1
 KEPT = 14                           # registers from here on survive a call
 DEEPEST = 8                         # calls to follow
 LARGEST = 4096                      # beyond this it is not an object on the stack
+VIRTUAL = 'virtual'                   # a function that is only known when the game runs
+SMALLEST_BLOCK = 16                 # a number that follows an address is taken for its length from here on
 MEMORY_SET, MEMORY_COPIES = 0x82B8FD20, (0x82B8E8B0, 0x82B8EDE0)
 
 
@@ -38,6 +40,9 @@ class Extents:
 
     def given(self, callee, register, constants, depth=0):
         """how much of an address handed over in a register a call uses"""
+        if callee == VIRTUAL:
+            length = constants.get(register + 1, 0)
+            return length if SMALLEST_BLOCK <= length <= LARGEST and length % 4 == 0 else 0
         if callee == MEMORY_SET: return constants.get(5, 0) if register == 3 else 0
         if callee in MEMORY_COPIES: return constants.get(5, 0) if register in (3, 4) else 0
         return self.of(callee, register, depth)
@@ -46,9 +51,17 @@ class Extents:
     def uses(lines, held):
         """every use of the addresses held in registers: (register, end or offset, line, called function or None, constants in registers)"""
         held, constants = dict(held), {}
+        arriving, straight_on = {}, True                    # what is in the registers where a branch leads to; whether the line before leads here
         for line in lines:
             op, _, rest = line.partition(' ')
             args = rest.split(',')
+            if op == 'L':
+                if not straight_on: held, constants = (dict(x) for x in arriving.get(int(rest, 16), ({}, {})))
+                straight_on = True
+                continue
+            if op.startswith('b') and op not in ('bl', 'bctrl') and args[-1].startswith('0x'):
+                arriving.setdefault(int(args[-1], 16), (dict(held), dict(constants)))
+            straight_on = op not in ('b', 'blr', 'bctr')
             memory, place = MEMORY.match(op), PLACE.search(line)
             if memory and place:
                 base = int(place[2][1:])
@@ -61,6 +74,9 @@ class Extents:
                 if callee is not None:
                     for register, offset in list(held.items()):
                         if FIRST <= register <= LAST: yield register, offset, line, callee, dict(constants)
+            if op == 'bctrl':
+                for register, offset in list(held.items()):
+                    if FIRST <= register <= LAST: yield register, offset, line, VIRTUAL, dict(constants)
             if op in ('bl', 'bctrl'):
                 held = {r: o for r, o in held.items() if r >= KEPT or r == STACK}
                 constants = {r: o for r, o in constants.items() if r >= KEPT}
