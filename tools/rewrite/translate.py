@@ -9,6 +9,7 @@ the value is used. Branches become if/else up to where the ways meet again, and 
 idioms of the compiler are recognised (reading and setting a block state's property, making and freeing a text, releasing a
 shared pointer). What the translator does not know it refuses (Unsupported) instead of guessing."""
 import collections, copy, os, re, struct, sys
+from extents import separate_objects
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -308,6 +309,7 @@ class Translator:
         self.live = self.machine.liveness(f, returns={returns} if returns else set())[2]
         if self.wanted: self.live = {l: set(s) | self.wanted - {'r3', 'f1'} for l, s in self.live.items()}
         self.escaped = sorted({self.offset(i) for b in f.blocks.values() for i in b.code if i.op == 'addi' and i.args[1] == 'r1' and i.args[0] != 'r1' and int(i.args[2]) >= 0})
+        self.escaped = separate_objects(self.escaped, self.machine, address)
         self.takes, self.smallness = self.machine.takes[address], {}
         self.predecessors = collections.Counter(n for b in f.blocks.values() for n in b.next)
         self.find_loops()
