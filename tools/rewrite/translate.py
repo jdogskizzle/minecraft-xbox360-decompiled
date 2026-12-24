@@ -1600,7 +1600,7 @@ class Translator:
         self.site_slot = slot
         written = self.guess(state, first) | {r for r in self.machine.passed.get(self.f.address, ()) if state.regs.get(r) == ('arg', r)} | self.handed_on(state)
         takes = self.types.virtual(owner, slot, written) if owner else None
-        if takes is None: takes = written
+        if takes is None: takes = written | self.still_there(written, object_, state)
         elif first: takes = set(takes) | {'r3', 'r4'}
         way = {raw, holder} if raw else {holder}                    # what the call itself was found with
         given = [r for r in takes if r in state.regs and (state.regs[r] not in way or r in self.unread)]               # some version of the method may look at more than this caller knows it has
@@ -1632,6 +1632,14 @@ class Translator:
         if choice: args.insert(1, choice(owner)); call.chosen = True
         self.finish_call(call, state, out, live, tail)
 
+    def still_there(self, written, object_, state):
+        """what a method was given stays in the registers until its first call: when nothing is known of the function called, that may be meant for it. (One argument too many does no harm, one too few does.)"""
+        if any(r[0] == 'f' for r in written): return set()
+        n, found = max([int(r[1:]) for r in written if r != 'r3'], default=3) + 1, set()
+        while f'r{n}' in self.takes and state.regs.get(f'r{n}') == ('arg', f'r{n}') and ('arg', f'r{n}') not in walk(self.origin(object_)):
+            found.add(f'r{n}'); n += 1
+        return found
+
     def handed_on(self, state):
         """the numbers a method was given that its own code never looks at: they are for the first one it calls"""
         return {r for r in self.takes if r[0] == 'f' and state.regs.get(r) == ('arg', r) and r in self.machine.untouched(self.f)}
@@ -1640,6 +1648,7 @@ class Translator:
         """a call of whatever function an address leads to"""
         if target is None: raise Unsupported('a call through nothing known')
         takes = self.guess(state, False) | self.handed_on(state) | ({'r3'} if 'r3' in self.unread or 'r3' in state.regs else set())
+        takes |= self.still_there(takes, target, state)
         args = self.arguments(takes, state)
         call = Call('pointer', None, [target] + args)
         self.finish_call(call, state, out, live, tail)
