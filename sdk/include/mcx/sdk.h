@@ -70,6 +70,9 @@ template <class T> struct ptr32 {
 // Every argument takes an integer register slot (r3..r10); floating-point arguments are passed
 // in f1, f2, ... and leave their integer slot unused. An integer or pointer after the eighth slot
 // is passed on the stack: slot i is the 8 bytes at r1 + 16 + 8 * i of the caller's frame.
+} // namespace mcx
+namespace mcx { [[noreturn]] void fatal(const char* format, ...); }
+namespace mcx {
 namespace abi {
 
 PPCContext*& current();                    // the running thread's context inside an override
@@ -84,7 +87,9 @@ inline PPCRegister& gpr(PPCContext& c, int i) {
 inline PPCRegister& fpr(PPCContext& c, int i) {
     switch (i) {
     case 0: return c.f1; case 1: return c.f2; case 2: return c.f3; case 3: return c.f4;
-    case 4: return c.f5; case 5: return c.f6; case 6: return c.f7; default: return c.f8;
+    case 4: return c.f5; case 5: return c.f6; case 6: return c.f7; case 7: return c.f8;
+    case 8: return c.f9; case 9: return c.f10; case 10: return c.f11; case 11: return c.f12;
+    case 12: return c.f13; default: fatal("more floating point arguments than there are registers for them");
     }
 }
 

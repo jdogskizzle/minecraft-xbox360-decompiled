@@ -49,6 +49,7 @@ class SystemKnown(Known):
         super().__init__(machine)
         self.doubted = collections.defaultdict(set)              # function -> parameters whose class turned out wrong
         self.primary, self.inferred, self.pointees, self.real = {}, {}, {}, {}
+        self.in_tables = {self.word(int(r[2], 16) + 4 * i) for r in self.rows for i in range(int(r[4]))}
         for r in self.rows:
             if r[3] == '0': self.primary[r[0]] = next((b.strip() for b in r[1].split(', ') if b.strip()), None)
         for line in open(os.path.join(WORK, 'field_types.tsv')):
@@ -79,7 +80,8 @@ class SystemKnown(Known):
     def doubt(self, function, expression):
         base = expression
         while base[0] in ('ld', 'add'): base = base[2] if base[0] == 'ld' else base[1]
-        if base == expression and base[0] == 'arg' and self.parameters.get(base[1], ('', 'this'))[1] == 'this': return False
+        if base == expression and base[0] == 'arg' and self.parameters.get(base[1], ('', 'this'))[1] == 'this':
+            return function not in self.in_tables                  # a method that is in no table may have been put with the wrong class: only its name says where it belongs
         if base[0] != 'arg' or self.parameters.get(base[1], ('', 'this'))[1] == 'this': return True
         self.doubted[function].add(base[1])
         return True

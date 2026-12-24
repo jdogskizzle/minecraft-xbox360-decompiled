@@ -4,6 +4,9 @@
 //
 // usage: mcx <default.xex> <game directory> <title update files directory> <user data directory>
 #include <execinfo.h>
+#include <ucontext.h>
+#include <filesystem>
+#include <sys/syscall.h>
 #include <unistd.h>
 #include <sys/mman.h>
 #include <csetjmp>
@@ -143,13 +146,40 @@ void resolveVariableImports(const std::vector<uint8_t>& xex) {
     }
 }
 
+// Which functions every thread of the program is in: each one writes it itself, one after the other.
+void showCalls(int) {
+    void* frames[MOST_FRAMES_SHOWN];
+    std::fprintf(stderr, "[mcx] calls of thread %ld:\n", long(syscall(SYS_gettid)));
+    backtrace_symbols_fd(frames, backtrace(frames, MOST_FRAMES_SHOWN), 2);
+}
+void showAllCalls() {
+    constexpr useconds_t TIME_TO_WRITE = 20000;
+    signal(SIGUSR2, showCalls);
+    for (const auto& entry : std::filesystem::directory_iterator("/proc/self/task")) {
+        syscall(SYS_tgkill, getpid(), std::atoi(entry.path().filename().c_str()), SIGUSR2);
+        usleep(TIME_TO_WRITE);
+    }
+}
+
 void onInterrupt(int) {
     std::fputs("[mcx] interrupted; guest threads:\n", stderr);
     dumpThreads();
+    showAllCalls();
     std::_Exit(130);
 }
 
-void onFault(int sig, siginfo_t* info, void*) {
+// After a call of nothing (a function pointer that is null) the stack cannot be followed from where the program is: go back to the caller,
+// whose address is the last thing on the stack.
+void returnFromCallOfNothing(void* context) {
+    constexpr greg_t FIRST_PAGES = 0x10000;
+    greg_t* registers = static_cast<ucontext_t*>(context)->uc_mcontext.gregs;
+    if (registers[REG_RIP] >= FIRST_PAGES) return;
+    std::fputs("[mcx] a function that does not exist was called\n", stderr);
+    registers[REG_RIP] = *reinterpret_cast<greg_t*>(registers[REG_RSP]);
+    registers[REG_RSP] += sizeof(greg_t);
+}
+
+void onFault(int sig, siginfo_t* info, void* context) {
     if (harness::guard) {
         uintptr_t at = reinterpret_cast<uintptr_t>(info->si_addr), base = reinterpret_cast<uintptr_t>(g_base);
         harness::fatalText[0] = 0;
@@ -159,6 +189,7 @@ void onFault(int sig, siginfo_t* info, void*) {
         if (harness::faultAddress && !(harness::nullPageClosed && harness::faultAddress < 0x1000) && harness::demandPage(harness::faultAddress)) return;     // memory the artificial object pointed at: zeros
         siglongjmp(harness::guard, 1);
     }
+    returnFromCallOfNothing(context);
     uintptr_t a = reinterpret_cast<uintptr_t>(info->si_addr), b = reinterpret_cast<uintptr_t>(g_base);
     if (a >= b && a < b + 0x100000000ull) fatal("signal %d at guest address 0x%08X", sig, uint32_t(a - b));
     fatal("signal %d at host address %p", sig, info->si_addr);

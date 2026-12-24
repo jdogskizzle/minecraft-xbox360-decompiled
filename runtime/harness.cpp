@@ -44,6 +44,7 @@ constexpr uint32_t BELOW = 0x1000;       // how far under the block a second bas
 constexpr uint32_t BLOCK = 0x5800, RANDOM = 0x5700, ARGUMENT = 0x5600, MOCK = 0x5000, MOCK_VTABLE = 0x5100, OBJECT = 0x0, OBJECT_SIZE = 0x2000, LEVEL = 0x2000, LEVEL_SIZE = 0x800,
                    SYNCHED = 0x2800, VTABLE = 0x2C00, ITEMS = 0x3000, ITEM_COUNT = 64, SHAPES = 0x4600, CONSTANTS = 0x82010000;
 uint32_t noop = 0;
+constexpr int FLOAT_ARGUMENTS = 13;               // numbers are passed in f1 to f13
 constexpr uint32_t NO_FUNCTIONS = 0x81000000;      // guest addresses below the game's code
 #define MCX_HEX_(x) 0x##x
 #define MCX_HEX(x) MCX_HEX_(x)
@@ -427,7 +428,7 @@ bool guarded(const std::function<void()>& f) {
 struct Call {
     uint32_t function = 0;
     uint64_t r[8] = {};
-    uint64_t f[4] = {};
+    uint64_t f[FLOAT_ARGUMENTS] = {};
     std::string text;                      // for a string constructor: the characters it was given
     uint8_t width[8] = {4, 4, 4, 4, 4, 4, 4, 4};     // 1, 2, 4 or 8 bytes
     int integers = -1, floats = -1;        // which integer registers (a bit mask) and how many float registers the caller passed (known for the rewrite only)
@@ -509,8 +510,8 @@ bool answer(PPCContext& ctx, uint32_t address) {
     if (address == STRING_ASSIGN || address == STRING_ASSIGN_CSTR) c.function = STRING_CONSTRUCTOR;
     const PPCRegister* gpr[8] = {&ctx.r3, &ctx.r4, &ctx.r5, &ctx.r6, &ctx.r7, &ctx.r8, &ctx.r9, &ctx.r10};
     for (int i = 0; i < 8; i++) c.r[i] = gpr[i]->u64;
-    const PPCRegister* fpr[4] = {&ctx.f1, &ctx.f2, &ctx.f3, &ctx.f4};
-    for (int i = 0; i < 4; i++) c.f[i] = fpr[i]->u64;
+    const PPCRegister* fpr[FLOAT_ARGUMENTS] = {&ctx.f1, &ctx.f2, &ctx.f3, &ctx.f4, &ctx.f5, &ctx.f6, &ctx.f7, &ctx.f8, &ctx.f9, &ctx.f10, &ctx.f11, &ctx.f12, &ctx.f13};
+    for (int i = 0; i < FLOAT_ARGUMENTS; i++) c.f[i] = fpr[i]->u64;
     if (c.function == STRING_CONSTRUCTOR) {    // (string, characters, ...): keep what it was given
         for (uint32_t at = c.r[1]; c.text.size() < 256; at += 2) {
             uint16_t ch = load16(at);
@@ -586,7 +587,7 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite) {
         // a call the rewrite made itself says which registers it passed; for one made by game code inside the rewrite only the first is compared
         // (and not when the callee ignores it, or there is none: a call through an empty slot of a made-up method table)
         bool firstMatters = b[i].function && !known(b[i].function, Fact::ignoresFirst);
-        int mask = b[i].integers < 0 ? firstMatters : b[i].integers, floats = b[i].floats < 0 ? 0 : std::min(b[i].floats, 4);
+        int mask = b[i].integers < 0 ? firstMatters : b[i].integers, floats = b[i].floats < 0 ? 0 : std::min(b[i].floats, FLOAT_ARGUMENTS);
         for (int k = 0; k < 8; k++) {
             if (!(mask >> k & 1)) continue;
             uint64_t keep = b[i].width[k] == 1 ? 0xFFull : b[i].width[k] == 2 ? 0xFFFFull : b[i].width[k] == 8 ? ~0ull : 0xFFFFFFFFull;      // the width the rewrite passed

@@ -1584,7 +1584,10 @@ class Translator:
             takes = {r for r in takes if r[0] != kind or int(r[1:]) <= top}
         top = {kind: max([int(r[1:]) for r in set(takes) | {'r3'} if r[0] == kind], default=0) for kind in 'rf'}
         # an argument that the method does not take: the object is not what its name says (a method's own object always is)
-        if owner and [r for r in self.unread if r[0] == 'r' and r in written and r in state.regs and int(r[1:]) == top['r'] + 1] and self.types.doubt(self.f.address, self.origin(object_)): owner, takes = None, written
+        beyond = [r for r in self.unread if r[0] == 'r' and r in written and r in state.regs and int(r[1:]) > top['r']]
+        if owner and f"r{top['r'] + 1}" in beyond:
+            if self.types.doubt(self.f.address, self.origin(object_)): owner, takes = None, written
+            else: takes = set(takes) | {f'r{n}' for n in range(top['r'] + 1, max(int(r[1:]) for r in beyond) + 1)}        # more than it needs does no harm, less does
         needed = set(takes) | {'r3'} | ({'r4'} if first else set())
         args = self.arguments(needed, state)
         count, version = self.types.arity(owner, slot), None
@@ -1656,9 +1659,9 @@ class Translator:
             if r in state.regs: whole.append(int(r[1:]))
             elif r in state.given and r not in self.wanted: raise Forgotten(r)
         top = max(whole, default=3)
-        gaps = 0
+        gaps, allowed = 0, len(takes)                          # a floating point argument uses up the place of a whole one
         for n in range(4, top + 1):
-            if f'r{n}' in self.unread or n in whole or gaps >= len(takes) : takes.add(f'r{n}')
+            if f'r{n}' in self.unread or n in whole or gaps >= allowed: takes.add(f'r{n}')
             else: gaps += 1
         return takes
 
