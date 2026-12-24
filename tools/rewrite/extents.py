@@ -16,6 +16,7 @@ DEEPEST = 8                         # calls to follow
 LARGEST = 4096                      # beyond this it is not an object on the stack
 VIRTUAL = 'virtual'                   # a function that is only known when the game runs
 SMALLEST_BLOCK = 16                 # a number that follows an address is taken for its length from here on
+HASH_BUCKETS, BUCKETS_AT = 0x82494850, 16     # makes room in the table of a hash container, and where that table is in the container
 MEMORY_SET, MEMORY_COPIES = 0x82B8FD20, (0x82B8E8B0, 0x82B8EDE0)
 
 
@@ -113,6 +114,27 @@ def walked_back(lines):
     return found
 
 
+def filled_by_steps(lines, starts):
+    """places in the frame that are only ever written, and that a loop steps through or towards: they are elements of the list before them"""
+    held, stepped, looked_at = {}, set(), set()
+    begin = lambda offset: max((o for o in starts if o <= offset), default=None)
+    for l in lines:
+        up = re.fullmatch(r'addi (r\d+),\1,(\d+)', l)
+        if up and up[1] in held: stepped.add(held[up[1]])
+        along = re.fullmatch(r'(?:l|st)\w*u r\d+,\d+\((r\d+)\)', l)
+        if along and along[1] in held: stepped.add(held[along[1]])
+        given = re.fullmatch(r'addi (r\d+),r1,(\d+)', l)
+        if given and given[1] not in ('r1', 'r12'): held[given[1]] = int(given[2])
+    for register, offset, line, callee, _ in Extents.uses(lines, {STACK: 0}):
+        if callee is not None and register != STACK: looked_at.add(begin(offset))
+        elif callee is None and line.startswith('l'): looked_at.add(begin(offset - 1))
+    found, following = set(), False
+    for o in sorted(starts):
+        following = o not in looked_at and (following or any(begin(s) == o for s in stepped))
+        if following and o != min(starts): found.add(o)
+    return found
+
+
 def separate_objects(addresses, machine, function):
     """the addresses in the frame of a function at which an object of its own begins"""
     if not addresses: return addresses
@@ -125,4 +147,5 @@ def separate_objects(addresses, machine, function):
         if callee is None or register == STACK or offset not in starts: continue
         size = machine.extents.given(callee, register, constants)
         parts |= {o for o in starts if offset < o < offset + size}
-    return sorted(starts - parts)
+        if callee == HASH_BUCKETS and register == FIRST and offset - BUCKETS_AT in starts: parts |= {o for o in starts if offset - BUCKETS_AT < o <= offset}
+    return sorted(starts - parts - filled_by_steps(lines, starts - parts))
