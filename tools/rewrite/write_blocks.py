@@ -246,7 +246,7 @@ class Known(Types):
         if (owner, slot) not in ALL_TRUTHFUL:
             line = self.chain if hasattr(self, 'chain') else lambda c: self.up(c) if self.is_block(c) else [c]
             versions = {self.word(self.vtable[c] + 4 * slot) for c in self.vtable if self.count.get(c, 0) > slot and owner in line(c)}
-            versions = {v for v in versions if v in self.machine.lines}
+            versions = {v for v in versions if v in self.machine.lines and v != PURE_CALL}          # an interface has no version of its own: nothing is known
             ALL_TRUTHFUL[owner, slot] = bool(versions) and all(self.truthful(v) for v in versions)
         return ALL_TRUTHFUL[owner, slot]
 
