@@ -73,6 +73,24 @@ def load_sites():
     return sites
 
 
+def unique_names(table):
+    """two slots of a class can have one name (overloads): the one a header of work/game has under this name keeps it, the other gets its number"""
+    written, group = {}, None
+    for line in (places.gather('slot', HEADER) or '').split('\n'):
+        m = re.match(r'namespace (\w+) \{', line)
+        if m: group = m[1]
+        m = re.match(r'constexpr int (\w+) = (\d+);', line)
+        if m and group: written[group, m[1]] = int(m[2])
+    for cls, slots in table.items():
+        by_name = collections.defaultdict(list)
+        for number, name in slots.items(): by_name[name].append(number)
+        for name, numbers in by_name.items():
+            if len(numbers) < 2: continue
+            keeps = written.get((identifier(cls), identifier(name)), min(numbers))
+            for number in numbers:
+                if number != keeps: slots[number] = f'{name}_{number}'
+
+
 def load_table():
     table = collections.defaultdict(dict)
     for line in open(os.path.join(ROOT, 'symbols', 'tu75_vslots.tsv')):
@@ -85,6 +103,7 @@ def load_table():
             p = line.rstrip('\n').split('\t')
             if len(p) >= 3 and p[1].isdigit(): table[p[0]][int(p[1])] = p[2]
     declared_slots(table)
+    unique_names(table)
     return table
 
 

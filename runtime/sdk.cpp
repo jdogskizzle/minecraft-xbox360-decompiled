@@ -60,14 +60,7 @@ PPCFunc* gameFunction(uint32_t address) {
     return function;
 }
 
-bool Mod::live() const {
-    static std::map<std::string, bool> cache;
-    static std::mutex lock;
-    std::lock_guard g(lock);
-    auto it = cache.find(name);
-    if (it == cache.end()) it = cache.emplace(name, option("live", 0) != 0).first;
-    return it->second;
-}
+bool Mod::findLive() const { return option("live", 0) != 0; }
 bool Mod::alone() const {
     static const bool wanted = getenv("MCX_MOD_ALONE") && atoi(getenv("MCX_MOD_ALONE"));
     return wanted && live();
@@ -98,7 +91,7 @@ bool abi::inOverride(const void* object, int slot) {
 }
 
 Mod::Mod(const char* name, const char* description) : name(name), description(description) { mods().push_back(this); }
-bool Mod::enabled() const {
+bool Mod::findEnabled() const {
     return std::strcmp(name, "core") == 0 || requested().count("all") || requested().count(name) ||
            (requested().count("rewrites") && std::strncmp(name, "rewrite_", 8) == 0);   // every rewritten class
 }

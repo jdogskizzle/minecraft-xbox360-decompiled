@@ -1,4 +1,6 @@
 #include "thread.h"
+#include <csignal>
+#include <memory>
 #include <pthread.h>
 #include <atomic>
 #include <algorithm>
@@ -30,7 +32,16 @@ void dumpThreads() {
     for (GuestThread* t : registry)
         std::fprintf(stderr, "[mcx]   thread %u: lr 0x%08X r1 0x%08X\n", t->id, uint32_t(t->ctx.lr), t->ctx.r1.u32);
 }
-void setCurrentThread(GuestThread* t) { t_current = t; }
+void setCurrentThread(GuestThread* t) {
+    t_current = t;
+    // a fault is reported on a stack of its own: the thread's may be what is used up
+    constexpr size_t FAULT_STACK_SIZE = 256 * 1024;
+    static thread_local std::unique_ptr<char[]> faultStack;
+    if (faultStack) return;
+    faultStack = std::make_unique<char[]>(FAULT_STACK_SIZE);
+    const stack_t stack{faultStack.get(), 0, FAULT_STACK_SIZE};
+    sigaltstack(&stack, nullptr);
+}
 
 void setupThread(GuestThread& t, uint32_t stackSize) {
     t.id = nextThreadId++;

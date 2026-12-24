@@ -9,6 +9,7 @@
 // console implementation can provide the same names over native code.
 #pragma once
 #include <ppc_recomp_shared.h>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -274,10 +275,10 @@ private:
 class Mod {
 public:
     Mod(const char* name, const char* description);
-    bool enabled() const;
+    bool enabled() const { return known(isEnabled, &Mod::findEnabled); }
     // A rewritten game method is first only compared with the game's own code (which still
     // decides); with MCX_MOD_<NAME>_LIVE=1 the rewrite decides.
-    bool live() const;
+    bool live() const { return known(isLive, &Mod::findLive); }
     // With MCX_MOD_ALONE=1 a live rewrite is not compared: the game's own code does not run at all. Needed where running
     // both does something twice, such as giving up an argument's reference.
     bool alone() const;
@@ -286,6 +287,18 @@ public:
     void log(const char* format, ...) const __attribute__((format(printf, 2, 3)));
     const char* const name;
     const char* const description;
+
+private:
+    // Every call of a rewritten method asks these, from many threads: the settings are looked up once.
+    enum class Answer : int8_t { Unknown, No, Yes };
+    bool known(std::atomic<Answer>& answer, bool (Mod::*find)() const) const {
+        Answer a = answer.load(std::memory_order_relaxed);
+        if (a == Answer::Unknown) { a = (this->*find)() ? Answer::Yes : Answer::No; answer.store(a, std::memory_order_relaxed); }
+        return a == Answer::Yes;
+    }
+    bool findEnabled() const;
+    bool findLive() const;
+    mutable std::atomic<Answer> isEnabled{Answer::Unknown}, isLive{Answer::Unknown};
 };
 
 // Runs after the game has registered its blocks and filled game::Blocks. Any number of mods
