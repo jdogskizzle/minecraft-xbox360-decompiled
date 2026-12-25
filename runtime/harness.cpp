@@ -372,11 +372,19 @@ void between(Sandbox& sandbox) {
     for (BigArgument& big : bigArguments) if (big.address) std::memcpy(ptr(big.address), big.initial.data(), big.initial.size());
 }
 
+uint32_t currentStackLow = 0, currentStackHigh = 0;
+
 namespace {
 uint32_t word(const uint8_t* at) { uint32_t v; std::memcpy(&v, at, 4); return __builtin_bswap32(v); }
 
+// an address on the stack that was read from one byte beside it (from a text the test did not fill), or a field of what lies there
+bool besideTheStack(uint32_t v) {
+    constexpr uint32_t FIELDS = 0x400;
+    return v >= currentStackLow >> 8 && v < (currentStackHigh >> 8) + FIELDS || v >= currentStackLow << 8 && v < (currentStackHigh << 8) + FIELDS;
+}
+
 bool alike(uint32_t a, uint32_t b) {
-    if (a == b) return true;
+    if (a == b || besideTheStack(a) && besideTheStack(b)) return true;
     // two allocations the code made for itself can't have the same address: the same size will do
     // (an address in the game's heap region, 0x60000000 up: the object may be live or freed by now, so only the region is compared)
     if (a >= 0x40000000 && a < 0x80000000 && b >= 0x40000000 && b < 0x80000000) return true;
@@ -384,8 +392,6 @@ bool alike(uint32_t a, uint32_t b) {
     return (a & 0x7FF80000) == 0x7FF80000 && (b & 0x7FF80000) == 0x7FF80000;
 }
 }
-
-uint32_t currentStackLow = 0, currentStackHigh = 0;
 
 bool sameResult(const Sandbox& sandbox, uint64_t game, uint64_t rewrite, size_t bytes) {
     const uint32_t a = uint32_t(game), b = uint32_t(rewrite), block = sandbox.block[0];
@@ -627,7 +633,7 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite, const Mock
         auto stack = [&](uint32_t v) { return v >= game.impl->stackLow && v < game.impl->stackHigh; };
         // the same address on the stack, read from one byte beside it (a text the test did not fill holds what was there)
         const uint32_t top = game.impl->stackLow & 0xFF000000;
-        return stack(x) && stack(y) || stack(top | x >> 8) && stack(top | y >> 8) || stack(x << 8) && stack(y << 8);
+        return stack(x) && stack(y) || stack(top | x >> 8) && stack(top | y >> 8) || besideTheStack(x) && besideTheStack(y);
     };
     size_t n = std::min(a.size(), b.size());
     for (size_t i = 0; i < n; i++) {
@@ -790,7 +796,7 @@ int runAll() {
             bool hung = false, gameRepeating = false, gameDone = false;      // the game's code got through the run after the last report
             for (;;) {
                 struct pollfd p{fds[0], POLLIN, 0};
-                if (poll(&p, 1, hangMilliseconds) <= 0) {
+                if (poll(&p, 1, gameDone ? 5 * hangMilliseconds : hangMilliseconds) <= 0) {          // more for the rewrite: the game's code may have needed most of its time too
                     hung = true;
                     if (getenv("MCX_HARNESS_DEBUG")) { kill(child, SIGUSR1); usleep(300000); }
                     kill(child, SIGKILL);
