@@ -198,8 +198,8 @@ BOX, UNBOX, TIDY = 0x82848050, 0x82848068, 0x82226D38
 GET_VALUE, SET_VALUE, IS_TYPE = 42, 43, 1
 
 
-def format_count(address):
-    """how many values a format string (of narrow or wide characters) asks for"""
+def text_at(address):
+    """the text (of narrow or wide characters) at an address"""
     global IMAGE
     if IMAGE is None:
         from decomp import WORK
@@ -210,7 +210,12 @@ def format_count(address):
         c = IMAGE[at] if step == 1 else IMAGE[at] << 8 | IMAGE[at + 1]
         if c == 0: break
         text += chr(c); at += step
-    return sum(1 + m[1].count('*') for m in re.finditer(r'%([-+ #0-9.*]*)(?:hh|h|ll|l|L|w|I64|I32|I|z)?([a-zA-Z%])', text) if m[2] != '%')
+    return text
+
+
+def format_count(address):
+    """how many values a format string asks for"""
+    return sum(1 + m[1].count('*') for m in re.finditer(r'%([-+ #0-9.*]*)(?:hh|h|ll|l|L|w|I64|I32|I|z)?([a-zA-Z%])', text_at(address)) if m[2] != '%')
 
 
 class Forgotten(Exception):
@@ -1476,6 +1481,9 @@ class Translator:
         while len(args) < first - 3: args.append(state.regs.get(f'r{3 + len(args)}', C(0)))
         text = self.origin(state.regs.get(f'r{first - 1}', C(0)))
         count = format_count(text[1]) if text[0] == 'c' and 0x82000000 <= text[1] < 0x82D00000 else None
+        letters = self.origin(state.regs.get(f'r{first}', C(0)))
+        if count is None and letters[0] == 'c' and 0x82000000 <= letters[1] < 0x82D00000 and re.fullmatch(r'[a-z]{4,}', text_at(letters[1])):          # a recipe: a letter for each value that follows
+            count = 1 + len(text_at(letters[1]))
         if count is None:                      # as many as were set for this call
             count = 0
             while first + count <= 10 and f'r{first + count}' in self.unread: count += 1

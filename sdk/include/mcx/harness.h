@@ -32,6 +32,7 @@ struct Sandbox {
 };
 void between(Sandbox& sandbox);        // keeps what the game's code left, and restores the memory it started from
 bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng);
+void keepWhatIsAt(const Sandbox& sandbox, uint32_t address);      // memory outside the sandbox that the run may change
 uint32_t argumentObject(const Sandbox& sandbox, int copy, int index);   // an artificial object for a pointer argument (each argument gets its own)
 // Zeroes the unused guest stack, so that a variable the game's code reads before anything has set it (a value
 // a mocked call would have filled in) is the same, zero, on both sides.
@@ -179,6 +180,8 @@ void addCase(const char* name, uint32_t vtable, int slot, int first, bool hasPoi
         };
         std::tuple<A...> gameArgs = make(forGame, 0), rewriteArgs = make(forRewrite, 1);
         rng = forGame;
+        // a number may be an address to the code: what lies there is put back after the game's run
+        std::apply([&](A... x) { ([&] { if constexpr (std::is_integral_v<A> && sizeof(A) == 4) keepWhatIsAt(sandbox, uint32_t(x)); }(), ...); }, gameArgs);
         uint64_t mockSeed = rng.next() * 2654435761ull + 1;
         MockRun gameCalls(Address, false, sandbox, 0, mockSeed), rewriteCalls(0, true, sandbox, 1, mockSeed);
         struct Switch { MockRun& r; bool active; Switch(MockRun& r, bool a) : r(r), active(a) { if (active) r.on(); } ~Switch() { if (active) r.off(); } };

@@ -340,6 +340,14 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
     return true;
 }
 
+void keepWhatIsAt(const Sandbox& sandbox, uint32_t address) {
+    const uint32_t block = sandbox.block[0];
+    if ((address >= block - BELOW && address < block + BLOCK) || address > 0xFFFFF000u - REACH) return;
+    for (const Outside& saved : pointedAt) if (address >= saved.address && address < saved.address + REACH - 16) return;
+    Outside saved(address);
+    if (guarded([&] { std::memcpy(saved.bytes.data(), g_base + address, REACH); })) pointedAt.push_back(saved);
+}
+
 void between(Sandbox& sandbox) {
     for (BigArgument& big : bigArguments) if (big.address) {
         big.afterGame.assign(ptr(big.address), ptr(big.address) + big.initial.size());
