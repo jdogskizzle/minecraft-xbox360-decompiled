@@ -1575,7 +1575,7 @@ class Translator:
                 args.append(value); continue
             found = next((state.stack[at + k] for k in (4, 7, 6, 0) if at + k in state.stack), None)
             if found is None and self.f.frame == 0 and target: found = 'u32', self.stacked(i, state, target)
-            if found is None: break
+            if found is None or found[1][0] == 'arg' and found[1][1][0] in 'rf' and int(found[1][1][1:]) > 13: break          # nothing, or a register that is saved there
             args.append(found[1])
         return args
 
@@ -1598,7 +1598,9 @@ class Translator:
         if first and self.origin(state.regs.get('r4', C(0))) != object_: self.through_pointer(raw, state, out, live, tail); return
         owner = self.types.object(object_)
         self.site_slot = slot
-        written = self.guess(state, first) | {r for r in self.machine.passed.get(self.f.address, ()) if state.regs.get(r) == ('arg', r)} | self.handed_on(state)
+        written = self.guess(state, first) | {r for r in self.machine.passed.get(self.f.address, ()) if state.regs.get(r) == ('arg', r)}
+        handed = self.handed_on(state)
+        if len(written | handed | {'r3'}) <= 8: written |= handed                              # more than the registers hold: they are left over
         takes = self.types.virtual(owner, slot, written) if owner else None
         if takes is None: takes = written | self.still_there(written, object_, state)
         elif first: takes = set(takes) | {'r3', 'r4'}
