@@ -8,6 +8,8 @@ import collections, datetime, os, re, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 PATH = os.path.join(HERE, '..', '..', 'work', 'site', 'test_results.tsv')
 SUMMARY = re.compile(r'^(\d+) methods: (\d+) identical .*?(\d+) different, (\d+) could not run', re.M)
+VERDICT = re.compile(r'^(same|DIFFERENT|needs a world)\s+(\S+::\S+)', re.M)
+RANK = {'needs a world': 1, 'same': 2, 'DIFFERENT': 3}              # which one counts when a method was tested more than once
 Result = collections.namedtuple('Result', 'when version system tested same different unable')
 Total = collections.namedtuple('Total', 'when version systems tested same different unable')
 
@@ -33,20 +35,24 @@ def totals(rows):
             for version, v in versions.items() if set(v) == everything]
 
 
-def read(files):
-    """the sums of the last lines of some outputs of the harness"""
-    sums = [0, 0, 0, 0]
+def read(files, counted):
+    """how many methods some outputs of the harness hold, each method once however often it was tested (counted: those another system has already)"""
+    verdicts = {}
     for path in files:
-        found = SUMMARY.findall(open(path, errors='replace').read())
-        if not found: sys.exit(f'{path}: the test did not finish, nothing recorded')
-        sums = [a + int(b) for a, b in zip(sums, found[-1])]
-    return sums
+        text = open(path, errors='replace').read()
+        if not SUMMARY.search(text): sys.exit(f'{path}: the test did not finish, nothing recorded')
+        for verdict, name in VERDICT.findall(text): verdicts[name] = max(verdicts.get(name, 0), RANK[verdict])
+    for name in counted: verdicts.pop(name, None)
+    counted |= set(verdicts)
+    found = collections.Counter(verdicts.values())
+    return len(verdicts), found[RANK['same']], found[RANK['DIFFERENT']], found[RANK['needs a world']]
 
 
 def main():
     if len(sys.argv) > 1:
         now = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
-        new = [Result(now, sys.argv[1], system, *read(files.split(','))) for system, files in (a.split('=', 1) for a in sys.argv[2:])]
+        counted = set()
+        new = [Result(now, sys.argv[1], system, *read(files.split(','), counted)) for system, files in (a.split('=', 1) for a in sys.argv[2:])]
         replaced = {(r.version, r.system) for r in new}
         rows = [r for r in results() if (r.version, r.system) not in replaced] + new
         os.makedirs(os.path.dirname(PATH), exist_ok=True)
