@@ -73,7 +73,10 @@ public:
 bool mockingAvailable();
 void mockWhenCalled(uint32_t address);                       // a rewritten method that another one's test answers for, like the game's own functions
 void registerTransparent(uint32_t address);                  // a rewritten method: runs for real even when mocking
-std::string compareCalls(const MockRun& game, const MockRun& rewrite);
+std::string compareCalls(const MockRun& game, const MockRun& rewrite, const MockRun* gameBefore = nullptr);      // what differs between the two runs of the game's code is left out
+// Two runs of the game's own code can differ too (where a buffer was allocated): such words, when the second run is compared
+// with the rewrite, say nothing about it. `first` is the memory the first run left.
+void leaveOutWhatVaries(Sandbox& sandbox, const std::vector<uint8_t>& first);
 void add(Case c);
 void requireInitialised(uint32_t address);   // a global the game fills in later (a pointer): the harness waits for it
 void declareData(uint32_t accessorGlobal, uint32_t itemVtable, bool flag);   // a synched value and the game's item class for its type
@@ -247,7 +250,10 @@ void addCase(const char* name, uint32_t vtable, int slot, int first, bool hasPoi
                 if constexpr (std::is_void_v<R>) std::apply([&](A... x) { gameCall(sandbox, original, x...); }, gameArgs);
                 else again = std::apply([&](A... x) { return gameCall(sandbox, original, x...); }, gameArgs);
             });
-            if (through && same(b, again) && differences(sandbox).empty() && compareCalls(againCalls, rewriteCalls).empty()) return Verdict::Same;
+            if (through) {
+                leaveOutWhatVaries(sandbox, first);
+                if ((same(b, again) || !same(a, again)) && differences(sandbox).empty() && compareCalls(againCalls, rewriteCalls, &gameCalls).empty()) return Verdict::Same;
+            }
             sandbox.afterGame = first;
         }
         if (!mocked) {

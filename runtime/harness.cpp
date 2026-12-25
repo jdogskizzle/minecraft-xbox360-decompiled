@@ -364,6 +364,26 @@ void between(Sandbox& sandbox) {
     for (BigArgument& big : bigArguments) if (big.address) std::memcpy(ptr(big.address), big.initial.data(), big.initial.size());
 }
 
+namespace {
+uint32_t word(const uint8_t* at) { uint32_t v; std::memcpy(&v, at, 4); return __builtin_bswap32(v); }
+
+bool alike(uint32_t a, uint32_t b) {
+    if (a == b) return true;
+    // two allocations the code made for itself can't have the same address: the same size will do
+    // (an address in the game's heap region, 0x60000000 up: the object may be live or freed by now, so only the region is compared)
+    if (a >= 0x40000000 && a < 0x80000000 && b >= 0x40000000 && b < 0x80000000) return true;
+    // the high word of a double that is not a number: which NaN comes out depends on operand order
+    return (a & 0x7FF80000) == 0x7FF80000 && (b & 0x7FF80000) == 0x7FF80000;
+}
+}
+
+void leaveOutWhatVaries(Sandbox& sandbox, const std::vector<uint8_t>& first) {          // afterGame holds what the rewrite left, the sandbox what the game's second run did
+    uint8_t* second = ptr(sandbox.block[0]);
+    if (first.size() < BLOCK || sandbox.afterGame.size() < BLOCK) return;
+    for (uint32_t o = 0; o < BLOCK; o += 4)
+        if (!alike(word(first.data() + o), word(second + o))) std::memcpy(second + o, sandbox.afterGame.data() + o, 4);
+}
+
 std::string differences(const Sandbox& sandbox) {
     if (sandbox.afterGame.empty()) return "";
     for (BigArgument& big : bigArguments)
@@ -376,15 +396,6 @@ std::string differences(const Sandbox& sandbox) {
         }
     const uint8_t* game = sandbox.afterGame.data();
     const uint8_t* rewrite = ptr(sandbox.block[0]);
-    auto word = [](const uint8_t* at) { uint32_t v; std::memcpy(&v, at, 4); return __builtin_bswap32(v); };
-    auto alike = [](uint32_t a, uint32_t b) {
-        if (a == b) return true;
-        // two allocations the code made for itself can't have the same address: the same size will do
-        // (an address in the game's heap region, 0x60000000 up: the object may be live or freed by now, so only the region is compared)
-        if (a >= 0x40000000 && a < 0x80000000 && b >= 0x40000000 && b < 0x80000000) return true;
-        // the high word of a double that is not a number: which NaN comes out depends on operand order
-        return (a & 0x7FF80000) == 0x7FF80000 && (b & 0x7FF80000) == 0x7FF80000;
-    };
     for (uint32_t o = 0; o < BLOCK; o += 4) {
         uint32_t a = word(game + o), b = word(rewrite + o);
         if (alike(a, b)) continue;
@@ -568,7 +579,7 @@ bool answer(PPCContext& ctx, uint32_t address) {
     return true;
 }
 
-std::string compareCalls(const MockRun& game, const MockRun& rewrite) {
+std::string compareCalls(const MockRun& game, const MockRun& rewrite, const MockRun* gameBefore) {
     // Freeing a string is left out: the game's inlined destructor only calls these for a long string, and
     // reads that from memory a mocked constructor never filled.
     auto relevant = [](const std::vector<Call>& all) {
@@ -577,6 +588,8 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite) {
         return out;
     };
     const std::vector<Call> a = relevant(game.impl->calls), b = relevant(rewrite.impl->calls);
+    const std::vector<Call> before = gameBefore ? relevant(gameBefore->impl->calls) : a;
+    auto varies = [&](size_t i, int k) { return i < before.size() && before[i].function == a[i].function && before[i].r[k] != a[i].r[k]; };
     auto name = [](uint32_t f) { char t[16]; std::snprintf(t, sizeof t, "0x%08X", f); return std::string(t); };
     bool partsAtAFunction = false;
     for (size_t i = 0; i < std::min(a.size(), b.size()); i++) if (a[i].function != b[i].function) { partsAtAFunction = true; break; }
@@ -610,7 +623,7 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite) {
         bool firstMatters = b[i].function && !known(b[i].function, Fact::ignoresFirst);
         int mask = b[i].integers < 0 ? firstMatters : b[i].integers, floats = b[i].floats < 0 ? 0 : std::min(b[i].floats, FLOAT_ARGUMENTS);
         for (int k = 0; k < 8; k++) {
-            if (!(mask >> k & 1)) continue;
+            if (!(mask >> k & 1) || varies(i, k)) continue;
             uint64_t keep = b[i].width[k] == 1 ? 0xFFull : b[i].width[k] == 2 ? 0xFFFFull : b[i].width[k] == 8 ? ~0ull : 0xFFFFFFFFull;      // the width the rewrite passed
             if (!same(a[i].r[k] & keep, b[i].r[k] & keep, b[i].width[k])) {
                 if (getenv("MCX_HARNESS_DEBUG"))
