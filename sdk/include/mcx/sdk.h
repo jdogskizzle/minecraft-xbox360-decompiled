@@ -110,7 +110,7 @@ template <class T> void put(PPCContext& c, Slots& s, T v) {
     if constexpr (std::is_floating_point_v<T>) fpr(c, s.floating++).f64 = v;
     else if constexpr (byValue<T>) {              // its words follow each other in the places of the arguments
         be<uint64_t> part[sizeof(T) / 8]; std::memcpy(part, &v, sizeof(T));
-        for (const be<uint64_t>& p : part) { if (s.integer >= 8) stackSlot(c, s.integer) = uint64_t(p); else gpr(c, s.integer).u64 = uint64_t(p); s.integer++; }
+        for (const be<uint64_t>& p : part) { if (s.integer >= 8) stackSlot(c, s.integer) = uint64_t(p); else { s.integerSlots |= 1 << s.integer; s.width[s.integer] = 8; gpr(c, s.integer).u64 = uint64_t(p); } s.integer++; }
         return;
     }
     else if constexpr (std::is_class_v<T>) {      // a structure of 8 bytes in game layout (big-endian words), passed by value in one register
@@ -172,6 +172,11 @@ template <class R, class... A> R invoke(PPCFunc* function, A... args) {
     (put(c, s, args), ...);
     lastCallIntegers = s.integerSlots; lastCallFloats = s.floating; std::memcpy(lastCallWidth, s.width, 8);
 #ifdef MCX_HARNESS_BUILD
+    // what the call does not pass is junk: a forgotten argument must not look right because the register still holds it
+    constexpr uint32_t junk = 0xBAD00BAD;
+    constexpr double junkNumber = -7.77e33;
+    for (int i = 0; i < 8; i++) if (!(s.integerSlots >> i & 1)) gpr(c, i).u64 = junk;
+    for (int i = s.floating; i < 13; i++) fpr(c, i).f64 = junkNumber;
     if (upperHalves) {
         for (int i = 0; i < 8; i++) if (s.width[i] == 4) gpr(c, i).u64 = uint64_t(upperHalves) << 32 | gpr(c, i).u32;
         upperHalves = 0;

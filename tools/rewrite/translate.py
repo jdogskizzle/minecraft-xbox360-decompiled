@@ -1603,6 +1603,8 @@ class Translator:
         if takes is None: takes = written | self.still_there(written, object_, state)
         elif first: takes = set(takes) | {'r3', 'r4'}
         way = {raw, holder} if raw else {holder}                    # what the call itself was found with
+        lost = next((r for r in sorted(takes) if owner and r in state.given and r not in state.regs and r not in self.wanted), None)
+        if lost: raise Forgotten(lost)                                # it was read for something else too, and is for the call all the same
         given = [r for r in takes if r in state.regs and (state.regs[r] not in way or r in self.unread)]               # some version of the method may look at more than this caller knows it has
         for kind in 'rf':
             top = max([int(r[1:]) for r in given if r[0] == kind], default=0)
@@ -1613,6 +1615,7 @@ class Translator:
         if owner and f"r{top['r'] + 1}" in beyond:
             if self.types.doubt(self.f.address, self.origin(object_)): owner, takes = None, written
             else: takes = set(takes) | {f'r{n}' for n in range(top['r'] + 1, max(int(r[1:]) for r in beyond) + 1)}        # more than it needs does no harm, less does
+        if owner: takes = set(takes) | self.written_for_it(takes, written, state)
         needed = set(takes) | {'r3'} | ({'r4'} if first else set())
         args = self.arguments(needed, state)
         count, version = self.types.arity(owner, slot), None
@@ -1631,6 +1634,17 @@ class Translator:
         call = Call('virtual', None, args, slot, owner); call.first = first
         if choice: args.insert(1, choice(owner)); call.chosen = True
         self.finish_call(call, state, out, live, tail)
+
+    def written_for_it(self, takes, written, state):
+        """what was written for a call although no version of the method known looks at it: one that hands everything on to another method does not show what that is"""
+        converted = lambda e: any(x[0] in ('fctiw', 'fctid', 'bits') or x == e and x[0] == 'i2d' or x[0] == 'var' and (x[1].init and converted(x[1].init) or any(converted(a.value) for a in getattr(x[1], 'arms', ()) if a.value != x)) for x in walk(e))              # on its way to or from a whole register, not an argument
+        numbers = {r for r in written if r[0] == 'f' and self.unread.get(r) is True and r in state.regs}
+        numbers = set() if any(converted(state.regs[r]) for r in numbers) else {r for r in written if r[0] == 'f' and r in state.regs and int(r[1:]) <= max((int(x[1:]) for x in numbers), default=0)}
+        top = max([int(r[1:]) for r in takes if r[0] == 'r'], default=3)
+        more = [int(r[1:]) for r in written if r[0] == 'r' and r in self.unread and r in state.regs and int(r[1:]) > top]
+        between = [r for r in (f'r{n}' for n in range(top + 1, max(more, default=0) + 1)) if r not in self.unread and state.regs.get(r) != ('arg', r)]
+        if len(between) > len({r for r in takes if r[0] == 'f'} | numbers): more = []          # a gap that no number accounts for: left over
+        return numbers | ({f'r{n}' for n in range(top + 1, max(more) + 1)} - set(between) if more else set())
 
     def still_there(self, written, object_, state):
         """what a method was given stays in the registers until its first call: when nothing is known of the function called, that may be meant for it. (One argument too many does no harm, one too few does.)"""
