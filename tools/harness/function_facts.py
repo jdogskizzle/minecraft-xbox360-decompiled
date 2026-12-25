@@ -5,7 +5,8 @@
   KEEPS_NUMBER   the same for f1
   IGNORES_FIRST  they do not look at r3, so what a caller leaves in it means nothing
 and which registers they read: a bit for each of r3-r10, and how many of f1-f13. A rewrite that leaves one of them out is told so.
-and which words they read through each of r3-r10, so that what the caller put there can be compared.
+and which words they read through each of r3-r10, so that what the caller put there can be compared, and which they write, for the
+canned answers to do so too.
     tools/harness/function_facts.py OUTPUT.inc
 """
 import os
@@ -31,10 +32,10 @@ def reads(a):
     return whole, max((int(r[1:]) for r in takes if r[0] == 'f' and int(r[1:]) <= 13), default=0)
 for a, takes in machine.takes.items():
     if takes: known.setdefault(a, 0)
-def words(a):
-    whole = [extents.looked_at(a, register) if reads(a)[0] >> register - 3 & 1 else 0 for register in range(3, 11)]
+def words(a, which):
+    whole = [which(a, register) if reads(a)[0] >> register - 3 & 1 else 0 for register in range(3, 11)]
     while whole and not whole[-1]: whole.pop()
     return ', '.join(map(hex, whole))
-text = ''.join('{0x%08X, %d, 0x%02X, %d, {%s}},\n' % (a, bits, *reads(a), words(a)) for a, bits in sorted(known.items()))
+text = ''.join('{0x%08X, %d, 0x%02X, %d, {%s}, {%s}},\n' % (a, bits, *reads(a), words(a, extents.looked_at), words(a, lambda *use: extents.touched(*use)[1])) for a, bits in sorted(known.items()))
 if not os.path.exists(sys.argv[1]) or open(sys.argv[1]).read() != text: open(sys.argv[1], 'w').write(text)
 print('function facts: ' + ', '.join(f'{len(found)} {kind.lower()}' for kind, found in facts.items()))

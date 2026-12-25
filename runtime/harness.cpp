@@ -389,7 +389,9 @@ bool alike(uint32_t a, uint32_t b) {
     // (an address in the game's heap region, 0x60000000 up: the object may be live or freed by now, so only the region is compared)
     if (a >= 0x40000000 && a < 0x80000000 && b >= 0x40000000 && b < 0x80000000) return true;
     // the high word of a double that is not a number: which NaN comes out depends on operand order
-    return (a & 0x7FF80000) == 0x7FF80000 && (b & 0x7FF80000) == 0x7FF80000;
+    // (and a float's, of which the sign and the payload differ too)
+    auto notANumber = [](uint32_t v) { return (v & 0x7F800000) == 0x7F800000 && v & 0x007FFFFF; };
+    return notANumber(a) && notANumber(b);
 }
 }
 
@@ -507,7 +509,7 @@ void mockWhenCalled(uint32_t address) { answeredFor().insert(address); }
 enum class Fact : uint32_t { keepsFirst = 1, keepsNumber = 2, ignoresFirst = 4 };
 constexpr uint32_t NOT_PASSED = 0xBAD00BAD;              // what mcx::abi::invoke() puts into the registers that a call does not pass
 constexpr double NUMBER_NOT_PASSED = -7.77e33;
-struct FunctionFacts { uint32_t address, facts, reads; int numbers; uint32_t words[8]; };          // reads: a bit for each of r3-r10; numbers: how many of f1-f13; words: which it reads through each of r3-r10, a bit for each
+struct FunctionFacts { uint32_t address, facts, reads; int numbers; uint32_t words[8], writes[8]; };          // reads: a bit for each of r3-r10; numbers: how many of f1-f13; words: which it reads through each of r3-r10, a bit for each; writes: the same
 constexpr FunctionFacts FUNCTION_FACTS[] = {          // in the order of their addresses
 #if __has_include("function_facts.inc")
 #include "function_facts.inc"
@@ -596,6 +598,16 @@ bool answer(PPCContext& ctx, uint32_t address) {
         store32(ctx.r3.u32, 0);
         store32(ctx.r3.u32 + 4, (h >> 32) & 1 ? m.object : 0);
     }
+    // the same for everything else the callee writes through its arguments: the values depend on the place, so that a caller that
+    // looks for them in the wrong one shows
+    if (const FunctionFacts* callee = factsOf(address)) for (int i = 0; i < 8; i++) {
+        const uint32_t at = uint32_t(c.r[i]);
+        if (!callee->writes[i] || at < m.stackLow || at >= m.stackHigh - 32 * 4) continue;
+        for (uint32_t w = i ? 0 : 2; w < 32; w++) if (callee->writes[i] >> w & 1) {
+            const uint32_t kind = uint32_t(h >> (w + i) % 32) & 3;
+            store32(at + 4 * w, kind == 0 ? 0 : kind == 3 ? m.object : w + 1);
+        }
+    }
     // the place of a sprite: six numbers its maker fills in
     if (address == SPRITE_FROM_CORNERS || address == SPRITE_FROM_INDEX) for (uint32_t i = 0; i < SPRITE_BYTES; i += 4) store32(ctx.r3.u32 + i, 0);
     if (!known(address, Fact::keepsFirst)) switch (h & 3) {
@@ -642,7 +654,7 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite, const Mock
         auto stack = [&](uint32_t v) { return v >= game.impl->stackLow && v < game.impl->stackHigh; };
         // the same address on the stack, read from one byte beside it (a text the test did not fill holds what was there)
         const uint32_t top = game.impl->stackLow & 0xFF000000;
-        return stack(x) && stack(y) || stack(top | x >> 8) && stack(top | y >> 8) || besideTheStack(x) && besideTheStack(y);
+        return alike(x, y) && !(x >= 0x40000000 && x < 0x80000000) || stack(x) && stack(y) || stack(top | x >> 8) && stack(top | y >> 8) || besideTheStack(x) && besideTheStack(y);
     };
     size_t n = std::min(a.size(), b.size());
     for (size_t i = 0; i < n; i++) {

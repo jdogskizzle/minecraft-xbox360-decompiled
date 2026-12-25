@@ -51,26 +51,35 @@ class Extents:
         if callee in MEMORY_COPIES: return constants.get(5, 0) if register in (3, 4) else 0
         return self.of(callee, register, depth)
 
-    def looked_at(self, target, register, depth=0):
-        """which of the first 32 words a function reads through the register before it writes them itself: a bit for each"""
-        key = 'looked at', target, register
+    def touched(self, target, register, depth=0):
+        """which of the first 32 words a function reads, and which it writes, through the register: a bit for each"""
+        key = 'touched', target, register
         if key in self.known: return self.known[key]
-        self.known[key] = 0
+        self.known[key] = 0, 0
         lines = self.machine.lines.get(target)
-        if not lines or depth > DEEPEST: return 0
-        found, written = 0, 0
+        if not lines or depth > DEEPEST: return 0, 0
+        read = written = 0
+        bits = lambda first, end: sum(1 << w for w in range(first // 4, (end + 3) // 4) if 0 <= w < WORDS)
         for register_, offset, line, callee, constants in self.uses(lines, {register: 0}):
             if callee is None:
                 size = SIZES[MEMORY.match(line.partition(' ')[0])[1]]
-                words = sum(1 << w for w in range((offset - size) // 4, (offset + 3) // 4) if 0 <= w < WORDS)
-                if line.startswith('st'): written |= words if size >= SIZES['w'] else 0
-                else: found |= words & ~written
-            elif callee != VIRTUAL and register_ in (3, 4) and callee in MEMORY_COPIES:
-                if register_ == 4: found |= sum(1 << w for w in range(offset // 4, (offset + constants.get(5, 0)) // 4) if 0 <= w < WORDS) & ~written
-            elif callee not in (VIRTUAL, MEMORY_SET) and offset >= 0 and offset % 4 == 0:
-                found |= self.looked_at(callee, register_, depth + 1) << offset // 4 & (1 << WORDS) - 1 & ~written
-        self.known[key] = found
-        return found
+                if line.startswith('l'): read |= bits(offset - size, offset)
+                elif size >= SIZES['w']: written |= bits(offset - size, offset)
+            elif callee == VIRTUAL or offset < 0 or offset % 4: continue
+            elif callee == MEMORY_SET or callee in MEMORY_COPIES:
+                reached = bits(offset, offset + constants.get(5, 0))
+                if register_ == 3: written |= reached
+                elif register_ == 4 and callee != MEMORY_SET: read |= reached
+            else:
+                inside = [mask << offset // 4 & (1 << WORDS) - 1 for mask in self.touched(callee, register_, depth + 1)]
+                read |= inside[0]; written |= inside[1]
+        self.known[key] = read, written
+        return read, written
+
+    def looked_at(self, target, register):
+        """the words a function reads and never writes"""
+        read, written = self.touched(target, register)
+        return read & ~written
 
     @staticmethod
     def uses(lines, held):
