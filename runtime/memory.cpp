@@ -1,5 +1,6 @@
 // Guest address space: one 4 GB host reservation (pages are only backed when touched), the
 // recompiled-function table after the image, and two simple first-fit heaps.
+#include "heap_check.h"
 #include "guest.h"
 #include <sys/mman.h>
 #include <unistd.h>
@@ -129,12 +130,16 @@ uint32_t alloc(uint32_t size, uint32_t align, bool physical) {
 
 void free(uint32_t a) { (physicalHeap.owns(a) ? physicalHeap : virtualHeap).free(a); }
 uint32_t heapAlloc(uint32_t size) {
-    uint32_t a = gameHeap.alloc(size, 16);
+    uint32_t a = gameHeap.alloc(heapcheck::wanted() ? heapcheck::sizeWithGuard(size) : size, 16);
     if (!a) fatal("game heap exhausted (%u bytes)", size);
+    if (heapcheck::wanted()) heapcheck::made(a, size);
     return a;
 }
-void heapFree(uint32_t a) { gameHeap.free(a); }
-uint32_t heapSize(uint32_t a) { return gameHeap.sizeOf(a); }
+void heapFree(uint32_t a) {
+    if (!heapcheck::wanted()) { gameHeap.free(a); return; }
+    for (uint32_t old : heapcheck::release(a)) gameHeap.free(old);
+}
+uint32_t heapSize(uint32_t a) { return heapcheck::wanted() ? heapcheck::size(a) : gameHeap.sizeOf(a); }
 
 bool allocContaining(uint32_t a, uint32_t& base, uint32_t& size) {
     return virtualHeap.containing(a, base, size) || physicalHeap.containing(a, base, size);

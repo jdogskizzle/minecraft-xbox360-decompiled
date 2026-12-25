@@ -509,6 +509,7 @@ class Writer:
             if v[0] == 'c64': return self.text(v, level)
             if sign: return f'int64_t({self.text(v[1] if v[0] == "s64" else v)})' if v[0] != 's64' else self.text(v)
             if wide(v) or v[0] in ('s64', 'u64'): return self.text(v, level)
+            if v[0] in ('s8', 's16', 'sar') or v[0] == 'ld' and v[1] in ('s16', 's32'): return f'int64_t(int32_t({self.text(v)}))'          # the machine extends these with their sign, over all 64 bits
             return f'uint64_t({self.unsigned(v)})'
         if op == '~': return f'~{operand(x, 3)}', 3
         if op == 'mulhigh': return f'highProduct({operand(x, 20)}, {operand(y, 20)})', 0

@@ -318,6 +318,18 @@ class System(Family):
         for key, versions in self.versions.items():
             takes = set().union(*(machine.takes.get(v, ()) for v in versions))
             self.known.inferred[key[:2]] = takes | {'r3'} if not key[2] else takes
+        for a, (cls, slot, offset, name) in self.where.items():      # one that only goes on to another method of its object is given all that one takes
+            lines = machine.lines.get(a, ())
+            if lines.count('bctr') != 1 or lines[-1] != 'bctr' or lines[0] != 'lwz r11,0(r3)' or any(re.match(r'bl? |bctrl|L ', l) for l in lines): continue
+            onward = [re.fullmatch(r'lwz r\d+,(\d+)\(r11\)', l) for l in lines]
+            onward = [int(m[1]) // 4 for m in onward if m]
+            if len(onward) != 1 or offset: continue
+            written = {l.split(' ')[1].split(',')[0] for l in lines if ' ' in l and not l.startswith(('st', 'mt', 'c'))}
+            more = {r for r in self.known.virtual(cls, onward[0], set()) or () if re.fullmatch(r'r([3-9]|10)|f\d+', r)} - written - machine.takes[a]
+            if more:
+                machine.takes[a] = frozenset(machine.takes[a] | more)
+                key = self.key.get(a)
+                if key and key[:2] in self.known.inferred: self.known.inferred[key[:2]] |= more
         for a in sorted(self.where, key=lambda a: list(self.where).index(a) if len(self.where) < 1 else 0): self.describe(a)
 
     def calls(self, a):

@@ -1,5 +1,6 @@
 // PC support for the modding SDK (sdk/include/mcx/sdk.h): the calling thread's context, mod
 // switches and settings, and the events several mods can listen to.
+#include "heap_check.h"
 #include <mcx/sdk.h>
 #include <mcx/game/Block.h>
 #include "guest.h"
@@ -50,13 +51,36 @@ thread_local uint32_t pendingTarget;
 void unknownFunction(PPCContext& ctx, uint8_t*) { harness::unknownCall(ctx, pendingTarget); }
 }
 
+// MCX_FATAL_MEMORY=868,0: before giving up on a call, print the memory of the object the running rewrite was called on, then what
+// its word at 0x868 leads to, then what that one's word at 0 leads to.
+static void describeObject() {
+    const char* path = getenv("MCX_FATAL_MEMORY");
+    if (!path || !abi::current()) return;
+    for (uint32_t given : {abi::current()->r4.u32, abi::current()->r5.u32, abi::current()->r6.u32}) {
+        fprintf(stderr, "[mcx] memory at 0x%08X (given):", given);
+        for (int i = 0; given >= 0x10000 && i < 8; i++) fprintf(stderr, " %08X", uint32_t(*reinterpret_cast<be<uint32_t>*>(g_base + given + 4 * i)));
+        fprintf(stderr, "\n");
+    }
+    uint32_t at = abi::current()->r3.u32;
+    for (;;) {
+        fprintf(stderr, "[mcx] memory at 0x%08X:", at);
+        for (int i = 0; at >= 0x10000 && i < 32; i++) fprintf(stderr, " %08X", uint32_t(*reinterpret_cast<be<uint32_t>*>(g_base + at + 4 * i)));
+        fprintf(stderr, "\n");
+        if (heapcheck::wanted()) heapcheck::describe(at);
+        if (!*path || at < 0x10000) return;
+        char* end;
+        at = *reinterpret_cast<be<uint32_t>*>(g_base + at + strtoul(path, &end, 16));
+        path = *end == ',' ? end + 1 : end;
+    }
+}
+
 PPCFunc* gameFunction(uint32_t address) {
     PPCFunc* function = nullptr;
     if (address >= PPC_CODE_BASE && address < PPC_IMAGE_BASE + PPC_IMAGE_SIZE) function = PPC_LOOKUP_FUNC(g_base, address);
 #ifdef MCX_HARNESS_BUILD
     if (!function) { pendingTarget = address; return unknownFunction; }     // an artificial object's garbage vtable: the test harness mocks it
 #endif
-    if (!function) fatal("SDK: no game function at 0x%08X", address);
+    if (!function) { describeObject(); fatal("SDK: no game function at 0x%08X", address); }
     return function;
 }
 

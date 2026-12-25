@@ -1,4 +1,5 @@
 #include "thread.h"
+#include <sys/mman.h>
 #include <csignal>
 #include <memory>
 #include <pthread.h>
@@ -17,6 +18,7 @@ thread_local GuestThread* t_current;
 std::atomic<uint32_t> nextThreadId{0x10};
 
 // processor control region (r13) and kernel thread fields the game reads
+constexpr uint32_t EXTRA_STACK = 0x80000, CLOSED_PAGE = 0x1000;
 constexpr uint32_t PCR_SIZE = 0x2D8, PCR_TLS = 0x0, PCR_STACK_BASE = 0x70, PCR_STACK_END = 0x74,
                    PCR_CURRENT_THREAD = 0x100, PCR_CURRENT_CPU = 0x10C;
 constexpr uint32_t KTHREAD_SIZE = 0x200, KTHREAD_STACK_BASE = 0x5C, KTHREAD_STACK_LIMIT = 0x60,
@@ -45,8 +47,10 @@ void setCurrentThread(GuestThread* t) {
 
 void setupThread(GuestThread& t, uint32_t stackSize) {
     t.id = nextThreadId++;
-    t.stackSize = stackSize < 0x10000 ? 0x10000 : (stackSize + 0xFFF) & ~0xFFFu;
-    t.stack = alloc(t.stackSize, 0x1000);
+    // rewritten methods use more of the stack than the game's own: extra room, and below it a page nobody may touch
+    t.stackSize = (stackSize < 0x10000 ? 0x10000 : (stackSize + 0xFFF) & ~0xFFFu) + EXTRA_STACK;
+    t.stack = alloc(t.stackSize + CLOSED_PAGE, CLOSED_PAGE) + CLOSED_PAGE;
+    mprotect(g_base + t.stack - CLOSED_PAGE, CLOSED_PAGE, PROT_NONE);
     t.tls = alloc(TLS_SLOTS * 4);
     t.pcr = alloc(PCR_SIZE);
     t.kthread = alloc(KTHREAD_SIZE);
@@ -89,7 +93,8 @@ void releaseThreadMemory(GuestThread& t) {
         std::lock_guard g(registryLock);
         registry.erase(std::remove(registry.begin(), registry.end(), &t), registry.end());
     }
-    free(t.stack); free(t.tls); free(t.pcr);
+    mprotect(g_base + t.stack - CLOSED_PAGE, CLOSED_PAGE, PROT_READ | PROT_WRITE);
+    free(t.stack - CLOSED_PAGE); free(t.tls); free(t.pcr);
     t.stack = t.tls = t.pcr = 0;
 }
 
