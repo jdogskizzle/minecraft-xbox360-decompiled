@@ -53,6 +53,7 @@ void fatal(const char* fmt, ...) {
     if (harness::guard) {            // the test harness gave the game's code an object it could not work with
         harness::faultAddress = 0;
         harness::faultWasNull = false;
+        harness::faultWasDivision = false;
         va_list ap; va_start(ap, fmt);
         std::vsnprintf(harness::fatalText, sizeof harness::fatalText, fmt, ap);
         va_end(ap);
@@ -184,6 +185,7 @@ void onFault(int sig, siginfo_t* info, void* context) {
         uintptr_t at = reinterpret_cast<uintptr_t>(info->si_addr), base = reinterpret_cast<uintptr_t>(g_base);
         harness::fatalText[0] = 0;
         harness::faultWasNull = at < 0x10000 && sig == SIGSEGV;
+        harness::faultWasDivision = sig == SIGFPE;
         harness::faultAddress = at >= base && at < base + 0x100000000ull ? uint32_t(at - base) : 0;
         if (getenv("MCX_HARNESS_DEBUG")) std::fprintf(stderr, "[mcx] harness fault: signal %d, host %p, guest 0x%08X\n", sig, info->si_addr, harness::faultAddress);
         if (harness::faultAddress && !(harness::nullPageClosed && harness::faultAddress < 0x1000) && harness::demandPage(harness::faultAddress)) return;     // memory the artificial object pointed at: zeros
@@ -233,7 +235,7 @@ int main(int argc, char** argv) {
     leaveToTheGame();
     struct sigaction sa{};
     sa.sa_sigaction = onFault; sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
-    sigaction(SIGSEGV, &sa, nullptr); sigaction(SIGBUS, &sa, nullptr); sigaction(SIGILL, &sa, nullptr);
+    sigaction(SIGSEGV, &sa, nullptr); sigaction(SIGBUS, &sa, nullptr); sigaction(SIGILL, &sa, nullptr); sigaction(SIGFPE, &sa, nullptr);
     signal(SIGINT, onInterrupt);
 
     memoryInit();

@@ -391,6 +391,45 @@ class Machine:
             if kept: todo += [(n, kept) for n in f.blocks[label].next]
         return found
 
+    def compared_arguments(self, f):
+        """place in the table -> the argument registers that were filled for a virtual call and compared or stored before it: a
+        value that is only for that comparison would not be the one next to the arguments, with nothing in the register after it"""
+        sites, seen, todo = {}, {}, [(f.address, (frozenset(), frozenset(), frozenset()))]           # sites: of the last visit, when all ways that lead there are known
+        while todo:
+            label, now = todo.pop()
+            if label not in f.blocks: continue
+            if label in seen:
+                old = seen[label]
+                now = old[0] & now[0], (old[1] | now[1]) & old[0] & now[0], old[2] | now[2]
+                if now == old: continue
+            seen[label] = now
+            filled, looked, written, slots, target = set(now[0]), set(now[1]), set(now[2]), {}, None
+            for at, i in enumerate(f.blocks[label].code):
+                if i.op in ('bctrl', 'bctr') or i.op == 'bl' and not save_helper(i.target or 0):
+                    n = 4
+                    while f'r{n}' in filled: n += 1
+                    filling = [f'r{k}' for k in range(4, n)]
+                    given = f'r{n}' not in written and n <= 10 and looked & set(filling)
+                    if i.op == 'bctrl' and target is not None: sites[label, at] = target, filling if given else ()
+                    filled, looked, written, slots, target = set(), set(), set(), {}, None; continue
+                base = i.op.rstrip('.')
+                harmless = base in ('cmpwi', 'cmplwi', 'cmpw', 'cmplw') or base in ('stw', 'stb', 'sth') and not i.args[1].endswith(f'({i.args[0]})') or base == 'mr' and int(i.args[0][1:]) >= 14
+                for r in i.reads:
+                    if r in filled:
+                        if harmless and (base not in ('stw', 'stb', 'sth') or r == i.args[0]): looked.add(r)
+                        else: filled.discard(r)
+                if base == 'mtctr': target = slots.get(i.args[0])
+                for r in i.writes:
+                    if re.fullmatch(r'r([4-9]|10)', r): filled.add(r); looked.discard(r); written.add(r)
+                    slots.pop(r, None)
+                if base == 'lwz':
+                    offset, _ = i.memory(i.args[1])
+                    if offset % 4 == 0 and offset >= 0: slots[i.args[0]] = offset // 4
+            todo += [(n, (frozenset(filled), frozenset(looked), frozenset(written))) for n in f.blocks[label].next]
+        found = collections.defaultdict(set)
+        for slot, registers in sites.values(): found[slot] |= set(registers)
+        return {slot: registers for slot, registers in found.items() if registers}
+
     def settle(self, functions, callers, first):
         waiting, queued = collections.deque(first), set(first)
         while waiting:

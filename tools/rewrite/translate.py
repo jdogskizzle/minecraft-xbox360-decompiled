@@ -977,8 +977,9 @@ class Translator:
             address = add(R(base), C(offset))
             self.store(state, 'u32', address, R(a[0]), out, live); regs[base] = address; return
         spilled = op in ('stfs', 'stfd') and i.memory(a[1])[1] == 'r1'           # kept for later: still there for this call
+        twice = op in ('fmr', 'mr') and a[0][0] == a[1][0] and all(re.fullmatch(r'r([4-9]|10)|f([1-9]|1[0-3])', r) for r in a) and int(a[0][1:]) < int(a[1][1:])          # the same value for two arguments: scale(x, x, x)
         for r in i.reads:
-            if not (spilled and r == a[0]): self.unread.pop(r, None)
+            if not (spilled and r == a[0]) and not twice: self.unread.pop(r, None)
         if op in ('sradi', 'cmpdi', 'cmpldi', 'cmpd', 'cmpld', 'divd', 'divdu', 'mulhd', 'mulhdu', 'mulld', 'fcfid', 'neg64'):
             for r in i.reads:
                 x = regs.get(r, ('',))
@@ -1702,6 +1703,7 @@ class Translator:
     # the compiler hands out registers: r11, r10 ... r4 and round again. One out of this order was chosen for the call.
     ALSO_GIVEN = {(0x822CEA40, 16): ('r4',),           # the saved game: how large a buffer has to be
                   (0x82A2C1F8, 4): ('r4',)}
+    COMPARED = {}                                          # function -> what Machine.compared_arguments() says
     site_slot = None
     def guess(self, state, first):
         """an argument register that was written and never read again was written for this call"""
@@ -1709,7 +1711,8 @@ class Translator:
         known = next((n for n in range(1, 14) if f'f{n}' not in state.regs and f'f{n}' not in state.given), 14)       # numbers are passed in f1, f2 ... without a gap: one further on is left over
         floats = [n for n in range(1, known) if f'f{n}' in self.unread]
         takes = {f'f{n}' for n in range(1, max(floats, default=0) + 1)}
-        for r in self.ALSO_GIVEN.get((self.f.address, self.site_slot), ()):
+        if self.f.address not in self.COMPARED: self.COMPARED[self.f.address] = self.machine.compared_arguments(self.f)
+        for r in {*self.ALSO_GIVEN.get((self.f.address, self.site_slot), ()), *(() if floats else self.COMPARED[self.f.address].get(self.site_slot, ()))}:
             if r in state.regs: whole.append(int(r[1:]))
             elif r in state.given and r not in self.wanted: raise Forgotten(r)
         top = max(whole, default=3)

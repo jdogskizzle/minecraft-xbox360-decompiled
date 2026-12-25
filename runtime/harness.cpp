@@ -17,6 +17,7 @@
 #include <set>
 #include <poll.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <thread>
@@ -26,7 +27,9 @@ namespace mcx::harness {
 thread_local __jmp_buf_tag* guard = nullptr;
 thread_local uint32_t faultAddress = 0;
 thread_local bool faultWasNull = false;
+thread_local bool faultWasDivision = false;
 bool nullPageClosed = false;
+bool neutralObject = false;            // see NeutralObject
 thread_local char fatalText[200] = "";       // what fatal() said, when that is what ended the guarded run
 thread_local int demandPages = 0;      // set while guarded() runs; the fault handler jumps to it
 
@@ -310,7 +313,7 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
         for (uint32_t i = 1; i < 0x40; i++) store32(block + MOCK + 4 * i, method(i));
         for (uint32_t i = 0; i < 4; i++) store32(block + ARGUMENT + 0x40 * i, block + MOCK);
         shape(block, vtable, r);
-        if (getenv("MCX_HARNESS_NEUTRAL")) store32(block + OBJECT, block + MOCK);       // for a factory: what it is given is no object of its class
+        if (neutralObject || getenv("MCX_HARNESS_NEUTRAL")) store32(block + OBJECT, block + MOCK);       // for a factory: what it is given is no object of its class
         sandbox.object[0] = sandbox.object[1] = block + OBJECT;
         sandbox.block[1] = block;
         { uint32_t mock = block + MOCK; guarded([&] { g_base[block + (mock >> 3) + 2524] = 0; }); }
@@ -466,16 +469,22 @@ void mockWhenCalled(uint32_t address) { answeredFor().insert(address); }
 // What is known of the game's functions from their code (tools/harness/function_facts.py): those that leave their first argument
 // in r3, or f1 as it was, for which a canned answer must do the same; and those that do not look at r3 at all.
 enum class Fact : uint32_t { keepsFirst = 1, keepsNumber = 2, ignoresFirst = 4 };
-struct FunctionFacts { uint32_t address, facts; };
+constexpr uint32_t NOT_PASSED = 0xBAD00BAD;              // what mcx::abi::invoke() puts into the registers that a call does not pass
+constexpr double NUMBER_NOT_PASSED = -7.77e33;
+struct FunctionFacts { uint32_t address, facts, reads; int numbers; };          // reads: a bit for each of r3-r10; numbers: how many of f1-f13
 constexpr FunctionFacts FUNCTION_FACTS[] = {          // in the order of their addresses
 #if __has_include("function_facts.inc")
 #include "function_facts.inc"
 #endif
     {0xFFFFFFFF, 0}};
-bool known(uint32_t address, Fact fact) {
+const FunctionFacts* factsOf(uint32_t address) {
     const FunctionFacts* found = std::lower_bound(std::begin(FUNCTION_FACTS), std::end(FUNCTION_FACTS), address,
                                                   [](const FunctionFacts& f, uint32_t wanted) { return f.address < wanted; });
-    return found != std::end(FUNCTION_FACTS) && found->address == address && found->facts & uint32_t(fact);
+    return found != std::end(FUNCTION_FACTS) && found->address == address ? found : nullptr;
+}
+bool known(uint32_t address, Fact fact) {
+    const FunctionFacts* found = factsOf(address);
+    return found && found->facts & uint32_t(fact);
 }
 
 bool answer(PPCContext& ctx, uint32_t address);
@@ -495,6 +504,8 @@ bool mockCall(const char* function, PPCContext& ctx, uint8_t*) {
     return answer(ctx, address);
 }
 
+constexpr uint32_t MEMORY_COPY = 0x82B8E8B0, SPRITE_FROM_CORNERS = 0x829C83E0, SPRITE_FROM_INDEX = 0x829C8990, SPRITE_BYTES = 24;
+
 bool answer(PPCContext& ctx, uint32_t address) {
     MockRun::Impl& m = *static_cast<MockRun::Impl*>(mock);
     // Parts of building and freeing a string: answered without counting, since the game inlines them in different
@@ -502,6 +513,14 @@ bool answer(PPCContext& ctx, uint32_t address) {
     if (address == WCSLEN || address == STRING_TIDY || address == OPERATOR_DELETE) { ctx.r3.u64 = 0; return true; }
     // nothing after a throw is meaningful (0x821E0018 builds a bad_weak_ptr just before the game throws it)
     if (address == THROWS_OUT_OF_RANGE || address == 0x821E0018) fatal("harness: the code throws here");
+    // A structure passed by value: the game's code copies it onto its own stack, where the next call's arguments lie; the rewrite
+    // passes it. The copy is part of that call, so it is made and not counted.
+    constexpr uint32_t OWN_ARGUMENTS = 0x400;
+    if (address == MEMORY_COPY && ctx.r3.u32 >= ctx.r1.u32 && ctx.r3.u32 < ctx.r1.u32 + OWN_ARGUMENTS && ctx.r5.u32 <= OWN_ARGUMENTS) {
+        const uint32_t to = ctx.r3.u32, from = ctx.r4.u32, size = ctx.r5.u32;
+        for (uint32_t i = 0; i < size; i++) store8(to + i, load8(from + i));
+        return true;
+    }
     if (m.calls.size() > 4000) fatal("harness: a loop that the canned answers never end");
     Call c;
     c.function = address;
@@ -534,6 +553,8 @@ bool answer(PPCContext& ctx, uint32_t address) {
         store32(ctx.r3.u32, 0);
         store32(ctx.r3.u32 + 4, (h >> 32) & 1 ? m.object : 0);
     }
+    // the place of a sprite: six numbers its maker fills in
+    if (address == SPRITE_FROM_CORNERS || address == SPRITE_FROM_INDEX) for (uint32_t i = 0; i < SPRITE_BYTES; i += 4) store32(ctx.r3.u32 + i, 0);
     if (!known(address, Fact::keepsFirst)) switch (h & 3) {
         case 0: ctx.r3.u64 = 0; break;
         case 1: case 2: ctx.r3.u64 = 1; break;       // 0 and 1 only: the callee may return a bool, which the game never sees as anything else
@@ -607,6 +628,17 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite) {
                 return t;
             }
         }
+        // what the called function reads although the rewrite did not pass it: comparing only what was passed would never show it
+        const FunctionFacts* callee = b[i].integers < 0 ? nullptr : factsOf(b[i].function);
+        if (!callee) continue;
+        for (int k = 0; k < 8; k++)
+            if (callee->reads >> k & 1 && !(b[i].integers >> k & 1) && a[i].r[k] != b[i].r[k] && b[i].r[k] == NOT_PASSED)
+                return "call " + std::to_string(i + 1) + " to " + name(b[i].function) + ": the rewrite does not pass argument " + std::to_string(k + 1);
+        for (int k = std::max(b[i].floats, 0); k < callee->numbers; k++) {
+            double number; std::memcpy(&number, &b[i].f[k], 8);
+            if (a[i].f[k] != b[i].f[k] && number == NUMBER_NOT_PASSED)
+                return "call " + std::to_string(i + 1) + " to " + name(b[i].function) + ": the rewrite does not pass number " + std::to_string(k + 1);
+        }
     }
     if (a.size() != b.size())
         return "the game's code made " + std::to_string(a.size()) + " calls, the rewrite " + std::to_string(b.size()) + (a.size() > b.size() ? "; first missing: " + name(a[n].function) : "; first extra: " + name(b[n].function));
@@ -665,6 +697,8 @@ int runAll() {
     const char* only = getenv("MCX_HARNESS_ONLY");
     bool verbose = getenv("MCX_HARNESS_VERBOSE") && *getenv("MCX_HARNESS_VERBOSE") == '1';
     log("harness: %zu rewritten methods, %d runs each, seed %llu", cases().size(), runs, (unsigned long long)seed);
+    const rlimit noImage{0, 0};
+    setrlimit(RLIMIT_CORE, &noImage);          // writing out the memory of a run that died takes longer than the patience below
     separatePhysicalMemory();
     openBeyondEnd();
     protectFunctionTable();
@@ -783,6 +817,13 @@ int runAll() {
         for (const auto& m : mockedOnly) skipReal |= c.name == m.name;
         Stats real = skipReal ? Stats{} : runPass(c, false);
         Stats fake = mocking ? runPass(c, true) : Stats{};
+        // a function that makes objects may be filed under the class it makes, while what it is given is something else
+        const size_t made = c.name.rfind("::construct");
+        if ((real.diff || fake.diff) && made != std::string::npos && std::isdigit(static_cast<unsigned char>(c.name.back()))) {
+            NeutralObject neutral;
+            const Stats realAgain = skipReal ? Stats{} : runPass(c, false), fakeAgain = mocking ? runPass(c, true) : Stats{};
+            if (!realAgain.diff && !fakeAgain.diff && realAgain.same + fakeAgain.same) { real = realAgain; fake = fakeAgain; }
+        }
         totalRuns += real.same + real.diff + fake.same + fake.diff;
         std::string note = std::to_string(real.same + real.diff) + " runs";
         if (mocking) note += ", " + std::to_string(fake.same + fake.diff) + " with mocked calls";
@@ -808,6 +849,9 @@ int runAll() {
 namespace mcx::harness {
 bool gameTwice = false;
 bool faultedAtNull() { return faultWasNull; }
+bool dividedByZero() { return !fatalText[0] && faultWasDivision; }
+NeutralObject::NeutralObject() { neutralObject = true; }
+NeutralObject::~NeutralObject() { neutralObject = false; }
 NullPageClosed::NullPageClosed() { nullPageClosed = true; mprotect(g_base, 0x1000, PROT_NONE); }
 NullPageClosed::~NullPageClosed() { mprotect(g_base, 0x1000, PROT_READ | PROT_WRITE); nullPageClosed = false; }
 std::string where() { if (fatalText[0]) return fatalText; char t[32]; std::snprintf(t, sizeof t, "guest address 0x%08X", faultAddress); return t; }

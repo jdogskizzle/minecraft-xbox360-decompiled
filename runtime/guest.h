@@ -62,6 +62,7 @@ namespace harness {
 extern thread_local struct __jmp_buf_tag* guard;
 extern thread_local uint32_t faultAddress;   // where the last guarded fault happened (guest address, or 0)
 extern thread_local bool faultWasNull;           // whether it was through a null pointer of the host
+extern thread_local bool faultWasDivision;       // or a division by zero
 extern bool nullPageClosed;                      // page 0 of the game's memory is inaccessible just now
 extern thread_local char fatalText[200];       // what fatal() said, when that is what ended the guarded run
 int runAll();

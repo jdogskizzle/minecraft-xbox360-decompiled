@@ -45,6 +45,8 @@ std::string differences(const Sandbox& sandbox);
 bool guarded(const std::function<void()>& f);
 std::string where();                       // the address of the last fault
 
+bool dividedByZero();                      // whether the last fault was a division by zero
+struct NeutralObject { NeutralObject(); ~NeutralObject(); };        // for a function that makes objects: what it is given is no object of its class
 bool faultedAtNull();                      // whether the last fault was a read or write through a null pointer of the host
 void gameRepeats();                        // the rewrite is through: what follows is the game's own code again
 extern bool gameTwice;                      // run the game's code again in place of the rewrite, to see whether it gets through a second time
@@ -205,6 +207,7 @@ void addCase(const char* name, uint32_t vtable, int slot, int first, bool hasPoi
         if (!ok) {
             // The game's code got through this run and the rewrite did not: that is a difference, unless (with real
             // callees) the game's code itself does not get through it a second time.
+            if (dividedByZero()) { detail = "divides by zero, where the game's code traps"; return Verdict::Fault; }
             detail = "only the rewrite faulted: " + where();
             if (faultedAtNull()) {
                 // The rewrite followed a null pointer, which the game's code can do in the test because page 0 is
@@ -232,6 +235,21 @@ void addCase(const char* name, uint32_t vtable, int slot, int first, bool hasPoi
         std::string memory = differences(sandbox);
         std::string calls = mocked ? compareCalls(gameCalls, rewriteCalls) : "";
         if (returned.empty() && memory.empty() && calls.empty()) return Verdict::Same;
+        if (mocked) {
+            // The game's code ran first, and what it changed outside the sandbox (what a menu shows, a cache) was there when the
+            // rewrite ran. Now that both ran, the game's code runs again: when it does what the rewrite did, they agree.
+            std::vector<uint8_t> first = sandbox.afterGame;
+            between(sandbox);
+            MockRun againCalls(Address, false, sandbox, 0, mockSeed);
+            std::conditional_t<std::is_void_v<R>, int, R> again{};
+            bool through = guarded([&] {
+                clearStack(); Switch s(againCalls, mocked); abi::upperHalves = JUNK;
+                if constexpr (std::is_void_v<R>) std::apply([&](A... x) { gameCall(sandbox, original, x...); }, gameArgs);
+                else again = std::apply([&](A... x) { return gameCall(sandbox, original, x...); }, gameArgs);
+            });
+            if (through && same(b, again) && differences(sandbox).empty() && compareCalls(againCalls, rewriteCalls).empty()) return Verdict::Same;
+            sandbox.afterGame = first;
+        }
         if (!mocked) {
             // Callees that run for real can depend on state outside the sandbox (a pool of temporary boxes, say).
             // A difference only counts if the game's own code does the same thing twice from the same start.
