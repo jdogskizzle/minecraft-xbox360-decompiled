@@ -977,6 +977,9 @@ class Translator:
             address = add(R(base), C(offset))
             self.store(state, 'u32', address, R(a[0]), out, live); regs[base] = address; return
         spilled = op in ('stfs', 'stfd') and i.memory(a[1])[1] == 'r1'           # kept for later: still there for this call
+        if op in ('stfs', 'stfd') and not spilled:           # the last of several equal arguments, noted down as well: colour(x, x, x, x)
+            before = f'f{int(a[0][1:]) - 1}'
+            spilled = before in self.unread and a[0] in self.unread and before in regs and regs[before] == regs.get(a[0])
         twice = op in ('fmr', 'mr') and a[0][0] == a[1][0] and all(re.fullmatch(r'r([4-9]|10)|f([1-9]|1[0-3])', r) for r in a) and int(a[0][1:]) < int(a[1][1:])          # the same value for two arguments: scale(x, x, x)
         for r in i.reads:
             if not (spilled and r == a[0]) and not twice: self.unread.pop(r, None)

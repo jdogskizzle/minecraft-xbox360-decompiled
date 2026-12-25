@@ -22,6 +22,8 @@ for kind, found in facts.items():
     for a in found: known[a] = known.get(a, 0) | BIT[kind]
 def reads(a):
     takes = machine.takes.get(a, ())
+    if {'std r9,64(r1)', 'std r10,72(r1)'} <= set(machine.lines.get(a, ())[:8]):          # for a list of any length (as printf): it stores all of them, passed or not
+        takes = [r for r in takes if r[0] == 'r' and f'std {r},{8 * int(r[1:]) - 8}(r1)' not in machine.lines[a][:8]]
     whole = sum(1 << int(r[1:]) - 3 for r in takes if r[0] == 'r' and 3 <= int(r[1:]) <= 10)
     return whole, max((int(r[1:]) for r in takes if r[0] == 'f' and int(r[1:]) <= 13), default=0)
 for a, takes in machine.takes.items():
