@@ -302,8 +302,8 @@ HOME = 0x60                             # above a function's frame its caller le
 class Frame:
     before = None
     """the objects a function keeps in its stack frame, for others to fill in or read"""
-    def __init__(self, names, writer, statements, escaped, frame):
-        self.declarations, self.regions = [], []
+    def __init__(self, names, writer, statements, escaped, frame, steps):
+        self.declarations, self.regions, self.steps = [], [], steps
         used, sizes, hints = set(), collections.defaultdict(set), {}
         for s in every(statements):
             for e in expressions(s):
@@ -313,7 +313,7 @@ class Frame:
                         base, off = names.split(x[2])
                         if base[0] == 'sp': sizes[base[1]].add(x[1])
             if isinstance(s, Store) and s.address[0] == 'sp': sizes[s.address[1]].add(s.size)
-        used |= set(sizes)
+        used = {steps.get(o, o) for o in used | set(sizes)}
         calls = [s.call for s in every(statements) if isinstance(s, Eval)] + [x[1] for s in every(statements) for e in expressions(s) for x in deep(e) if x[0] == 'call']
         ends = {c.args[3][1] for c in calls if c.kind == 'direct' and c.target == INSERT_RANGE and len(c.args) > 3 and c.args[2][0] == c.args[3][0] == 'sp'}
         escaped = {o for o in escaped if o not in ends}          # where a list ends is not something else that begins
@@ -357,6 +357,9 @@ class Frame:
             self.regions.append(r)
 
     def find(self, o):
+        if o in self.steps:
+            r, inside = self.find(self.steps[o])
+            return r, inside + o - self.steps[o]
         for r in reversed(self.regions):
             if r.start <= o: return r, o - r.start
         if self.before is not None: return self.regions[0], o - self.regions[0].start
@@ -382,7 +385,7 @@ class Names:
 
     def frame(self, writer, statements):
         self.constants = {}
-        return Frame(self, writer, statements, self.translator.escaped, self.translator.f.frame)
+        return Frame(self, writer, statements, self.translator.escaped, self.translator.f.frame, self.translator.steps)
 
     def parameter_kind(self, call, i):
         if call.kind == 'virtual' and call.owner and self.known.is_block(call.owner) and self.known.method_of(call.owner, call.slot):

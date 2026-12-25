@@ -10,7 +10,7 @@ idioms of the compiler are recognised (reading and setting a block state's prope
 shared pointer). What the translator does not know it refuses (Unsupported) instead of guessing."""
 import results
 import collections, copy, os, re, struct, sys
-from extents import separate_objects
+from extents import separate_objects, stepped_into
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -327,6 +327,7 @@ class Translator:
         if self.wanted: self.live = {l: set(s) | self.wanted - {'r3', 'f1'} for l, s in self.live.items()}
         self.escaped = sorted({self.offset(i) for b in f.blocks.values() for i in b.code if i.op == 'addi' and i.args[1] == 'r1' and i.args[0] != 'r1' and int(i.args[2]) >= 0})
         self.escaped = separate_objects(self.escaped, self.machine, address)
+        self.steps = {o: o + step for o, step in stepped_into(self.machine.lines.get(address, ())).items()}          # where a loop starts, one element before an object: the object
         self.takes, self.smallness = self.machine.takes[address], {}
         self.predecessors = collections.Counter(n for b in f.blocks.values() for n in b.next)
         self.find_loops()

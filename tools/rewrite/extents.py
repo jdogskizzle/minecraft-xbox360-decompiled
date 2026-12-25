@@ -16,6 +16,7 @@ DEEPEST = 8                         # calls to follow
 LARGEST = 4096                      # beyond this it is not an object on the stack
 VIRTUAL = 'virtual'                   # a function that is only known when the game runs
 SMALLEST_BLOCK = 16                 # a number that follows an address is taken for its length from here on
+WORDS = 32                          # as many words of an object as the harness compares
 HASH_BUCKETS, BUCKETS_AT = 0x82494850, 16     # makes room in the table of a hash container, and where that table is in the container
 MEMORY_SET, MEMORY_COPIES = 0x82B8FD20, (0x82B8E8B0, 0x82B8EDE0)
 
@@ -49,6 +50,27 @@ class Extents:
         if callee == MEMORY_SET: return constants.get(5, 0) if register == 3 else 0
         if callee in MEMORY_COPIES: return constants.get(5, 0) if register in (3, 4) else 0
         return self.of(callee, register, depth)
+
+    def looked_at(self, target, register, depth=0):
+        """which of the first 32 words a function reads through the register before it writes them itself: a bit for each"""
+        key = 'looked at', target, register
+        if key in self.known: return self.known[key]
+        self.known[key] = 0
+        lines = self.machine.lines.get(target)
+        if not lines or depth > DEEPEST: return 0
+        found, written = 0, 0
+        for register_, offset, line, callee, constants in self.uses(lines, {register: 0}):
+            if callee is None:
+                size = SIZES[MEMORY.match(line.partition(' ')[0])[1]]
+                words = sum(1 << w for w in range((offset - size) // 4, (offset + 3) // 4) if 0 <= w < WORDS)
+                if line.startswith('st'): written |= words if size >= SIZES['w'] else 0
+                else: found |= words & ~written
+            elif callee != VIRTUAL and register_ in (3, 4) and callee in MEMORY_COPIES:
+                if register_ == 4: found |= sum(1 << w for w in range(offset // 4, (offset + constants.get(5, 0)) // 4) if 0 <= w < WORDS) & ~written
+            elif callee not in (VIRTUAL, MEMORY_SET) and offset >= 0 and offset % 4 == 0:
+                found |= self.looked_at(callee, register_, depth + 1) << offset // 4 & (1 << WORDS) - 1 & ~written
+        self.known[key] = found
+        return found
 
     @staticmethod
     def uses(lines, held):
@@ -114,15 +136,15 @@ def walked_back(lines):
     return found
 
 
-def filled_by_steps(lines, starts):
+def filled_by_steps(lines, starts, steps):
     """places in the frame that are only ever written, and that a loop steps through or towards: they are elements of the list before them"""
     held, stepped, looked_at = {}, set(), set()
     begin = lambda offset: max((o for o in starts if o <= offset), default=None)
     for l in lines:
         up = re.fullmatch(r'addi (r\d+),\1,(\d+)', l)
         if up and up[1] in held: stepped.add(held[up[1]])
-        along = re.fullmatch(r'(?:l|st)\w*u r\d+,\d+\((r\d+)\)', l)
-        if along and along[1] in held: stepped.add(held[along[1]])
+        along = re.fullmatch(r'(?:l|st)\w*u \w+,(\d+)\((r\d+)\)', l)
+        if along and along[2] in held: stepped.add(held[along[2]] + (int(along[1]) if held[along[2]] in steps else 0))
         given = re.fullmatch(r'addi (r\d+),r1,(\d+)', l)
         if given and given[1] not in ('r1', 'r12'): held[given[1]] = int(given[2])
     for register, offset, line, callee, _ in Extents.uses(lines, {STACK: 0}):
@@ -135,10 +157,33 @@ def filled_by_steps(lines, starts):
     return found
 
 
+def stepped_into(lines):
+    """addresses in the frame one element before an object, and how far: a loop that steps first and looks then starts there (lwzu r8,4(r10))"""
+    held, found, others = {}, {}, set()
+    for l in lines:
+        op, _, rest = l.partition(' ')
+        args = rest.split(',')
+        along = re.fullmatch(r'(?:l|st)(?:b|h|w|d|fs|fd)[az]?u \w+,(\d+)\((r\d+)\)', l)
+        if along and along[2] in held and 0 < int(along[1]) <= SIZES['d']:
+            found[held.pop(along[2])] = int(along[1]); continue
+        read = rest if op.startswith(('st', 'cmp')) else rest.partition(',')[2]
+        others |= {o for r, o in held.items() if re.search(rf'\b{r}\b', read) and op != 'addi'}
+        given, moved = re.fullmatch(r'addi (r\d+),r1,(\d+)', l), re.fullmatch(r'addi (r\d+),(r\d+),(-?\d+)', l)
+        if moved and moved[2] in held: held[moved[1]] = held[moved[2]] + int(moved[3])
+        elif given and given[1] not in ('r1', 'r12'): held[given[1]] = int(given[2])
+        elif args[0] in held and not op.startswith(('st', 'cmp', 'mt', 'b')): held.pop(args[0])
+        if op in ('bl', 'bctrl'):
+            others |= {o for r, o in held.items() if FIRST <= int(r[1:]) <= LAST}
+            held = {r: o for r, o in held.items() if int(r[1:]) >= KEPT}
+    return {o: step for o, step in found.items() if o not in others}
+
+
 def separate_objects(addresses, machine, function):
     """the addresses in the frame of a function at which an object of its own begins"""
     if not addresses: return addresses
     lines = machine.lines.get(function, ())
+    steps = stepped_into(lines)
+    addresses = sorted({o + steps.get(o, 0) for o in addresses})
     back, lowest = walked_back(lines), min(addresses)
     starts = {o + back[o] if back.get(o) else o for o in addresses if o not in back or back[o] or o == lowest}
     if not hasattr(machine, 'extents'): machine.extents = Extents(machine)
@@ -148,4 +193,4 @@ def separate_objects(addresses, machine, function):
         size = machine.extents.given(callee, register, constants)
         parts |= {o for o in starts if offset < o < offset + size}
         if callee == HASH_BUCKETS and register == FIRST and offset - BUCKETS_AT in starts: parts |= {o for o in starts if offset - BUCKETS_AT < o <= offset}
-    return sorted(starts - parts - filled_by_steps(lines, starts - parts))
+    return sorted(starts - parts - filled_by_steps(lines, starts - parts, steps))

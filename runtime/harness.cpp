@@ -469,6 +469,8 @@ struct Call {
     uint64_t f[FLOAT_ARGUMENTS] = {};
     std::string text;                      // for a string constructor: the characters it was given
     uint8_t width[8] = {4, 4, 4, 4, 4, 4, 4, 4};     // 1, 2, 4 or 8 bytes
+    struct Seen { int argument; uint32_t word, value; };
+    std::vector<Seen> seen;               // what the callee looks at where its arguments point into the stack
     int integers = -1, floats = -1;        // which integer registers (a bit mask) and how many float registers the caller passed (known for the rewrite only)
 };
 
@@ -505,7 +507,7 @@ void mockWhenCalled(uint32_t address) { answeredFor().insert(address); }
 enum class Fact : uint32_t { keepsFirst = 1, keepsNumber = 2, ignoresFirst = 4 };
 constexpr uint32_t NOT_PASSED = 0xBAD00BAD;              // what mcx::abi::invoke() puts into the registers that a call does not pass
 constexpr double NUMBER_NOT_PASSED = -7.77e33;
-struct FunctionFacts { uint32_t address, facts, reads; int numbers; };          // reads: a bit for each of r3-r10; numbers: how many of f1-f13
+struct FunctionFacts { uint32_t address, facts, reads; int numbers; uint32_t words[8]; };          // reads: a bit for each of r3-r10; numbers: how many of f1-f13; words: which it reads through each of r3-r10, a bit for each
 constexpr FunctionFacts FUNCTION_FACTS[] = {          // in the order of their addresses
 #if __has_include("function_facts.inc")
 #include "function_facts.inc"
@@ -572,6 +574,13 @@ bool answer(PPCContext& ctx, uint32_t address) {
             c.text += ch < 128 ? char(ch) : '?';
         }
     }
+    // what lies on the stack where an argument points, as far as the callee looks at it
+    if (const FunctionFacts* callee = factsOf(address))
+        for (int i = 0; i < 8; i++) {
+            const uint32_t at = uint32_t(c.r[i]);
+            if (!callee->words[i] || at < m.stackLow || at >= m.stackHigh - 32 * 4) continue;
+            for (uint32_t w = 0; w < 32; w++) if (callee->words[i] >> w & 1) c.seen.push_back({i, w, load32(at + 4 * w)});
+        }
     c.integers = abi::lastCallIntegers; c.floats = abi::lastCallFloats; std::memcpy(c.width, abi::lastCallWidth, 8);
     abi::lastCallIntegers = abi::lastCallFloats = -1;
     // the canned answer depends on the seed, the position and the callee: the same for the game's code and the rewrite
@@ -657,6 +666,13 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite, const Mock
                 char t[200]; std::snprintf(t, sizeof t, "call %zu to %s, argument %d: 0x%llX in the game, 0x%llX in the rewrite", i + 1, name(a[i].function).c_str(), k + 1, (unsigned long long)a[i].r[k], (unsigned long long)b[i].r[k]);
                 return t;
             }
+        }
+        if (b[i].integers >= 0 && a[i].seen.size() == b[i].seen.size()) for (size_t s = 0; s < a[i].seen.size(); s++) {
+            const Call::Seen &x = a[i].seen[s], &y = b[i].seen[s];
+            const bool changes = i < before.size() && before[i].function == a[i].function && before[i].seen.size() == a[i].seen.size() && before[i].seen[s].value != x.value;
+            if (x.argument != y.argument || !(mask >> x.argument & 1) || changes || same(x.value, y.value, 4)) continue;
+            char t[200]; std::snprintf(t, sizeof t, "call %zu to %s, what argument %d points at, +0x%X: 0x%X in the game, 0x%X in the rewrite", i + 1, name(a[i].function).c_str(), x.argument + 1, 4 * x.word, x.value, y.value);
+            return t;
         }
         for (int k = 0; k < floats; k++) {
             if (a[i].f[k] != b[i].f[k]) {
