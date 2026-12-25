@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.join(HERE, '..', 'java'))
 from decomp import ROOT, WORK, functions, family, library
 from match import Hierarchy
 sys.path.insert(0, HERE)
-import rewrite_stats
+import rewrite_stats, test_results
 
 AUTO = re.compile(r'(^|::)(vfunc_(off[0-9a-f]+_)?\d+|Function_[0-9A-Fa-f]+(_\d+)?|FUN_[0-9a-f]+|thunk_\w+)$')
 SYSTEMS = [('Entity', 'Entities and mobs'), ('Block', 'Blocks'), ('Item', 'Items'), ('BlockEntity', 'Block entities')]
@@ -114,6 +114,18 @@ def rewrite_bar(label, s, widest):
             f'<div class="sub num">{s["done"]:,} of {s["total"]:,} functions rewritten ({share:.0%})</div></li>')
 
 
+def test_values():
+    """the section about methods that behave differently from the game's code"""
+    rows = test_results.results()
+    now, whole = test_results.newest(rows).values(), test_results.totals(rows)
+    tested, differing, unable = (sum(getattr(r, k) for r in now) for k in ('tested', 'different', 'unable'))
+    return {
+        'DIFFERENT': f'{differing:,}', 'TESTED': f'{tested:,}', 'UNABLE': f'{unable:,}', 'SAMESHARE': f'{(tested - differing - unable) / tested:.1%}' if tested else '0%',
+        'TESTROWS': '\n'.join(f'<tr><td>{html.escape(r.system)}</td><td class="num"><b>{r.different:,}</b></td><td class="num">{r.unable:,}</td><td class="num">{r.tested:,}</td><td class="num">{r.when[:10]}</td></tr>' for r in now),
+        'TESTHISTORY': '\n'.join(f'<tr><td class="num">{t.when[:10]}</td><td class="num">{html.escape(t.version)}</td><td class="num"><b>{t.different:,}</b></td><td class="num">{t.unable:,}</td><td class="num">{t.tested:,}</td></tr>' for t in whole),
+    }
+
+
 def main():
     glue = generated()
     systems, libraries = coverage()
@@ -146,6 +158,7 @@ def main():
         'RHISTORY': json.dumps([[w, n, note] for w, n, note in rhist]).replace('<', '\\u003c'),
         'RROWS': '\n'.join(f'<tr><td>{w[:10]}</td><td class="num">{n:,}</td><td>{html.escape(note)}</td></tr>' for w, n, note in rhist[-12:]),
     }
+    values.update(test_values())
     for key, value in values.items():
         page = page.replace('{{' + key + '}}', value)
     out = os.path.join(WORK, 'site')
@@ -202,6 +215,7 @@ details { margin-top: 10px; font-size: .9rem; }
 .scroll { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; }
 td, th { border-bottom: 1px solid var(--line); padding: 4px 10px 4px 0; text-align: left; vertical-align: top; }
+a { color: inherit; }
 .log li { display: flex; gap: 14px; padding: 7px 0; border-bottom: 1px solid var(--line); }
 time { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 summary:focus-visible, svg:focus-visible { outline: 2px solid var(--named); }
@@ -215,7 +229,7 @@ summary:focus-visible, svg:focus-visible { outline: 2px solid var(--named); }
   <div class="hero">{{COMPLETE}}</div>
   <p><b class="num">{{COMPLETE}}</b> of <span class="num">{{CLASSES}}</span> classes are complete C++. <span class="num">{{PARTIAL}}</span> more are partly rewritten.</p>
   <div class="meter" role="img" aria-label="{{FSHARE}} of functions rewritten"><div style="width:{{FSHARERAW}}%"></div></div>
-  <p class="note"><b class="num">{{FDONE}}</b> of <span class="num">{{FTOTAL}}</span> functions across all counted classes are rewritten ({{FSHARE}}). Every rewritten function is checked against the game's original code by a test harness: the same inputs run through both, and every result and every byte written must match.</p>
+  <p class="note"><b class="num">{{FDONE}}</b> of <span class="num">{{FTOTAL}}</span> functions across all counted classes are rewritten ({{FSHARE}}). Not all of them behave like the original yet: see <a href="#differing">methods that still differ</a>.</p>
   <p class="note">A class is complete when every function the game has for it is rewritten, whether or not it has a name yet. Constructors, destructors and the factory functions ({{SKIPPED}} of them) are not rewritten yet and are not counted, or no class could finish.</p>
 </header>
 
@@ -224,7 +238,19 @@ summary:focus-visible, svg:focus-visible { outline: 2px solid var(--named); }
   <ul class="systems">
 {{RBARS}}
   </ul>
-  <p class="note">Bar length is the number of functions; the filled part is rewritten and checked.</p>
+  <p class="note">Bar length is the number of functions; the filled part is rewritten.</p>
+</section>
+
+<section id="differing">
+  <h2>Methods that still differ</h2>
+  <p><b class="num">{{DIFFERENT}}</b> of <span class="num">{{TESTED}}</span> tested methods behave differently from the game's original code. {{SAMESHARE}} behave the same, and <span class="num">{{UNABLE}}</span> cannot be run on their own.</p>
+  <div class="scroll"><table><thead><tr><th>System</th><th>Differ</th><th>Cannot be tested</th><th>Tested</th><th>Last test</th></tr></thead><tbody>
+{{TESTROWS}}
+  </tbody></table></div>
+  <details><summary>Earlier full tests</summary><div class="scroll"><table><thead><tr><th>Date</th><th>Version</th><th>Differ</th><th>Cannot be tested</th><th>Tested</th></tr></thead><tbody>
+{{TESTHISTORY}}
+  </tbody></table></div></details>
+  <p class="note">A test program runs each method and the game's original with the same inputs, then compares the results and every byte written. Matching is not proof: playing the game has turned up faults that this test missed. Some differences come from the test itself. Entities, AI goals and block states were tested separately and are not in this count.</p>
 </section>
 
 <section>
