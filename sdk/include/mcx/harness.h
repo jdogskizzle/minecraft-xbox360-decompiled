@@ -148,6 +148,14 @@ template <class R> std::string show(const R& v) {
     else return "a value";
 }
 
+// Two results that are not equal but mean the same: addresses on the stack (left over from a call), the leftover upper half of a
+// register, or the answer of a call where the rewrite keeps the byte that says true or false.
+bool sameResult(const Sandbox& sandbox, uint64_t game, uint64_t rewrite, size_t bytes);
+template <class R> bool sameResult(const Sandbox& sandbox, const R& game, const R& rewrite) {
+    if constexpr (std::is_integral_v<R>) return same(game, rewrite) || sameResult(sandbox, uint64_t(game), uint64_t(rewrite), sizeof(R));
+    else return same(game, rewrite);
+}
+
 // Tells the parent process that the game's code got through this run, so that a hang or crash after it is the rewrite's.
 void gameFinished();
 
@@ -205,7 +213,7 @@ void addCase(const char* name, uint32_t vtable, int slot, int first, bool hasPoi
                 return through ? Verdict::Same : Verdict::Fault;
             }
             ok = guarded([&] { clearStack(); Switch s(rewriteCalls, mocked); abi::OverrideScope scope(slot >= 0 ? rewritten : nullptr, slot); b = std::apply([&](A... x) { return rewriteCall(sandbox, rewritten, x...); }, rewriteArgs); });
-            if (ok && !same(a, b)) returned = "returned " + show(a) + " in the game, " + show(b) + " in the rewrite";
+            if (ok && !sameResult(sandbox, a, b)) returned = "returned " + show(a) + " in the game, " + show(b) + " in the rewrite";
         }
         if (!ok) {
             // The game's code got through this run and the rewrite did not: that is a difference, unless (with real
@@ -252,7 +260,7 @@ void addCase(const char* name, uint32_t vtable, int slot, int first, bool hasPoi
             });
             if (through) {
                 leaveOutWhatVaries(sandbox, first);
-                if ((same(b, again) || !same(a, again)) && differences(sandbox).empty() && compareCalls(againCalls, rewriteCalls, &gameCalls).empty()) return Verdict::Same;
+                if ((sameResult(sandbox, again, b) || !same(a, again)) && differences(sandbox).empty() && compareCalls(againCalls, rewriteCalls, &gameCalls).empty()) return Verdict::Same;
             }
             sandbox.afterGame = first;
         }

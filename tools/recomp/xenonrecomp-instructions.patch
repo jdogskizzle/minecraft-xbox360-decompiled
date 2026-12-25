@@ -15,7 +15,7 @@ index 34add40..6d42b4e 100644
                      {
                          // right block's just going to return
 diff --git a/XenonRecomp/recompiler.cpp b/XenonRecomp/recompiler.cpp
-index fa91527..c4caf0b 100644
+index fa91527..d956271 100644
 --- a/XenonRecomp/recompiler.cpp
 +++ b/XenonRecomp/recompiler.cpp
 @@ -420,6 +420,24 @@ bool Recompiler::Recompile(
@@ -43,6 +43,15 @@ index fa91527..c4caf0b 100644
      auto printSetFlushMode = [&](bool enable)
          {
              auto newState = enable ? CSRState::VMX : CSRState::FPU;
+@@ -609,7 +627,7 @@ bool Recompiler::Recompile(
+     case PPC_INST_BCTR:
+         if (switchTable != config.switchTables.end())
+         {
+-            println("\tswitch ({}.u64) {{", r(switchTable->second.r));
++            println("\tswitch ({}.u32) {{", r(switchTable->second.r));
+ 
+             for (size_t i = 0; i < switchTable->second.labels.size(); i++)
+             {
 @@ -649,7 +667,7 @@ bool Recompiler::Recompile(
  
      case PPC_INST_BDZ:

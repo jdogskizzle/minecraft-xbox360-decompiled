@@ -1718,8 +1718,10 @@ class Translator:
         top = max(whole, default=3)
         gaps, allowed = 0, len(takes)                          # a floating point argument uses up the place of a whole one
         for n in range(4, top + 1):
-            if f'r{n}' in self.unread or n in whole or gaps >= allowed: takes.add(f'r{n}')
-            else: gaps += 1
+            if f'r{n}' in self.unread or n in whole: takes.add(f'r{n}')
+            elif gaps < allowed: gaps += 1
+            elif f'r{n}' in state.regs or f'r{n}' in state.given: takes.add(f'r{n}')
+            else: break                                        # nobody set this one: those after it are left over from something else
         return takes
 
     # ---- idioms

@@ -410,6 +410,11 @@ std::mutex listLock;
 std::unordered_map<int32_t, std::vector<Recorded>> lists;
 int32_t nextList = 1;
 thread_local int32_t recordingList = -1;
+// As on the console, a new recording takes the place of the old one only when it is finished, or, in deferred mode, when that
+// ends: a section of the world is rebuilt while it is drawn, and its solid part and its water change together.
+thread_local std::vector<Recorded> recording;
+thread_local bool deferred = false;
+thread_local std::vector<std::pair<int32_t, std::vector<Recorded>>> finished;          // in deferred mode
 
 void drawConverted(PPCContext& ctx, uint32_t prim, uint32_t format, uint32_t psType,
                    const Recorded* recorded, uint32_t data, uint32_t count);
@@ -442,8 +447,7 @@ template <> struct Slot<33> {
             auto vertices = assemble(prim, convertAll(format, data, count), r.topology);
             std::lock_guard g(gpuLock);
             r.mesh = gpu::createMesh(vertices.data(), uint32_t(vertices.size()));
-            std::lock_guard l(listLock);
-            lists[recordingList].push_back(r);
+            recording.push_back(r);
             return;
         }
         (void)device; (void)context;
@@ -519,8 +523,8 @@ template <> struct Slot<38> { static constexpr bool implemented = true;     // C
     static void run(PPCContext& ctx) {
         matrixMode(ctx, LOCAL_MATRIX_STACK, true);
         recordingList = int32_t(ctx.r4.u32);
-        std::lock_guard g(gpuLock); std::lock_guard l(listLock);
-        freeList(lists[recordingList]);
+        std::lock_guard g(gpuLock);
+        freeList(recording);                     // what an unfinished one left
     } };
 template <> struct Slot<39> { static constexpr bool implemented = true;     // CBuffClear(id)
     static void run(PPCContext& ctx) {
@@ -537,8 +541,20 @@ template <> struct Slot<40> { static constexpr bool implemented = true;     // C
                 for (auto& r : list) bytes += size_t(r.mesh.count) * STRIDES[r.format];
         ctx.r3.u64 = uint32_t(bytes);
     } };
+void replaceList(int32_t id, std::vector<Recorded>& with) {          // under gpuLock and listLock
+    std::vector<Recorded>& list = lists[id];
+    freeList(list);
+    list.swap(with);
+}
 template <> struct Slot<41> { static constexpr bool implemented = true;     // CBuffEnd()
     static void run(PPCContext& ctx) {
+        if (recordingList >= 0 && deferred) {
+            finished.emplace_back(recordingList, std::move(recording));
+            recording.clear();
+        } else if (recordingList >= 0) {
+            std::lock_guard g(gpuLock); std::lock_guard l(listLock);
+            replaceList(recordingList, recording);
+        }
         recordingList = -1;
         matrixMode(ctx, LOCAL_MATRIX_STACK, true);   // so later immediate draws do not pick up this list's offset
         matrixMode(ctx, 0, false);
@@ -560,8 +576,14 @@ template <> struct Slot<42> { static constexpr bool implemented = true;     // C
         ctx.r3.u64 = 1;
     } };
 template <> struct Slot<43> { static constexpr bool implemented = true; static void run(PPCContext&) {} };   // CBuff tick
-template <> struct Slot<44> { static constexpr bool implemented = true; static void run(PPCContext&) {} };   // deferred mode start
-template <> struct Slot<45> { static constexpr bool implemented = true; static void run(PPCContext&) {} };   // deferred mode end
+template <> struct Slot<44> { static constexpr bool implemented = true; static void run(PPCContext&) { deferred = true; } };   // CBuffDeferredModeStart
+template <> struct Slot<45> { static constexpr bool implemented = true;     // CBuffDeferredModeEnd
+    static void run(PPCContext&) {
+        deferred = false;
+        std::lock_guard g(gpuLock); std::lock_guard l(listLock);
+        for (auto& [id, list] : finished) replaceList(id, list);
+        finished.clear();
+    } };
 
 } // namespace
 

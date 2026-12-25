@@ -166,7 +166,7 @@ class Machine:
                     continue
                 if current is None: continue
                 text = line.strip()
-                m = re.match(r'switch \(ctx\.(r\d+)\.u64\)', text)
+                m = re.match(r'switch \(ctx\.(r\d+)\.u(?:32|64)\)', text)
                 if m: cases = []; index = m[1]; continue
                 if cases is not None:                                  # a jump table: written as the comparisons it stands for
                     if text.startswith('goto loc_'): cases.append(text[9:-1])
