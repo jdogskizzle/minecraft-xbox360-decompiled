@@ -245,6 +245,48 @@ def sync_tree(source, target):
     shutil.rmtree(source, ignore_errors=True)
 
 
+def switched(path, text):
+    """for finding the method behind a fault: with MCX_BIND_SWITCH=<class>, each method of that class is live only when its
+    address lies in MCX_MOD_SWITCH=<first>-<last>, and with MCX_MOD_SWITCH_TRACE=1 the calls with floating-point arguments on
+    objects that were pushed sideways are printed"""
+    cls = os.environ.get('MCX_BIND_SWITCH')
+    if not cls or os.path.basename(path) != f'glue_{cls}.cpp': return text
+    helper = '''
+#include <cstdlib>
+#include <set>
+#include <mutex>
+static bool switchedOn(uint32_t address) {
+    static const char* range = std::getenv("MCX_MOD_SWITCH");
+    static const uint32_t first = range ? std::strtoul(range, nullptr, 16) : 0;
+    static const uint32_t last = range && std::strchr(range, '-') ? std::strtoul(std::strchr(range, '-') + 1, nullptr, 16) : 0xFFFFFFFF;
+    return address >= first && address <= last;
+}
+static void printValues(const char* name, const void* self, std::initializer_list<double> values) {
+    static const bool on = std::getenv("MCX_MOD_SWITCH_TRACE") != nullptr;
+    if (!on) return;
+    static std::mutex lock; static std::set<const void*> pushed;
+    std::lock_guard guard(lock);
+    if (std::strstr(name, "moveRelative") && *values.begin() != 0) pushed.insert(self);
+    if (!pushed.count(self)) return;
+    std::string line = std::string("call ") + name + " " + std::to_string(toAddress(self));
+    for (double v : values) line += " " + std::to_string(v);
+    std::fprintf(stderr, "%s\\n", line.c_str());
+}
+template <class... A> static void printCall(const char* name, const void* self, A... arguments) { printValues(name, self, {double(arguments)...}); }
+'''
+    first = text.index('using namespace mcx;\n') + len('using namespace mcx;\n')
+    blocks = re.split(r'(?=^MCX_OVERRIDE\()', text[:first] + helper + text[first:], flags=re.M)
+    for i, block in enumerate(blocks):
+        m = re.match(r'MCX_OVERRIDE\(mod_\w+, ([0-9A-F]{8}), (\w+), \((.*?)\)\) \{\n', block)
+        if not m: continue
+        numbers = [a.split()[-1] for a in m[3].split(',') if re.match(r'\s*(double|float) ', a)]
+        block = block.replace(f'!mod_{cls}.live()', f'!(mod_{cls}.live() && switchedOn(0x{m[1]}))', 1)
+        block = re.sub(rf'MCX_CHECK\(mod_{cls}, (.*), (self->.*)\);\n', rf'(mod_{cls}.live() && switchedOn(0x{m[1]})) ? (\2) : (\1);\n', block, count=1)
+        if numbers and 'self' in m[3]: block = block.replace(m[0], m[0] + f'    printCall("{m[2]}", self, {", ".join(numbers)});\n', 1)
+        blocks[i] = block
+    return ''.join(blocks)
+
+
 def main():
     game, output = sys.argv[1], sys.argv[2]
     staged = sys.argv[3] if len(sys.argv) > 3 else None
@@ -437,6 +479,7 @@ def main():
         if name.startswith('glue_') and name.endswith('.cpp') and name not in files: os.remove(os.path.join(output, name))
     for name, text in files.items():
         path = os.path.join(output, name)
+        text = switched(path, text)
         if os.path.exists(path) and open(path).read() == text: continue          # unchanged: keeps its object file
         open(path, 'w').write(text)
     print(f'{len(classes)} classes, {len(defined)} rewritten methods, {sum(len(v[0]) for v in per_class.values())} calls into the game -> {output}')
