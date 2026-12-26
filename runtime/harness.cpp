@@ -13,6 +13,8 @@
 #include <mcx/gen/symbols.h>
 #include <chrono>
 #include <cstring>
+#include <fstream>
+#include <filesystem>
 #include <map>
 #include <set>
 #include <poll.h>
@@ -711,6 +713,25 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite, const Mock
     return "";
 }
 
+// A copy of the process shares the memory through which the driver talks to the graphics card. Drawing code run on made-up objects would
+// write into it, which ends the game's own drawing (a lost device) and leaves errors in the kernel's log: in the copy that memory is
+// closed, and so are the files that lead to the card.
+void leaveTheGraphicsCard() {
+    auto leadsToTheCard = [](const std::string& path) { return path.find("nvidia") != std::string::npos || path.find("/dev/dri/") != std::string::npos; };
+    std::vector<std::pair<uintptr_t, uintptr_t>> shared;
+    std::ifstream maps("/proc/self/maps");
+    for (std::string line; std::getline(maps, line);) {
+        uintptr_t from, to; char access[8], path[256] = "";
+        if (std::sscanf(line.c_str(), "%lx-%lx %7s %*s %*s %*s %255[^\n]", &from, &to, access, path) >= 3 && access[3] == 's' && leadsToTheCard(path)) shared.push_back({from, to});
+    }
+    for (auto [from, to] : shared) mmap(reinterpret_cast<void*>(from), to - from, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+    std::vector<int> files;
+    std::error_code failed;
+    for (const auto& entry : std::filesystem::directory_iterator("/proc/self/fd", failed))
+        if (leadsToTheCard(std::filesystem::read_symlink(entry.path(), failed).string())) files.push_back(std::stoi(entry.path().filename().string()));
+    for (int file : files) close(file);
+}
+
 // Starts on its own thread, and waits until the game has created the globals the rewritten code uses.
 void start() {
     startHostThread([] {
@@ -778,6 +799,7 @@ int runAll() {
         std::fflush(stderr);
         pid_t child = fork();
         if (child == 0) {
+            leaveTheGraphicsCard();
             signal(SIGALRM, SIG_DFL);
             std::string detail;
             for (int i = firstRun; i <= run; i++) {
@@ -806,6 +828,7 @@ int runAll() {
             std::fflush(stderr);
             pid_t child = fork();
             if (child == 0) {
+                leaveTheGraphicsCard();
                 close(fds[0]);
                 signal(SIGUSR1, printHang);
                 reportTo = fds[1];
