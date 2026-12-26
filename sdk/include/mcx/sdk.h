@@ -94,6 +94,7 @@ inline PPCRegister& fpr(PPCContext& c, int i) {
     }
 }
 
+// (arguments that find no register; more than 8 places need a frame, which invoke makes)
 inline be<uint64_t>& stackSlot(PPCContext& c, int i) { return *reinterpret_cast<be<uint64_t>*>(g_base + c.r1.u32 + 16 + 8 * i); }
 
 struct Slots { int integer = 0, floating = 0, integerSlots = 0; uint8_t width[8] = {}; };   // integerSlots: bit i set when register slot i holds an integer or pointer
@@ -107,7 +108,11 @@ extern thread_local uint32_t upperHalves;
 // a structure in game layout that the game passes by value and that does not fit in one register
 template <class T> constexpr bool byValue = std::is_class_v<T> && sizeof(T) > 8 && sizeof(T) % 8 == 0;
 template <class T> void put(PPCContext& c, Slots& s, T v) {
-    if constexpr (std::is_floating_point_v<T>) fpr(c, s.floating++).f64 = v;
+    if constexpr (std::is_floating_point_v<T>) {
+        if (s.floating < 13) fpr(c, s.floating++).f64 = v;
+        else if constexpr (sizeof(T) == 4) reinterpret_cast<be<float>*>(&stackSlot(c, s.integer))[1] = v;          // no register left: a single is in the slot's second half
+        else *reinterpret_cast<be<double>*>(&stackSlot(c, s.integer)) = v;
+    }
     else if constexpr (byValue<T>) {              // its words follow each other in the places of the arguments
         be<uint64_t> part[sizeof(T) / 8]; std::memcpy(part, &v, sizeof(T));
         for (const be<uint64_t>& p : part) { if (s.integer >= 8) stackSlot(c, s.integer) = uint64_t(p); else { s.integerSlots |= 1 << s.integer; s.width[s.integer] = 8; gpr(c, s.integer).u64 = uint64_t(p); } s.integer++; }
@@ -136,7 +141,11 @@ template <class T> void put(PPCContext& c, Slots& s, T v) {
 template <class T> void put(PPCContext& c, Slots& s, be<T> v) { put(c, s, T(v)); }
 template <class T> T take(PPCContext& c, Slots& s) {
     T v;
-    if constexpr (std::is_floating_point_v<T>) v = T(fpr(c, s.floating++).f64);
+    if constexpr (std::is_floating_point_v<T>) {
+        if (s.floating < 13) v = T(fpr(c, s.floating++).f64);
+        else if constexpr (sizeof(T) == 4) v = reinterpret_cast<be<float>*>(&stackSlot(c, s.integer))[1];
+        else v = *reinterpret_cast<be<double>*>(&stackSlot(c, s.integer));
+    }
     else if constexpr (byValue<T>) {
         be<uint64_t> part[sizeof(T) / 8];
         for (be<uint64_t>& p : part) { p = s.integer >= 8 ? uint64_t(stackSlot(c, s.integer)) : gpr(c, s.integer).u64; s.integer++; }

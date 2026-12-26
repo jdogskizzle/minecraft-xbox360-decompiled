@@ -842,6 +842,7 @@ class Translator:
             if size == 'u64' and state.stack.get(o, ('',))[0] in ('u8', 'u16') and state.stack.get(o + 4, ('',))[0] in ('u8', 'u16', 'u32', 'f32'):
                 return ('pair', self.load(state, 'u32', address, out), self.load(state, 'u32', ('sp', o + 4), out))
             if size == 'u64' and state.stack.get(o, ('',))[0] == 'u32' and not self.private(o + 4): return ('pair', state.stack[o][1], ('ld', 'u32', ('sp', o + 4)))
+            if size == 'u64' and o in state.stack and o + 4 in state.stack and state.stack[o][0] == state.stack[o + 4][0] == 'f32' and self.f.address in self.whole_vectors: return ('pair', ('bitsi', state.stack[o][1]), ('bitsi', state.stack[o + 4][1]))
             if size == 'u64' and o in state.stack and state.stack[o][0] == 'f32': return ('nothing',)          # half of it was never written: a floating point argument's own bits, which its callee takes from f1
             if self.private(o): raise Unsupported(f'reads a place of the frame ({o}) that was not written as {size}')
         if address[0] == 'c' and size in ('f32', 'f64') and address[1] < 0x821E0000: return self.float_constant(size, address[1])
@@ -1055,6 +1056,9 @@ class Translator:
         if op == 'mulld' and RANDOM in (R(a[1]), R(a[2])): put(('seedtimes', R(a[2]) if R(a[1]) == RANDOM else R(a[1]))); return
         if op == 'addi' and R(a[1])[0] == 'seedtimes' and a[2] == '11': put(('seedplus', R(a[1])[1])); return
         if op == 'clrldi' and a[2] == '16' and R(a[1])[0] == 'seedplus': put(('seeds', R(a[1])[1])); return
+        if op == 'rldicr' and R(a[1])[0] in ('c', 'c64') and whole(R(a[1])) is not None:          # a bit or two far up in 64
+            n, by, last = whole(R(a[1])) & (1 << 64) - 1, int(a[2]), int(a[3])
+            put(c64(((n << by | n >> (64 - by)) & (1 << 64) - 1) >> (63 - last) << (63 - last))); return
         if op == 'rldicr' and int(a[2]) + int(a[3]) == 63:
             x = R(a[1])
             if x[0] == 's64' and x[1][0] == 'shr64': x = x[1]
@@ -1224,7 +1228,7 @@ class Translator:
             x = R(a[1])
             if x[0] == 'bits' and wide(x[1]): put(('i2d', 'wide', x[1])); return
             if x[0] == 'bits' and (x[1][0] in ('u8', 'u16', 'and', 'shr', 'ld') or x[1][0] == 'var' and not x[1][1].wide and not x[1][1].floating): put(('i2d', 'u64', x[1])); return
-            if x[0] == 'bits' and x[1][0] == 'c': put(('i2d', 's64', x[1])); return
+            if x[0] == 'bits' and x[1][0] in ('c', 's16', 's8'): put(('i2d', 's64', x[1])); return
             if x[0] == 'fctid': put(('i2d', 'wide', ('d2l', x[1]))); return
             if x[0] == 'ld' and x[1] == 'f64': put(('i2d', 'wide', ('ld', 'u64', x[2]))); return
             if x[0] != 'bits' and self.floating(x): put(('i2d', 'wide', ('bits64', x))); return
@@ -1270,7 +1274,7 @@ class Translator:
         if op == 'neg' and wide(R(a[1])): put(('op64', '-', c64(0), R(a[1]))); return True
         if op == 'not' and wide(R(a[1])): put(('op64', '~', R(a[1]), C(0))); return True
         if op in ('sld', 'srd', 'srad'): put(('op64', {'sld': '<<', 'srd': '>>u', 'srad': '>>'}[op], R(a[1]), R(a[2]))); return True
-        if op == 'sradi' and R(a[1])[0] in ('op64', 'arg', 'd2l', 'c', 'c64'):
+        if op == 'sradi' and R(a[1])[0] in ('op64', 'arg', 'd2l', 'c', 'c64', 'bits64'):
             put(('op64', '>>', R(a[1]), C(int(a[2])))); self.now_regs['ca'] = ('sarcarry', R(a[1]) if a[0] != a[1] else self.now_regs[a[0]][2], int(a[2])); return True
         if op == 'rotldi': put(('op64', '|', ('op64', '<<', R(a[1]), C(int(a[2]))), ('op64', '>>u', R(a[1]), C(64 - int(a[2]))))); return True
         if op == 'rldimi':
@@ -1438,7 +1442,14 @@ class Translator:
         if 'f1' in changed and self.only_floating(call): self.unread['f1'] = 'result'          # nobody asks for a number only to throw it away: unless it is read, it is for the next call
         if 'f1' in live and 'f1' in changed and not ('r3' in live and 'r3' in changed): call.result = 'f1'
         elif 'f1' in live and 'f1' in changed and call.kind == 'direct' and self.machine.gives.get(call.target) == {'f1'}: call.result = 'f1'
+        elif 'f1' in live and 'f1' in changed and call.kind == 'virtual' and self.gives_no_number(call): del state.regs['f1']
         elif 'f1' in live and 'f1' in changed: call.result = 'f1'; del state.regs['r3']          # what is left in r3 is nobody's: whoever reads it is refused
+
+    def gives_no_number(self, call):
+        """do all known versions of a virtual method end without having touched f1, and with something of their own in r3?"""
+        versions = [v for v in self.types.implementations(call.owner, call.slot) if v in self.machine.lines] if call.owner else []
+        def plain(v): return not any(re.match(r'bl? 0x|bctr', l) or re.match(r'(l|f)\w+ f1(,|$)', l) and not l.startswith('fcmp') for l in self.machine.lines[v]) and any(re.match(r'\w+ r3,', l) and not l.startswith(('st', 'cmp')) for l in self.machine.lines[v])
+        return bool(versions) and any(plain(v) for v in versions) and not any(self.leaves_number(v) for v in versions)
 
     def only_floating(self, call):
         """does a call give a floating point number and nothing else?"""
@@ -1526,7 +1537,7 @@ class Translator:
 
     def stack_count(self, target):
         """how many arguments the callee takes, when it reads some its caller put on the stack (else 0)"""
-        if target in IMPORTS or target in self.poses(): return 0
+        if target in IMPORTS or target in self.poses() or not self.machine.lines.get(target): return 0          # (no code: a function of the console)
         if target not in self.lines_on_stack:
             f = self.machine.function(target)
             places = [i.memory(i.args[-1])[0] - f.frame for b in f.blocks.values() for i in b.code if i.op in self.LOADS and i.args[-1].endswith('(r1)')]
@@ -1541,11 +1552,12 @@ class Translator:
                     self.places_on_stack[target] = sorted({*self.places_on_stack[target], *self.places_on_stack.get(i.target, ())})
             self.long_on_stack[target] = {(p - 0x50) // 8 + 8 for b in f.blocks.values() for i in b.code if i.op == 'ld' and i.args[-1].endswith('(r1)') for p in [i.memory(i.args[-1])[0] - f.frame] if 0x50 <= p < 0x50 + 8 * 16}
         return self.lines_on_stack[target]
+    whole_vectors = {0x82A1D2F0}               # functions that hand over a structure of floating point numbers: two of them in one register
     lines_on_stack, places_on_stack, long_on_stack = {}, {}, {}          # long: read as 64 bits
 
     def pairs(self, target):
         """which arguments on the stack are structures of two words"""
-        if target in IMPORTS: return set()
+        if target in IMPORTS or not self.machine.lines.get(target): return set()
         if target not in self.pairs_on_stack:
             f = self.machine.function(target)
             places = {i.memory(i.args[-1])[0] - f.frame - 0x10 for b in f.blocks.values() for i in b.code if i.op in ('lwz', 'lfs') and i.args[-1].endswith('(r1)')}

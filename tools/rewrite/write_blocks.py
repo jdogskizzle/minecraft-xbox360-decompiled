@@ -35,7 +35,7 @@ RESULTS |= {'getMaterial': 'Material', 'getValue': 'Boxed', 'getBlockEntity': 'B
 FIELDS = {('Block', 0x64): 'Material', ('Block', 0x74): 'BlockState', ('Level', 0x11C): 'Random', ('Level', 0x124): 'Dimension', ('StairBlock', 0x8C): 'Block', ('StairBlock', 0x90): 'BlockState'}
 TABLES = {'BlockState': 'BlockStateDefinition::BlockStateImpl', 'Level': 'Level', 'Block': 'Block', 'Material': 'Material', 'Dimension': 'Dimension', 'BlockEntity': 'BlockEntity', 'Property': 'Property', 'Boxed': 'Boxed',
           'Player': 'Player', 'Entity': 'Entity', 'LivingEntity': 'LivingEntity', 'Item': 'Item'}
-POINTED = {'player': 'Player', 'mob': 'Entity', 'entity': 'Entity', 'placer': 'LivingEntity', 'blockEntity': 'BlockEntity', 'source': 'Entity'}         # what a shared pointer of this name leads to
+POINTED = {'player': 'Player', 'wearer': 'LivingEntity', 'mob': 'Entity', 'entity': 'Entity', 'placer': 'LivingEntity', 'blockEntity': 'BlockEntity', 'source': 'Entity'}         # what a shared pointer of this name leads to
 
 
 class Known(Types):
@@ -724,8 +724,8 @@ def results(constants, texts):
         def shown(mark): return any(re.search(rf'\b{n}{mark}', t) for t in texts)
         kinds = [k for k, mark in (('bool', AS_BOOL), ('uint32_t', AS_NUMBER)) if k in used and shown(mark)] + sorted(used - {'void', 'bool', 'uint32_t'}) or ['void']
         if 'uint64_t' in kinds: kinds = [k for k in kinds if k != 'uint32_t']          # the wider one serves both
-        both = 'bool' in kinds and 'uint32_t' in kinds
-        for r in kinds: out.append((n + 'Value' if both and r == 'uint32_t' else n, a, r))
+        both = 'bool' in kinds and ('uint32_t' in kinds or 'uint64_t' in kinds)
+        for r in kinds: out.append((n + 'Value' if both and r in ('uint32_t', 'uint64_t') else n, a, r))
         if both: texts = [re.sub(rf'\b{n}{AS_NUMBER}', n + 'Value', t) for t in texts]
     return sorted(out, key=lambda x: (x[1], x[0])), [t.replace(AS_BOOL, '').replace(AS_NUMBER, '') for t in texts]
 
@@ -751,7 +751,7 @@ class Family:
         self.machine = Machine()
         self.known = k = Known(self.machine)
         self.classes = set(k.family('Block'))
-        self.done = {int(x, 16) for f in glob.glob(os.path.join(WORK, 'recomp', 'gen', 'game', 'glue', '*.cpp')) for x in re.findall(r'MCX_OVERRIDE\(\w+, ([0-9A-F]{8})', open(f).read())}
+        self.done = {int(x, 16) for f in glob.glob(os.path.join(WORK, 'recomp', 'gen', 'game', 'glue', '*.cpp')) for x in re.findall(r'MCX_OVERRIDE(?:_BEHIND)?\(\w+, ([0-9A-F]{8})', open(f).read())}
         self.own = collections.OrderedDict()                     # address -> (class, slot or None, name)
         for c in sorted(self.classes, key=lambda c: (c != 'Block', self.depth(c), c)):
             for i in range(k.count[c]):

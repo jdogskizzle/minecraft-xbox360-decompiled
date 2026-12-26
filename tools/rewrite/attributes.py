@@ -103,7 +103,7 @@ def main():
     done = set()
     folder = os.path.join(WORK, 'recomp', 'gen', 'game', 'glue')
     text = ''.join(open(os.path.join(folder, n)).read() for n in sorted(os.listdir(folder)) if n.endswith('.cpp'))
-    for m in re.finditer(r'MCX_OVERRIDE\(mod_\w+, ([0-9A-Fa-f]{8}),', text): done.add(int(m.group(1), 16))
+    for m in re.finditer(r'MCX_OVERRIDE(?:_BEHIND)?\(mod_\w+, ([0-9A-Fa-f]{8}),', text): done.add(int(m.group(1), 16))
     names, _ = asm.symbols()
     for n, a, _ in functions(): names.setdefault(int(a, 16), n)
     attributes = {a: f'Attributes::{m}' for a, (o, m, e, obj) in registry_names().items() if o == 'Attributes'}

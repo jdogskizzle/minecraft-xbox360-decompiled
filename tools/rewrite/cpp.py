@@ -436,7 +436,7 @@ class Writer:
             return (str(n) if abs(n) < 1 << 31 else f'0x{e[1]:X}'), 0
         if k == 'op64': return self.long(e)
         if k == 'd2l': return f'truncatedLong({self.text(e[1])})', 0
-        if k == 'bits64': return f'std::bit_cast<uint64_t>({self.text(e[1])})', 0
+        if k == 'bits64': return f'std::bit_cast<uint64_t>(double({self.text(e[1])}))', 0
         if k == 'bitsd': return f'std::bit_cast<double>(uint64_t({self.text(e[1])}))', 0
         if k == 'bitsf': return f'double(std::bit_cast<float>(uint32_t({self.text(e[1])})))', 0
         if k == 'bitsi': return f'std::bit_cast<uint32_t>(float({self.text(e[1])}))', 0

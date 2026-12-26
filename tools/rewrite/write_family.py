@@ -5,7 +5,7 @@
     write_family.py SYSTEM --show ADDRESS|Class...        prints what it would write
     write_family.py SYSTEM --write [Class...]             adds them to work/game
 
-SYSTEM is a name of tools/site/rewrite_stats.py's list (`BlockEntity`, `Item`, `WorldGen`, ...). write_blocks.py knows a block's
+SYSTEM is a name of tools/site/rewrite_stats.py's list (`BlockEntity`, `Item`, `WorldGen`, ...) or of REST below. write_blocks.py knows a block's
 methods from a table made by hand; here the signatures come from the code itself: which registers any version of a virtual method
 reads, what each parameter is used for, and whether a value is left behind for the caller. Where Java Edition's descriptors or the
 decompiler name a parameter's type, that gives its name."""
@@ -21,13 +21,20 @@ from cpp import every, expressions, deep, KEYWORDS
 from family_methods import NUMBERS, hints
 from decomp import ROOT, WORK, functions, library, signature
 from machine import save_helper, CONDITIONS
-from match import Hierarchy
-from rewrite_stats import SYSTEMS, scopes
+from match import Hierarchy, Java
+from rewrite_stats import SYSTEMS, outside_families, scopes
 from translate import Assign, C, Eval, If, Let, Return, Store, Translator, Unsupported, boolean, walk, wide
 from write_blocks import FIELDS, PURE_CALL, Family, Files, Known, hand_on, report, write
 
 FOLDERS = {'BlockEntity': 'blockentity', 'Item': 'item', 'WorldGen': 'worldgen', 'World': 'world', 'Storage': 'storage', 'Network': 'network',
            'Menus': 'menu', 'Rendering': 'rendering', 'Rules': 'rules'}
+# the classes of no family (tools/site/categories.py sorts them into the page's systems): the groups `RestItem`, `RestAudio`, ... and their folders
+REST = {'RestEntity': ('Entities and mobs', 'entity'), 'RestAi': ('AI goals', 'ai'), 'RestBlock': ('Blocks', 'block'), 'RestBlockEntity': ('Block entities', 'blockentity'),
+        'RestItem': ('Items', 'item'), 'RestWorldGen': ('World generation', 'worldgen'), 'RestWorld': ('World', 'world'), 'RestStorage': ('Storage', 'storage'),
+        'RestNetwork': ('Network', 'network'), 'RestMenus': ('Menus', 'menu'), 'RestRendering': ('Rendering', 'rendering'), 'RestRules': ('Rules', 'rules'),
+        'RestStats': ('Stats and achievements', 'stats'), 'RestAudio': ('Audio', 'audio'), 'RestCommands': ('Commands', 'command'),
+        'RestPlatform': ('Platform (Xbox and 4J)', 'platform'), 'RestHelpers': ('Shared helpers', 'util')}
+FOLDERS.update({group: folder for group, (_, folder) in REST.items()})
 # what a parameter of a class is called
 NAMES = {'BlockPos': 'pos', 'BlockState': 'state', 'CompoundTag': 'tag', 'LivingEntity': 'mob', 'ItemInstance': 'item', 'ItemStack': 'item', 'AABB': 'box', 'Vec3': 'position',
          'LevelChunk': 'chunk', 'ChunkPrimer': 'primer', 'BoundingBox': 'box', 'WideString': 'text', 'ConsoleSaveFile': 'save', 'DamageSource': 'source'}
@@ -38,8 +45,26 @@ FIELDS[('fuiRenderNode', 0xDC)] = 'fuiRenderNodeTimeline'
 FIELDS[('fuiRenderNode', 0xE0)] = 'FJ_FuiNode'
 
 
+# classes whose names this source uses for the SDK's lists of registered things
+RENAMED = {name: 'Registered' + name for name in ('Blocks', 'Items', 'SoundEvents', 'MobEffects', 'Potions')}
+TEXT_TYPE = 'std::basic_string<wchar_t,std::char_traits<wchar_t>,std::allocator<wchar_t>>'
+# functions that belong to a class but have no object, where Java Edition does not say so ...
+STATIC = {'AABB': 'newPermanent newTemp newTempFromBlockPos newTempFromBlockPositions', 'Vec3': 'newPermanent newTemp', 'Blocks': 'getRegisteredBlock init',
+          'Items': 'getRegisteredItem init', 'Potions': 'getRegistered init', 'Potion': 'registerPotions', 'Enchantments': 'init', 'MobEffects': 'init', 'SoundEvents': 'init register',
+          'IntCache': 'releaseAll', 'System': 'currentTimeMillis', 'NbtIo': 'readFromByteArray writeToByteArray', 'BiomeColors': 'getAverageSkyColor', 'IronBarsBlock': 'isExceptionForConnection',
+          'VillagePieces': 'findAndCreatePieceFactory generateAndAddPiece generateAndAddRoadPiece', 'SpellcasterIllager::SpellType': 'byId', 'StringTable': 'getString',
+          'Mth': 'wrapDegreesDouble clampInt clampDouble floorDiv wrapDegreesFmod absDifference'}
+# ... and those that have one here though Java's namesake has none
+WITH_OBJECT = {'BlockPos', 'RandomizableContainerBlockEntity', 'SynchedEntityData'}
+
+
+# methods whose parameters are known in full, by name: a version that leaves out a whole number would otherwise seem to begin with a floating point one
+LAYOUTS = {'createParticle': [('uint32_t', 'id'), ('Level*', 'level')] + [('double', n) for n in ('x', 'y', 'z', 'xSpeed', 'ySpeed', 'zSpeed')] + [('uint64_t', 'arguments')]}
+
+
 def identifier(name):
     """a class of the game as the name of a class of this source: Outer::Inner is OuterInner"""
+    name = RENAMED.get(name, name).replace('DataItem_Impl<BlockPos*>', 'DataItem_ImplBlockPosPointer').replace(TEXT_TYPE, 'WideString').removeprefix('local_classes::')
     return re.sub(r'\W+', '', re.sub(r'<(\w)', lambda m: m[1].upper(), name))
 
 
@@ -116,13 +141,14 @@ class System(Family):
         self.machine = Machine()
         self.known = k = SystemKnown(self.machine)
         import glob
-        self.done = {int(x, 16) for f in glob.glob(os.path.join(os.environ.get('MCX_GLUE_DIR') or os.path.join(WORK, 'recomp', 'gen', 'game', 'glue'), '*.cpp')) for x in re.findall(r'MCX_OVERRIDE\(\w+, ([0-9A-F]{8})', open(f).read())}
+        self.done = {int(x, 16) for f in glob.glob(os.path.join(os.environ.get('MCX_GLUE_DIR') or os.path.join(WORK, 'recomp', 'gen', 'game', 'glue'), '*.cpp')) for x in re.findall(r'MCX_OVERRIDE(?:_BEHIND)?\(\w+, ([0-9A-F]{8})', open(f).read())}
         hierarchy = Hierarchy()
         earlier = set()
         for _, g in SYSTEMS:
             if g == group: break
             earlier |= set(hierarchy.members(g))
-        self.members = [c for c in hierarchy.members(group) if c not in earlier]
+        if group in REST: self.members = sorted(c for c, system in outside_families(hierarchy).items() if system == REST[group][0])
+        else: self.members = [c for c in hierarchy.members(group) if c not in earlier]
         self.classes = {identifier(c) for c in self.members}
         k.system, k.second = self, collections.defaultdict(list)
         for r in k.rows:
@@ -405,6 +431,17 @@ class System(Family):
             if slot is not None and (c, name) in self.hints: return self.hints[c, name]
         return None
 
+    def static(self, a):
+        """does the function belong to its class without having an object?"""
+        cls, slot, _, name = self.where[a]
+        if self.group not in REST or slot is not None or re.match('construct|destroy|function_', name): return False
+        name = name.rstrip('_')
+        if name in STATIC.get(cls, '').split(): return True
+        if cls in WITH_OBJECT: return False
+        if not hasattr(self, 'java_classes'): self.java_classes = Java().classes
+        found = [m['static'] for m in self.java_classes.get(cls.split('::')[-1], {'methods': ()})['methods'] if m['name'] == name]
+        return bool(found) and all(found)
+
     # ---- the signature
     def write(self, address, file):
         """as Family's; a register that turns out to be used after all becomes a parameter"""
@@ -438,17 +475,17 @@ class System(Family):
             if found and len(found) == count and any('void' not in f for f in found): return found
         best = [None] * count
         for v in [a] + self.versions.get(self.key.get(a), []):          # one version's types may be known better than another's
-            for i, f in enumerate(self.declared(v, count)):
+            for i, f in enumerate(self.declared(v, count, self.static(a))):
                 if best[i] is None: best[i] = f
         return best
 
-    def declared(self, a, count):
+    def declared(self, a, count, static=False):
         """the types the decompiler gave a function's parameters"""
         if not hasattr(self, 'declarations'): self.declarations = {int(x, 16): t for _, x, t in functions()}
         head = ' '.join(re.sub(r'/\*.*?\*/', '', self.declarations.get(a, ''), flags=re.S).split('{', 1)[0].split())
         m = re.search(r'\((.*)\)\s*$', head)
         found = [re.sub(r'\s*\b(param_\d+|this)$', '', f.strip()).strip() for f in m[1].split(',')] if m else []
-        found = [re.sub(r'(\w)\*', r'\1 *', f) if f and not re.match(r'undefined|void|u?int\b', f) else None for f in found[1:]]
+        found = [re.sub(r'(\w)\*', r'\1 *', f) if f and not re.match(r'undefined|void|u?int\b', f) else None for f in found[0 if static else 1:]]
         return found if len(found) == count else [None] * count
 
     def describe(self, a):
@@ -456,10 +493,12 @@ class System(Family):
         cls, slot, offset, name = self.where[a]
         versions = self.versions.get(self.key.get(a), [])
         takes = set(machine.takes.get(a, ())).union(*(machine.takes.get(v, ()) for v in versions if self.first.get(v, self.first[a]) == self.first[a]))
-        first = self.first[a]
+        first, static = self.first[a], self.static(a)
         if self.usage.get(a): takes |= {r for r in self.usage[a] if r[0] == 's' or re.fullmatch('r([4-9]|10)|f([1-9]|1[0-3])', r) and 'seen' in self.usage[a][r] | ({'seen'} if self.usage[a][r] else set())}
+        if static and not self.usage[a]['r3']: takes -= {'r3'}          # what is left there is nobody's
         takes |= self.forced[a]
-        whole = max((int(r[1:]) for r in takes if r[0] == 'r'), default=3)
+        if self.group in REST and first and name == 'toString': takes &= {'r3', 'r4'}          # what its text's format seems to be handed is left over
+        whole = max((int(r[1:]) for r in takes if r[0] == 'r'), default=2 if static else 3)
         floats = max((int(r[1:]) for r in takes if r[0] == 'f'), default=0)
         for v in [a] + versions: self.stack_arguments(v)
         merged = collections.defaultdict(set)
@@ -470,11 +509,17 @@ class System(Family):
         count = self.stack_arguments(a)
         given = {int(r[1:]) - 3 for r in takes if r[0] == 'r'} | {int(r[1:]) for r in takes if r[0] == 's'}
         last = max([whole - 3, count - 1] + list(given))
-        n = 2 if first else 1
+        n = (2 if first else 1) - static
         while n <= last or left:
             if n not in given and left: places.append(f'f{left.pop(0)}')
             else: places.append(f'r{n + 3}' if n < 8 else f's{n}')
             n += 1
+        layout_ = LAYOUTS.get(name) if self.group in REST and not first else None
+        if layout_: places, number = [], 0
+        for i, (kind, _) in enumerate(layout_ or ()):
+            if kind == 'double': number += 1; places.append(f'f{number}')
+            else: places.append(f'r{i + 4}' if i < 7 else f's{i + 1}')
+        if layout_ and not any(r in takes | set(merged) for r in places[-1:]): places.pop()
         named = self.kinds_named(a, len(places) + bool(first))
         if first: named = named[1:]
         used = {'this'}
@@ -485,6 +530,7 @@ class System(Family):
             if i < len(hint) and hint[i] and (hint[i][0] is None or r[0] != 'f') and r not in self.known.doubted[a]: kind, label = hint[i][0] or kind, hint[i][1]
             if r[0] == 'r' and kind != 'uint64_t' and any((v, int(r[1:])) in k.doublewords()[0] for v in [a] + versions): kind, label = 'uint64_t', label if kind == 'uint32_t' else 'value' if i == 0 else f'value{i + 1}'
             if r[0] != 'f' and name.startswith('set') and len(places) == 1 and len(name) > 3 and label.startswith(('value', 'object')): label = name[3].lower() + name[4:]
+            if layout_: kind, label = layout_[i]
             base, n = label, 2
             while label in used or label in KEYWORDS: label = f'{base}{n}'; n += 1
             used.add(label); parameters.append((kind, label))
@@ -505,7 +551,7 @@ class System(Family):
         note = f'base 0x{offset:X}, slot {slot}' if offset else f'slot {slot}' if slot is not None else f'address {a:08X}'
         ident = identifier(cls)
         self.own[a] = ident, slot if not offset else None, k.functions.get(a, '')
-        self.extra[a] = ident, False, offset, (result, name, parameters, first), note + (', result first' if first else '')
+        self.extra[a] = ident, static, offset, (result, name, parameters, first), note + (', result first' if first else '')
 
     def deletes(self, a):
         """the destructor that also gives the memory back when its flag says so"""

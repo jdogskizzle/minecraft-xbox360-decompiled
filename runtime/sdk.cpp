@@ -139,8 +139,10 @@ namespace {
 inline constexpr Function<MCX_ADDRESS(MCX_ADDR_Blocks_init), void()> blocksInit{};
 }
 
+MCX_REWRITTEN(822562B0);
 MCX_OVERRIDE(core, 822562B0, blocksInit, ()) {
-    blocksInit.original();
+    if (rewritten_822562B0) abi::invoke<void>(rewritten_822562B0);
+    else blocksInit.original();
     static bool listed;
     if (!listed) {
         listed = true;

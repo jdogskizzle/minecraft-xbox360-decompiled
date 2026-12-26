@@ -6,6 +6,7 @@
 Nothing in the executable says what a function's arguments are, but its code does: a register that is read before it is written
 holds an argument, and a call passes on what the callee takes. That is worked out for all functions at once, so that a register
 an argument is only passed through in counts too. A result is known from the callers: some of them read it."""
+import vectors
 import collections, glob, os, pickle, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -211,7 +212,7 @@ class Machine:
             i += 1
 
     def function(self, address):
-        if address not in self.made: self.made[address] = Function(address, self.lines[address])
+        if address not in self.made: self.made[address] = Function(address, vectors.expand(self.lines[address]))
         return self.made[address]
 
     def variadic(self, address):

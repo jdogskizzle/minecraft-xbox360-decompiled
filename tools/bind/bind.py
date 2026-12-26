@@ -52,7 +52,13 @@ def parse_params(text):
     return out
 
 
-def identifier(name): return re.sub(r'\W+', '', re.sub(r'<(\w)', lambda m: m[1].upper(), name))
+TEXT_TYPE = 'std::basic_string<wchar_t,std::char_traits<wchar_t>,std::allocator<wchar_t>>'
+
+
+def identifier(name):
+    """a class of the game as the name of a class of this source: Outer::Inner is OuterInner"""
+    name = name.replace('DataItem_Impl<BlockPos*>', 'DataItem_ImplBlockPosPointer').replace(TEXT_TYPE, 'WideString').removeprefix('local_classes::')
+    return re.sub(r'\W+', '', re.sub(r'<(\w)', lambda m: m[1].upper(), name))
 
 
 class Binder:
@@ -287,7 +293,16 @@ template <class... A> static void printCall(const char* name, const void* self, 
     return ''.join(blocks)
 
 
+def replaced_by_runtime():
+    """addresses of the functions that the PC runtime itself replaces: their rewrites stand behind it"""
+    out = set()
+    for path in glob.glob(os.path.join(ROOT, 'runtime', '*.*')):
+        out |= set(re.findall(r'^(?:MCX_HOOK\(|RENDER_SLOT\(\d+, |MCX_OVERRIDE\(\w+, )([0-9A-F]{8})\b', open(path).read(), re.M))
+    return out
+
+
 def main():
+    taken = replaced_by_runtime()
     game, output = sys.argv[1], sys.argv[2]
     staged = sys.argv[3] if len(sys.argv) > 3 else None
     root = os.path.join(game, 'headers') if os.path.isdir(os.path.join(game, 'headers')) else game      # includes are relative to this
@@ -387,6 +402,10 @@ def main():
                     hooks.append(f'struct {fn}_as_method : {cls} {{ {member} }};')
                     hooks.append(f'constexpr Function<0x{address}, {ret}({cls}*{"".join(f", {t}" for t, _ in rest)})> {fn}_method{{}};')
                     hooks.append(f'static const int harness_{address} = (::mcx::harness::addMethod("{cls}::{name}", 0x{vt:08X}, -1, {fn}_method, static_cast<{ret} ({cls}::*)({", ".join(t for t, _ in rest)})>(&{fn}_as_method::call)), 0);')
+                elif vt and params and all(t in ('double', 'float') for t, _ in params):          # numbers have registers of their own: an object before them changes nothing
+                    hooks.append(f'struct {fn}_as_method : {cls} {{ {ret} call({sig}) {{ return {cls}::{name}({", ".join(n for _, n in params)}); }} }};')
+                    hooks.append(f'constexpr Function<0x{address}, {ret}({cls}*, {types_s})> {fn}_method{{}};')
+                    hooks.append(f'static const int harness_{address} = (::mcx::harness::addMethod("{cls}::{name}", 0x{vt:08X}, -1, {fn}_method, static_cast<{ret} ({cls}::*)({types_s})>(&{fn}_as_method::call)), 0);')
                 elif vt and single:
                     hooks.append(f'static const int harness_{address} = (::mcx::harness::addStatic("{cls}::{name}", {fn}, &{cls}::{name}), 0);')
                 else: hooks.append(f'static const int harness_{address} = (::mcx::harness::addUntested("{cls}::{name}"), 0);')
@@ -480,6 +499,8 @@ def main():
     for name, text in files.items():
         path = os.path.join(output, name)
         text = switched(path, text)
+        text = re.sub(r'\bMCX_OVERRIDE(?=\(mod_\w+, ([0-9A-F]{8}),)', lambda m: m[0] + '_BEHIND' * (m[1] in taken), text)
+        if 'MCX_OVERRIDE_BEHIND(' in text: text = text.replace('using namespace mcx;\n', '#include <mcx/behind.h>\n\nusing namespace mcx;\n', 1)
         if os.path.exists(path) and open(path).read() == text: continue          # unchanged: keeps its object file
         open(path, 'w').write(text)
     print(f'{len(classes)} classes, {len(defined)} rewritten methods, {sum(len(v[0]) for v in per_class.values())} calls into the game -> {output}')

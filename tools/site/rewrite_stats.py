@@ -43,15 +43,12 @@ def rewritten():
     if not os.path.isdir(folder):
         sys.exit('no generated glue: run tools/recomp/build_runtime.sh first')
     text = ''.join(open(os.path.join(folder, n)).read() for n in sorted(os.listdir(folder)) if n.endswith('.cpp'))
-    return {m.group(1).upper() for m in re.finditer(r'MCX_OVERRIDE\(mod_\w+, ([0-9A-Fa-f]{8}),', text)}
+    return {m.group(1).upper() for m in re.finditer(r'MCX_OVERRIDE(?:_BEHIND)?\(mod_\w+, ([0-9A-Fa-f]{8}),', text)}
 
 
-def stats():
-    done = rewritten()
-    h = Hierarchy()
-    members = [(label, h.members(group)) for label, group in SYSTEMS]
-    methods = collections.defaultdict(list)            # class -> [(method, address)] that count
-    skipped = 0
+def counted():
+    """{class: [(method, address)]} of the functions that count, and how many constructors and the like do not"""
+    methods, skipped = collections.defaultdict(list), 0
     for name, address, _ in functions():
         if library(address): continue
         parts = scopes(name)
@@ -62,11 +59,26 @@ def stats():
             skipped += 1
             continue
         methods[cls].append((method, address.upper()))
+    return methods, skipped
+
+
+def outside_families(hierarchy):
+    """{class: system} for the classes of no family, as categories.py sorts them"""
+    inside = set().union(*(hierarchy.members(group) for _, group in SYSTEMS))
+    return {cls: categories.category(cls, hierarchy.chain(cls)) or OTHER for cls in counted()[0] if cls not in inside}
+
+
+def stats():
+    done = rewritten()
+    h = Hierarchy()
+    members = [(label, h.members(group)) for label, group in SYSTEMS]
+    methods, skipped = counted()
+    outside = outside_families(h)
     systems = collections.OrderedDict((label, {'classes': 0, 'complete': 0, 'partial': 0, 'done': 0, 'total': 0}) for label, _ in SYSTEMS)
     for label in categories.EXTRA + [OTHER]: systems[label] = {'classes': 0, 'complete': 0, 'partial': 0, 'done': 0, 'total': 0}
     near = []
     for cls, ms in methods.items():
-        label = next((l for l, group in members if cls in group), None) or categories.category(cls, h.chain(cls)) or OTHER
+        label = outside.get(cls) or next(l for l, group in members if cls in group)
         s = systems[label]
         finished = sum(1 for _, a in ms if a in done)
         s['classes'] += 1; s['total'] += len(ms); s['done'] += finished

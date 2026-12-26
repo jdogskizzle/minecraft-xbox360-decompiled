@@ -83,6 +83,9 @@ void log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 #define MCX_HOOK(address) PPC_FUNC(sub_##address)
 // Declares the original of a hooked function, to call it from the hook.
 #define MCX_ORIGINAL(address) extern "C" PPC_FUNC(__imp__sub_##address)
+// The game's behaviour of a function that the runtime replaces: its rewrite where there is one (MCX_OVERRIDE_BEHIND), else its machine code.
+#define MCX_REWRITTEN(address) extern __attribute__((weak)) PPC_FUNC(rewritten_##address)
+#define MCX_GAME_CODE(address, ctx, base) (rewritten_##address ? rewritten_##address(ctx, base) : __imp__sub_##address(ctx, base))
 
 // Defines the implementation of a kernel/XAM import (overriding the generated weak stub).
 // Arguments arrive in ctx.r3..r10; the result goes in ctx.r3.

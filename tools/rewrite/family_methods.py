@@ -73,6 +73,59 @@ Tag equals Tag* other
 InputStream readRange buffer, offset, length
 InputStream readBuffer buffer
 InputStream skip count
+NumericTag write DataOutput* output
+NumericTag load DataInput* input, depth
+NumericTag equals Tag* other
+RenderLayer render SharedPtr* wearer, limbSwing, limbSwingAmount, partialTick, age, headYaw, headPitch, scale
+Container canPlaceItem slotIndex, SharedPtr* item
+Command execute SharedPtr* source, arguments
+GameCondition evaluate player
+BaseMobSpawner broadcastEvent event
+Renderer MatrixMode kind
+Renderer MatrixMult Matrix* matrix
+Renderer MatrixGet kind
+Renderer Clear what, area
+Renderer SetClearColour colour
+Renderer DrawVertices primitive, count, data, format, shader
+Renderer DrawVertexBuffer primitive, count, buffer, format, shader
+Renderer CBuffCreate count
+Renderer CBuffDelete first, count
+Renderer CBuffStart list
+Renderer CBuffClear list
+Renderer CBuffSize list
+Renderer CBuffCall list
+Renderer TextureFree texture
+Renderer TextureBindSampler sampler, texture
+Renderer TextureBind texture
+Renderer TextureBindVertex texture
+Renderer TextureData width, height, data, level, format
+Renderer TextureDataUpdate x, y, width, height, data, level
+Renderer TextureSetParam parameter, value
+Renderer TextureGetTexture texture
+Renderer StateSetColour red, green, blue, alpha
+Renderer StateSetDepthMask on
+Renderer StateSetBlendEnable on
+Renderer StateSetBlendFunc source, destination
+Renderer StateSetBlendFactor colour
+Renderer StateSetAlphaFunc comparison, reference
+Renderer StateSetDepthFunc comparison
+Renderer StateSetFaceCull on
+Renderer StateSetFaceCullCW on
+Renderer StateSetLineWidth width
+Renderer StateSetWriteEnable red, green, blue, alpha
+Renderer StateSetDepthTestEnable on
+Renderer StateSetAlphaTestEnable on
+Renderer StateSetDepthSlopeAndBias slope, bias
+Renderer StateSetFogEnable on
+Renderer StateSetFogMode mode
+Renderer StateSetFogNearDistance distance
+Renderer StateSetFogFarDistance distance
+Renderer StateSetFogDensity density
+Renderer StateSetFogColour red, green, blue
+Renderer StateSetLightDirection light, x, y, z
+Renderer StateSetLightAmbientColour red, green, blue
+Renderer StateSetLightEnable light, on
+Renderer StateSetLightColour light, red, green, blue
 OutputStream writeRange buffer, offset, length
 OutputStream writeBuffer buffer
 OutputStream write byte

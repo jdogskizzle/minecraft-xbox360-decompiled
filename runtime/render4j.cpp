@@ -588,13 +588,13 @@ template <> struct Slot<45> { static constexpr bool implemented = true;     // C
 } // namespace
 
 #define RENDER_SLOT(slot, address, name)                                                     \
-    MCX_ORIGINAL(address);                                                                    \
+    MCX_ORIGINAL(address); MCX_REWRITTEN(address);                                            \
     MCX_HOOK(address) {                                                                       \
         static std::atomic<bool> seen;                                                        \
         if (traceRender() && !seen.exchange(true))                                            \
             log("render: first " #name " (slot " #slot ")%s", Slot<slot>::implemented ? " [PC]" : ""); \
         if constexpr (Slot<slot>::implemented) Slot<slot>::run(ctx);                          \
-        else __imp__sub_##address(ctx, base);                                                 \
+        else MCX_GAME_CODE(address, ctx, base);                                               \
     }
 #include "render4j_slots.inc"
 #undef RENDER_SLOT

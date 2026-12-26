@@ -22,7 +22,8 @@ HEADERS, SRC = os.path.join(GAME, 'headers'), os.path.join(GAME, 'src')
 BUILT_IN_BASE = {'LivingEntity': 'Entity', 'Mob': 'LivingEntity'}
 ROOTS = {'Entity', 'Block'}       # the classes at the top of a tree of folders
 # the game's other systems: a class stays in its system's folder, with its subclasses in a folder of its name there
-SYSTEMS = {'blockentity', 'item', 'worldgen', 'world', 'storage', 'network', 'menu', 'rendering', 'rules'}
+SYSTEMS = {'blockentity', 'item', 'worldgen', 'world', 'storage', 'network', 'menu', 'rendering', 'rules',
+           'stats', 'audio', 'command', 'platform', 'util'}
 SHARED_SOURCES = {'Level', 'SynchedEntityData'}       # sources of classes in game.h that are not entities
 CLASS = re.compile(r'^class\s+(\w+)\s*(?::\s*public\s+(\w+))?\s*\{', re.M)
 
