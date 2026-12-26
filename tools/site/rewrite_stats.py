@@ -14,8 +14,11 @@ sys.path.insert(0, os.path.join(HERE, '..', 'analysis'))
 sys.path.insert(0, os.path.join(HERE, '..', 'java'))
 from decomp import ROOT, WORK, functions, library
 from match import Hierarchy
+sys.path.insert(0, HERE)
+import categories
 
-# the same systems, in the same order, as the source tree (tools/export/build_tree.py): the first that holds a class wins
+# the same systems, in the same order, as the source tree (tools/export/build_tree.py): the first whose family holds a class
+# wins. Classes of no family are sorted by categories.py
 SYSTEMS = [('Entities and mobs', 'Entity'), ('AI goals', 'Ai'), ('Block states', 'States'), ('Blocks', 'Block'),
            ('Block entities', 'BlockEntity'), ('Items', 'Item'), ('World generation', 'WorldGen'), ('World', 'World'),
            ('Storage', 'Storage'), ('Network', 'Network'), ('Menus', 'Menus'), ('Rendering', 'Rendering'), ('Rules', 'Rules')]
@@ -60,10 +63,10 @@ def stats():
             continue
         methods[cls].append((method, address.upper()))
     systems = collections.OrderedDict((label, {'classes': 0, 'complete': 0, 'partial': 0, 'done': 0, 'total': 0}) for label, _ in SYSTEMS)
-    systems[OTHER] = {'classes': 0, 'complete': 0, 'partial': 0, 'done': 0, 'total': 0}
+    for label in categories.EXTRA + [OTHER]: systems[label] = {'classes': 0, 'complete': 0, 'partial': 0, 'done': 0, 'total': 0}
     near = []
     for cls, ms in methods.items():
-        label = next((l for l, group in members if cls in group), OTHER)
+        label = next((l for l, group in members if cls in group), None) or categories.category(cls, h.chain(cls)) or OTHER
         s = systems[label]
         finished = sum(1 for _, a in ms if a in done)
         s['classes'] += 1; s['total'] += len(ms); s['done'] += finished

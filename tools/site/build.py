@@ -16,6 +16,7 @@ import rewrite_stats, test_results
 
 AUTO = re.compile(r'(^|::)(vfunc_(off[0-9a-f]+_)?\d+|Function_[0-9A-Fa-f]+(_\d+)?|FUN_[0-9a-f]+|thunk_\w+)$')
 SYSTEMS = [('Entity', 'Entities and mobs'), ('Block', 'Blocks'), ('Item', 'Items'), ('BlockEntity', 'Block entities')]
+UNTIED = 'Not yet tied to a class'
 
 
 def generated():
@@ -45,10 +46,10 @@ def coverage():
         if '::' in name and not name.startswith('std::'):
             label = members.get(name.rsplit('::', 1)[0], 'Other classes')
         else:
-            label = 'Not yet tied to a class'
+            label = UNTIED
         counts[label][1] += 1
         counts[label][0] += not AUTO.search(name)
-    order = [label for _, label in SYSTEMS] + ['Other classes', 'Not yet tied to a class']
+    order = [label for _, label in SYSTEMS] + ['Other classes', UNTIED]
     return [(label, *counts[label]) for label in order], libraries
 
 
@@ -150,7 +151,7 @@ def main():
         'ROWS': '\n'.join(f'<tr><td>{w[:10]}</td><td class="num">{n:,}</td><td>{html.escape(s)}</td></tr>'
                           for w, n, s in past[-12:]),
         'RECENT': '\n'.join(f'<li><time>{d}</time><span>{html.escape(s)}</span></li>' for d, s in recent()),
-        'BUILT': built,
+        'BUILT': built, 'UNTIED': f'{next(t for label, _, t in systems if label == UNTIED):,}',
         'COMPLETE': f'{complete:,}', 'CLASSES': f'{classes:,}', 'PARTIAL': f'{partial:,}', 'FDONE': f'{fdone:,}', 'FTOTAL': f'{ftotal:,}',
         'FSHARE': f'{fdone / ftotal:.1%}', 'FSHARERAW': f'{fdone / ftotal * 100:.2f}', 'SKIPPED': f'{r["skipped"]:,}',
         'RBARS': '\n'.join(rewrite_bar(label, x, rwidest) for label, x in rs.items() if x['classes']),
@@ -238,7 +239,7 @@ summary:focus-visible, svg:focus-visible { outline: 2px solid var(--named); }
   <ul class="systems">
 {{RBARS}}
   </ul>
-  <p class="note">Bar length is the number of functions; the filled part is rewritten.</p>
+  <p class="note">Bar length is the number of functions; the filled part is rewritten. On 26 December 2026 the classes that used to be listed as "Everything else" were sorted into the systems, so several bars that stood at 100% show less than before; nothing was lost. Another {{UNTIED}} functions are not tied to a class yet and are not counted here.</p>
 </section>
 
 <section id="differing">
