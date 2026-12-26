@@ -442,6 +442,7 @@ class Writer:
         if k == 'bitsi': return f'std::bit_cast<uint32_t>(float({self.text(e[1])}))', 0
         if k == 'mulhighu': return f'uint32_t(uint64_t({self.unsigned(e[1])}) * {self.unsigned(e[2], 4)} >> 32)', 0
         if k == 'sub64': return f'{self.text(e[1], 6)} - {self.text(e[2], 5)}', 6
+        if k == 'low32' and e[1][0] in ('var', 'sel') and not wide(e[1]): return self.expression(e[1], short)
         if k == 'low32': return f'uint32_t({self.text(e[1])})', 0
         draws = two_draws(e)
         if draws: return f'twoDraws({self.text(draws[0])}, {self.text(draws[1])})', 0

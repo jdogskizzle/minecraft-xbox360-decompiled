@@ -112,7 +112,7 @@ def wide(e):
     if k == 'ld': return e[1] == 'u64'
     if k == 'var': return e[1].wide
     if k == 'arg': return e[1] in WIDE_ARGUMENTS
-    if k == 'sel': return wide(e[2])
+    if k == 'sel': return wide(e[2]) or wide(e[3])
     if k == 'call': return e[1].wide or e[1].kind == 'direct' and e[1].target in WIDE_RESULTS
     return k in ('seeds', 'pair', 'shl64', 'sum64', 'sub64', 'op64', 'c64', 'd2l', 'bits64')
 
@@ -812,7 +812,7 @@ class Translator:
             for d in (4,):
                 if size == 'u32' and o - d in state.stack and state.stack[o - d][0] == 'f64' and state.stack[o - d][1][0] == 'fctiw': return ('d2i', state.stack[o - d][1][1])
                 if size == 'u32' and o - d in state.stack and state.stack[o - d][0] == 'f64' and state.stack[o - d][1][0] == 'fctid': return ('low32', ('d2l', state.stack[o - d][1][1]))
-                if size == 'u32' and o - d in state.stack and state.stack[o - d][0] == 'u64': return self.low(state.stack[o - d][1])
+                if size == 'u32' and o - d in state.stack and state.stack[o - d][0] == 'u64': return self.lower_half(state.stack[o - d][1])
             if o >= self.f.frame + 0x50 and self.f.address in self.poses(): return ('posed', size, o - self.f.frame - 0x50)
             if o >= self.f.frame:                                   # an argument that did not fit in the registers
                 at = o - self.f.frame - 0x10
@@ -868,6 +868,11 @@ class Translator:
             a, b = (self.origin(x.value) for x in e[1].arms)
             if a == b: return a
         return rebuild(e, self.origin)
+
+    def lower_half(self, e):
+        """the second of two words that were stored together; that a variable holds both may only show later"""
+        found = self.low(e)
+        return ('low32', e) if found is e and e[0] in ('var', 'sel') and any(x[0] == 'var' and not x[1].floating for x in walk(e)) else found
 
     def low(self, e):
         if e[0] in ('s64', 'u64'): e = e[1]
