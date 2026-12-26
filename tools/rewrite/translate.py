@@ -118,6 +118,7 @@ def wide(e):
 
 
 MEMORY_COPY = 0x82B8E8B0
+STORED = {'stb': 1, 'sth': 2, 'stw': 4, 'stfs': 4, 'std': 8, 'stfd': 8}          # how many bytes an instruction stores
 SETUP_ANIM, POSE_SIZE = 2, 80         # the place of Model::setupAnim in its table; the structure of parameters it is given by value
 SHORT = {'cmpwi', 'cmplwi', 'cmpw', 'cmplw', 'rlwinm', 'rlwimi', 'clrlwi', 'rotlwi', 'slw', 'srw', 'sraw', 'srawi', 'mullw', 'mulhw', 'mulhwu', 'divw', 'divwu', 'extsw', 'extsh', 'extsb', 'cntlzw'}          # these look at the lower half of a register only
 def long(e): return wide(e) or e[0] in ('s64', 'u64')
@@ -804,7 +805,7 @@ class Translator:
             if size in ('u8', 'u16') and o not in state.stack:
                 part = self.part(state, o, BYTES[size])
                 if part: return part
-            if size == 'u8' and o < self.f.frame and o not in state.stack and not self.pointed_at(o): return C(0)          # never set: the empty allocator the library hands around
+            if size == 'u8' and o < self.f.frame and o not in state.stack and not self.pointed_at(o) and not self.set_somewhere(o): return C(0)          # never set: the empty allocator the library hands around
             if size == 'u32' and o in state.stack and state.stack[o][0] == 'u64':          # the upper half of two words copied together
                 x = state.stack[o][1]
                 return ('ld', 'u32', x[2]) if x[0] == 'ld' and x[1] == 'u64' else ('shr64', x, C(32))
@@ -847,6 +848,15 @@ class Translator:
         found = self.read_property(size, address, out)
         if found: return found
         return ('ld', size, address)
+
+    def set_somewhere(self, o):
+        """does the function itself store something at a place of its frame? A call may have made us forget what"""
+        for b in self.f.blocks.values():
+            for i in b.code:
+                if i.op not in STORED: continue
+                m = re.fullmatch(r'(-?\d+)\(r1\)', i.args[1])
+                if m and int(m[1]) <= o < int(m[1]) + STORED[i.op]: return True
+        return False
 
     def pointed_at(self, o):
         return any(i.op == 'addi' and i.args[1:] == ['r1', str(o)] and i.args[0] != 'r1' for b in self.f.blocks.values() for i in b.code)

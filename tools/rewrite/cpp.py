@@ -528,7 +528,7 @@ class Writer:
         if op in ('>>', '>>u'):
             by = str(y[1]) if y[0] == 'c' else f'({self.text(y)} & 63)'
             return (f'uint64_t({operand(x, 7, True)} >> {by})', 0) if op == '>>' else (f'{operand(x, 7)} >> {by}', 7)
-        if op == '<<': return f'{operand(x, 7)} << ' + (str(y[1]) if y[0] == 'c' else f'({self.text(y)} & 63)'), 7
+        if op == '<<': return (f'uint64_t({operand(x, 20)})' if x[0] in ('c', 'c64') else operand(x, 7)) + ' << ' + (str(y[1]) if y[0] == 'c' else f'({self.text(y)} & 63)'), 7
         level = PRECEDENCE[op]
         return f'{operand(x, level)} {op} {operand(y, level - 1)}', level
 
