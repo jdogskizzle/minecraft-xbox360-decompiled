@@ -479,6 +479,9 @@ class Writer:
             return binary(e[2], e[1], e[3])
         if k == 'single':
             x = e[1]
+            if x[0] == 'fop' and x[1] in '+-' and self.short(x[2]) and self.short(x[3]) and (self.rounded_product(x[2]) or self.rounded_product(x[3])):          # as floats the compiler would make one step of it
+                a, b = [f'double({self.text(e)})' if self.rounded_product(e) else self.text(e, PRECEDENCE[x[1]] - i) for i, e in enumerate(x[2:4])]
+                return f'float({a} {x[1]} {b})', 0
             if x[0] == 'fop' and self.short(x[2]) and self.short(x[3]): return f'float({self.text(x[2], PRECEDENCE[x[1]])} {x[1]} {self.text(x[3], PRECEDENCE[x[1]] - 1)})', 0         # one step on two floats gives the same either way
             return f'float({self.text(x)})', 0
         if k == 'i2d' and e[1] == 'wide' and two_draws(e[2]): return f'double({self.text(e[2])})', 0
@@ -494,6 +497,11 @@ class Writer:
             t = f'{first} * {self.text(b, 4)} {"-" if "sub" in op else "+"} {self.text(c, 5)}'       # one step for the processor, and for the compiler
             return (f'-({t})', 3) if op.startswith('fn') else (t, 6)
         raise Unsupported(f'cannot write {k}')
+
+    def rounded_product(self, e):
+        """a product of two floats that is rounded before anything is added to it"""
+        if e[0] == 'fneg': return self.rounded_product(e[1])
+        return e[0] == 'single' and e[1][0] == 'fop' and e[1][1] == '*' and self.short(e[1][2]) and self.short(e[1][3])
 
     def short(self, e):
         """is what is written for a floating point number a float in C++? Two of those would be worked with as floats, which rounds once more"""

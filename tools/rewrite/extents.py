@@ -183,7 +183,7 @@ def stepped_into(lines):
         elif args[0] in held and not op.startswith(('st', 'cmp', 'mt', 'b')): held.pop(args[0])
         if op in ('bl', 'bctrl'):
             others |= {o for r, o in held.items() if FIRST <= int(r[1:]) <= LAST}
-            held = {r: o for r, o in held.items() if int(r[1:]) >= KEPT}
+            held = {r: o for r, o in held.items() if int(r[1:]) >= KEPT or r == 'r3' and op == 'bl'}          # a constructor gives its object back
     return {o: step for o, step in found.items() if o not in others}
 
 

@@ -590,15 +590,33 @@ def strip(e):
     return e
 
 
+def wide_when_handed_on(family, address, code):
+    """an argument that a method only hands on to a virtual one that takes 64 bits has 64 as well: ({the method}, or nothing new)"""
+    wide_arguments, found = family.known.doublewords()[0], set()
+    for s in write_blocks.every(code):
+        for e in write_blocks.expressions(s):
+            for x in write_blocks.deep(e):
+                if x[0] != 'call' or x[1].kind != 'virtual': continue
+                versions = family.known.implementations(x[1].owner, x[1].slot)
+                for i, value in enumerate(x[1].args[:8]):
+                    if value[0] != 'arg' or value[1][0] != 'r' or (address, int(value[1][1:])) in wide_arguments: continue
+                    if any((v, FIRST_ARGUMENT + i) in wide_arguments for v in versions): wide_arguments.add((address, int(value[1][1:]))); found.add(address)
+    return found
+
+
+FIRST_ARGUMENT = 3                           # its register
+
+
 def first_pass(family):
     """goes through all of them once, for what the callers of the virtual methods give them, and again for those with a parameter whose class was wrong"""
     todo = list(family.own)
     for _ in range(4):
-        before = {a: set(family.known.doubted[a]) for a in todo}
+        before, handed = {a: set(family.known.doubted[a]) for a in todo}, set()
         for a in todo:
-            try: family.translate(a)
-            except Exception: pass
-        changed = {a for a in todo if family.known.doubted[a] != before[a]}
+            try: _, _, code = family.translate(a)
+            except Exception: continue
+            handed.update(wide_when_handed_on(family, a, code))
+        changed = {a for a in todo if family.known.doubted[a] != before[a]} | handed
         if not changed: break
         for a in list(changed):                                 # what is wrong for one version of a method is wrong for all
             for v in family.versions.get(family.key.get(a), []): family.known.doubted[v] |= family.known.doubted[a]; changed.add(v)
