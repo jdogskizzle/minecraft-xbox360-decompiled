@@ -891,7 +891,7 @@ LONG_SUMS = ('sum64', 'sub64', 'op64')
 def widen(code, result, arguments, versions):
     """Values that are kept, handed on, returned or calculated with all their 64 bits have 64 bits, and so has a variable that is given such
     a value anywhere. `result` says whether the function gives so many, `arguments` are the (function, register) that take them,
-    `versions` tells the functions a virtual method can be."""
+    `versions` tells the functions a virtual method can be. What got its 64 bits here was a number of 32 where it is compared (`widened`)."""
     code = list(every(code))
     changed = True
     def is_wide(e): return wide(e) or e[0] in PLAIN_SUMS and any(is_wide(x) for x in e[1:3])
@@ -899,11 +899,11 @@ def widen(code, result, arguments, versions):
         """all 64 bits of a value are looked at"""
         nonlocal changed
         if e is None: return
-        if e[0] == 'call' and not wide(e) and e[1].result != 'f1': e[1].wide = changed = True
+        if e[0] == 'call' and not wide(e) and e[1].result != 'f1': e[1].wide = e[1].widened = changed = True
         elif e[0] == 'sel': whole(e[2]); whole(e[3])
         elif e[0] in PLAIN_SUMS: whole(e[1]); whole(e[2])
         elif e[0] == 'var' and not e[1].wide and not e[1].floating:
-            e[1].wide = changed = True
+            e[1].wide = e[1].widened = changed = True
             whole(e[1].init)
             for s in code:
                 if isinstance(s, (Let, Assign)) and s.var is e[1]: whole(s.value)
@@ -923,7 +923,7 @@ def widen(code, result, arguments, versions):
             if isinstance(s, Return) and result: whole(s.value)
             if isinstance(s, Store) and s.size == 'u64': whole(s.value)
             if isinstance(s, Eval): given(s.call)
-            if isinstance(s, (Let, Assign)) and s.value is not None and not s.var.wide and not s.var.floating and is_wide(s.value): s.var.wide = changed = True
+            if isinstance(s, (Let, Assign)) and s.value is not None and not s.var.wide and not s.var.floating and is_wide(s.value): s.var.wide = s.var.widened = changed = True
             for e in expressions(s):
                 for x in deep(e): look(x)
 

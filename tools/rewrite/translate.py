@@ -1183,7 +1183,11 @@ class Translator:
             field = a[0] if a[0].startswith('cr') else 'cr0'
             x, y = a[-2:]
             kind = 'u' if 'l' in op[3:5] else 's'
-            state.regs[field] = ('compared', kind, R(x), C(int(y)) if op.endswith('i') else R(y)); return
+            x, y = R(x), C(int(y)) if op.endswith('i') else R(y)
+            if op in ('cmpwi', 'cmplwi', 'cmpw', 'cmplw'): x, y = [self.low(e) if wide(e) else e for e in (x, y)]          # only the low halves count
+            for e in (x, y):
+                if op in ('cmpld', 'cmpldi', 'cmpd', 'cmpdi') and e[0] in ('var', 'call'): e[1].compared_whole = True
+            state.regs[field] = ('compared', kind, x, y); return
         elif op == 'fcmpu':
             field = a[0] if a[0].startswith('cr') else 'cr0'
             state.regs[field] = ('compared', 'f', R(a[-2]), R(a[-1])); return

@@ -451,11 +451,14 @@ class Writer:
         if k == 'pair': return f'pairOf({self.text(e[1])}, {self.text(e[2])})', 0
         if k == 'cmp':
             _, op, kind, a, b = e
+            a, b = [('low32', x) if x[0] in ('var', 'call') and getattr(x[1], 'widened', False) and not getattr(x[1], 'compared_whole', False) else x for x in (a, b)]
             if not short and op == '!=' and is_c(b, 0) and kind != 'f': return f'{self.text(a, 9)} != 0' if not (a[0] == 'arg' and self.parameters.get(a[1], ('',))[0].endswith('*')) else f'{self.parameters[a[1]][1]} != nullptr', 10
             if is_c(b, 0) and op in ('==', '!=') and a[0] == 'arg' and self.parameters.get(a[1], ('',))[0].endswith('*'): return ('' if op == '!=' else '!') + self.parameters[a[1]][1], 3 if op == '==' else 0
             if is_c(b, 0) and op in ('==', '!=') and kind != 'f' and (a[0] in ('call', 'ld', 'arg', 'var', 'u8', 'sp')): return (('' if op == '!=' else '!') + self.text(a, 3)), 3 if op == '==' else 0
             if kind == 's' and b[0] == 'c' and 0x82000000 <= b[1] < 0x83000000: kind = 'u'          # an address in the game's image
-            if kind == 's' and wide(a) and op not in ('==', '!='): return f'int64_t({self.text(a)}) {op} {integer(b) if not wide(b) else f"int64_t({self.text(b)})"}', PRECEDENCE[op]
+            if kind == 's' and (wide(a) or wide(b)) and op not in ('==', '!='):
+                left, right = [f'int64_t({self.text(x)})' if wide(x) else self.text(x) if x[0] in ('s64', 'u64') else integer(x) for x in (a, b)]
+                return f'{left} {op} {right}', PRECEDENCE[op]
             if b[0] == 'c' and b[1] and a[0] == 'call' and a[1].kind == 'get' and a[1].boolean:          # the byte itself is compared
                 a[1].boolean = False
             if kind == 's' and op not in ('==', '!='): return f'{integer(a)} {op} {integer(b)}', PRECEDENCE[op]
