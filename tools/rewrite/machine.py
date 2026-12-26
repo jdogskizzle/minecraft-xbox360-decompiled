@@ -448,7 +448,7 @@ class Machine:
         """(arguments, {callee: results read}, {block: registers live at its start})"""
         returned = set(self.gives.get(f.address, ())) if returns is None else set(returns)
         if returns is None and 'f1' in returned and 'f1' not in self.liveness(f, returns=returned - {'f1'})[0] and 'f1' in self.liveness(f, returns=returned)[0]:
-            returned.discard('f1')          # some way through the function leaves f1 alone: a caller that seems to read it only has it left over
+            if not self.gives_number_itself(f): returned.discard('f1')          # some way through the function leaves f1 alone: a caller that seems to read it only has it left over
         live, gives = {label: set() for label in f.order}, collections.defaultdict(frozenset)
         changed = True
         while changed:
@@ -464,6 +464,19 @@ class Machine:
                 if now != live[label]: live[label] = now; changed = True
         arguments = frozenset(r for r in live[f.address] if r in ARGUMENTS and r not in getattr(self, 'never', {}).get(f.address, ()))
         return arguments, gives, live
+
+    def gives_number_itself(self, f):
+        """does a function put a number in f1 that nothing of its own reads? Then it is for the caller, and one it leaves there on another way was given to it: `return known ? own : given`"""
+        live = self.liveness(f, returns=())[2]
+        for b in f.blocks.values():
+            now = set()
+            for n in b.next:
+                if isinstance(n, tuple): now |= self.takes.get(n[1], frozenset())
+                elif n != 'return': now |= live[n]
+            for i in reversed(b.code):
+                if 'f1' in i.writes and 'f1' not in now and i.op not in ('bl', 'b', 'bctrl', 'bctr'): return True
+                now = self.before(i, now, f, set())
+        return False
 
     def before(self, i, now, f, returned, gives=None):
         """the registers live before an instruction, given those live after it"""
