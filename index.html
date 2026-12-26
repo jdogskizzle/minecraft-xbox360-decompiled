@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Xbox 360 Edition decomp: C++ progress</title>
+<meta name="claude:search" content="Progress page for an unofficial decompilation of Minecraft: Xbox 360 Edition into readable C++. Shows how many classes are complete, a breakdown by system, the classes closest to done, and how many functions have been rewritten and verified.">
+<link rel="preconnect" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* one column: classes complete, systems, closest to done, growth, naming, what works, recent changes */
+:root {
+  --bg: #f3f5f2; --panel: #ffffff; --ink: #1c2420; --muted: #5b665f; --line: #d8ded7;
+  --named: #2f7d4a; --rest: #dde3dc;
+  --display: 'Silkscreen', ui-monospace, monospace; --body: 'IBM Plex Sans', system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { color-scheme: dark; --bg: #121613; --panel: #1a201c; --ink: #e6ece7; --muted: #9aa79e; --line: #2c352f; --named: #5cc07c; --rest: #2c352f; }
+}
+:root[data-theme="dark"] { color-scheme: dark; --bg: #121613; --panel: #1a201c; --ink: #e6ece7; --muted: #9aa79e; --line: #2c352f; --named: #5cc07c; --rest: #2c352f; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 var(--body); }
+main { max-width: 760px; margin: 0 auto; padding: 32px 18px 56px; display: flex; flex-direction: column; gap: 36px; }
+h1 { font: 700 1.5rem/1.3 var(--display); margin: 0 0 6px; text-wrap: balance; }
+h2 { font-size: 1.05rem; margin: 0 0 12px; }
+p { margin: 0; max-width: 65ch; }
+.muted, .note { color: var(--muted); }
+.note { font-size: .85rem; margin-top: 10px; }
+.num { font-variant-numeric: tabular-nums; }
+.hero { font: 700 clamp(3rem, 14vw, 5.5rem)/1 var(--display); color: var(--named); margin: 18px 0 8px; }
+.unit { font: 600 .55em var(--body); margin-left: .08em; }
+.meter { height: 22px; background: var(--rest); margin: 10px 0; }
+.meter div { height: 100%; background: var(--named); }
+ul { list-style: none; margin: 0; padding: 0; }
+.systems { display: flex; flex-direction: column; gap: 14px; }
+.row { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 4px; }
+.track { height: 12px; background: var(--rest); }
+.sub { font-size: .8rem; color: var(--muted); margin-top: 3px; }
+.fill { height: 100%; background: var(--named); border-radius: 0 3px 3px 0; }
+.panel { background: var(--panel); border: 1px solid var(--line); padding: 16px; }
+#chart { position: relative; }
+#chart svg { display: block; width: 100%; height: 200px; }
+#tip { position: absolute; pointer-events: none; background: var(--ink); color: var(--bg); font-size: .8rem; padding: 6px 8px; max-width: 240px; display: none; }
+details { margin-top: 10px; font-size: .9rem; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; }
+td, th { border-bottom: 1px solid var(--line); padding: 4px 10px 4px 0; text-align: left; vertical-align: top; }
+a { color: inherit; }
+.log li { display: flex; gap: 14px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+time { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+summary:focus-visible, svg:focus-visible { outline: 2px solid var(--named); }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Xbox 360 Edition decomp</h1>
+  <p class="muted">Turning Minecraft: Xbox 360 Edition (title update 75) back into readable C++ that can be changed and brought forward to newer Java Edition features. Each class counts only when all of it is rewritten.</p>
+  <div class="hero">2,129</div>
+  <p><b class="num">2,129</b> of <span class="num">2,945</span> classes are complete C++. <span class="num">8</span> more are partly rewritten.</p>
+  <div class="meter" role="img" aria-label="86.2% of functions rewritten"><div style="width:86.19%"></div></div>
+  <p class="note"><b class="num">15,010</b> of <span class="num">17,416</span> functions across all counted classes are rewritten (86.2%). Not all of them behave like the original yet: see <a href="#differing">methods that still differ</a>.</p>
+  <p class="note">A class is complete when every function the game has for it is rewritten, whether or not it has a name yet. Constructors, destructors and the factory functions (4,726 of them) are not rewritten yet and are not counted, or no class could finish.</p>
+</header>
+
+<section>
+  <h2>By system</h2>
+  <ul class="systems">
+<li><div class="row"><span>Entities and mobs</span><span class="num"><b>128</b> of 128 classes complete</span></div><div class="track" style="width:100.0%" role="img" aria-label="Entities and mobs: 2,887 of 2,887 functions rewritten"><div class="fill" style="width:100.0%"></div></div><div class="sub num">2,887 of 2,887 functions rewritten (100%)</div></li>
+<li><div class="row"><span>AI goals</span><span class="num"><b>142</b> of 143 classes complete · 1 partly done</span></div><div class="track" style="width:24.8%" role="img" aria-label="AI goals: 716 of 717 functions rewritten"><div class="fill" style="width:99.9%"></div></div><div class="sub num">716 of 717 functions rewritten (100%)</div></li>
+<li><div class="row"><span>Block states</span><span class="num"><b>79</b> of 79 classes complete</span></div><div class="track" style="width:11.6%" role="img" aria-label="Block states: 335 of 335 functions rewritten"><div class="fill" style="width:100.0%"></div></div><div class="sub num">335 of 335 functions rewritten (100%)</div></li>
+<li><div class="row"><span>Blocks</span><span class="num"><b>185</b> of 187 classes complete · 2 partly done</span></div><div class="track" style="width:92.2%" role="img" aria-label="Blocks: 2,660 of 2,662 functions rewritten"><div class="fill" style="width:99.9%"></div></div><div class="sub num">2,660 of 2,662 functions rewritten (100%)</div></li>
+<li><div class="row"><span>Block entities</span><span class="num"><b>29</b> of 29 classes complete</span></div><div class="track" style="width:16.7%" role="img" aria-label="Block entities: 482 of 482 functions rewritten"><div class="fill" style="width:100.0%"></div></div><div class="sub num">482 of 482 functions rewritten (100%)</div></li>
+<li><div class="row"><span>Items</span><span class="num"><b>84</b> of 84 classes complete</span></div><div class="track" style="width:13.9%" role="img" aria-label="Items: 400 of 400 functions rewritten"><div class="fill" style="width:100.0%"></div></div><div class="sub num">400 of 400 functions rewritten (100%)</div></li>
+<li><div class="row"><span>World generation</span><span class="num"><b>243</b> of 243 classes complete</span></div><div class="track" style="width:27.2%" role="img" aria-label="World generation: 784 of 784 functions rewritten"><div class="fill" style="width:100.0%"></div></div><div class="sub num">784 of 784 functions rewritten (100%)</div></li>
+<li><div class="row"><span>World</span><span class="num"><b>8</b> of 8 classes complete</span></div><div class="track" style="width:16.7%" role="img" aria-label="World: 482 of 482 functions rewritten"><div class="fill" style="width:100.0%"></div></div><div class="sub num">482 of 482 functions rewritten (100%)</div></li>
+<li><div class="row"><span>Storage</span><span class="num"><b>37</b> of 37 classes complete</span></div><div class="track" style="width:18.8%" role="img" aria-label="Storage: 544 of 544 functions rewritten"><div class="fill" style="width:100.0%"></div></div><div class="sub num">544 of 544 functions rewritten (100%)</div></li>
+<li><div class="row"><span>Network</span><span class="num"><b>167</b> of 167 classes complete</span></div><div class="track" style="width:45.2%" role="img" aria-label="Network: 1,305 of 1,305 functions rewritten"><div class="fill" style="width:100.0%"></div></div><div class="sub num">1,305 of 1,305 functions rewritten (100%)</div></li>
+<li><div class="row"><span>Menus</span><span class="num"><b>510</b> of 510 classes complete</span></div><div class="track" style="width:83.5%" role="img" aria-label="Menus: 2,412 of 2,412 functions rewritten"><div class="fill" style="width:100.0%"></div></div><div class="sub num">2,412 of 2,412 functions rewritten (100%)</div></li>
+<li><div class="row"><span>Rendering</span><span class="num"><b>214</b> of 214 classes complete</span></div><div class="track" style="width:30.3%" role="img" aria-label="Rendering: 876 of 876 functions rewritten"><div class="fill" style="width:100.0%"></div></div><div class="sub num">876 of 876 functions rewritten (100%)</div></li>
+<li><div class="row"><span>Rules</span><span class="num"><b>251</b> of 251 classes complete</span></div><div class="track" style="width:33.0%" role="img" aria-label="Rules: 954 of 954 functions rewritten"><div class="fill" style="width:100.0%"></div></div><div class="sub num">954 of 954 functions rewritten (100%)</div></li>
+<li><div class="row"><span>Everything else</span><span class="num"><b>52</b> of 865 classes complete · 5 partly done</span></div><div class="track" style="width:89.2%" role="img" aria-label="Everything else: 173 of 2,576 functions rewritten"><div class="fill" style="width:6.7%"></div></div><div class="sub num">173 of 2,576 functions rewritten (7%)</div></li>
+  </ul>
+  <p class="note">Bar length is the number of functions; the filled part is rewritten.</p>
+</section>
+
+<section id="differing">
+  <h2>Methods that still differ</h2>
+  <p><b class="num">105</b> of <span class="num">14,530</span> tested methods behave differently from the game's original code. 97.4% behave the same, and <span class="num">274</span> cannot be run on their own.</p>
+  <div class="scroll"><table><thead><tr><th>System</th><th>Differ</th><th>Cannot be tested</th><th>Tested</th><th>Runs per method</th><th>Last test</th></tr></thead><tbody>
+<tr><td>Blocks</td><td class="num"><b>2</b></td><td class="num">3</td><td class="num">2,860</td><td class="num">40</td><td class="num">2026-12-26</td></tr>
+<tr><td>Block entities</td><td class="num"><b>4</b></td><td class="num">1</td><td class="num">599</td><td class="num">40</td><td class="num">2026-12-26</td></tr>
+<tr><td>Items</td><td class="num"><b>2</b></td><td class="num">18</td><td class="num">935</td><td class="num">40</td><td class="num">2026-12-26</td></tr>
+<tr><td>World generation</td><td class="num"><b>12</b></td><td class="num">49</td><td class="num">1,429</td><td class="num">40</td><td class="num">2026-12-26</td></tr>
+<tr><td>World</td><td class="num"><b>8</b></td><td class="num">30</td><td class="num">886</td><td class="num">40</td><td class="num">2026-12-26</td></tr>
+<tr><td>Storage</td><td class="num"><b>8</b></td><td class="num">1</td><td class="num">433</td><td class="num">40</td><td class="num">2026-12-26</td></tr>
+<tr><td>Network</td><td class="num"><b>6</b></td><td class="num">4</td><td class="num">1,793</td><td class="num">40</td><td class="num">2026-12-26</td></tr>
+<tr><td>Menus</td><td class="num"><b>53</b></td><td class="num">77</td><td class="num">3,209</td><td class="num">40</td><td class="num">2026-12-26</td></tr>
+<tr><td>Rendering</td><td class="num"><b>1</b></td><td class="num">56</td><td class="num">1,139</td><td class="num">40</td><td class="num">2026-12-26</td></tr>
+<tr><td>Rules</td><td class="num"><b>9</b></td><td class="num">35</td><td class="num">1,247</td><td class="num">40</td><td class="num">2026-12-26</td></tr>
+  </tbody></table></div>
+  <details><summary>Earlier full tests</summary><div class="scroll"><table><thead><tr><th>Date</th><th>Version</th><th>Differ</th><th>Cannot be tested</th><th>Tested</th><th>Runs per method</th></tr></thead><tbody>
+<tr><td class="num">2026-12-25</td><td class="num">30</td><td class="num"><b>334</b></td><td class="num">494</td><td class="num">14,530</td><td class="num">4</td></tr>
+<tr><td class="num">2026-12-25</td><td class="num">31</td><td class="num"><b>133</b></td><td class="num">496</td><td class="num">14,530</td><td class="num">4</td></tr>
+<tr><td class="num">2026-12-25</td><td class="num">32</td><td class="num"><b>35</b></td><td class="num">495</td><td class="num">14,530</td><td class="num">4</td></tr>
+<tr><td class="num">2026-12-25</td><td class="num">33</td><td class="num"><b>29</b></td><td class="num">495</td><td class="num">14,530</td><td class="num">4</td></tr>
+<tr><td class="num">2026-12-26</td><td class="num">38</td><td class="num"><b>105</b></td><td class="num">274</td><td class="num">14,530</td><td class="num">40</td></tr>
+  </tbody></table></div></details>
+  <p class="note">A test program runs each method and the game's original with the same inputs, then compares the results and every byte written. The more often a method is run with different inputs, the more faults show: tests with 40 runs found faults that those with 4 had missed, so the count can rise although the code got better. Matching is not proof: playing the game has turned up faults that this test missed. Some differences come from the test itself. Entities, AI goals and block states were tested separately and are not in this count.</p>
+</section>
+
+<section>
+  <h2>Closest to complete</h2>
+  <ul class="log">
+<li><span><b>ComparatorBlock</b></span><span class="num">30 of 31 functions; left: scalarDeletingDestructor</span></li>
+<li><span><b>BrewingStandBlock</b></span><span class="num">23 of 24 functions; left: vfunc_off8C_0</span></li>
+<li><span><b>WitherTargetHighestDamage</b></span><span class="num">3 of 4 functions; left: canAttack</span></li>
+<li><span><b>BodyControl</b></span><span class="num">1 of 2 functions; left: vfunc_1</span></li>
+<li><span><b>LookControl</b></span><span class="num">1 of 2 functions; left: vfunc_1</span></li>
+<li><span><b>MoveControl</b></span><span class="num">1 of 2 functions; left: vfunc_2</span></li>
+<li><span><b>AnvilBlock::Anvil</b></span><span class="num">2 of 6 functions; left: vfunc_off1C_0, vfunc_off1C_1, vfunc_off1C_2, vfunc_off1C_3</span></li>
+<li><span><b>CraftingTableBlock::CraftingTable</b></span><span class="num">2 of 6 functions; left: vfunc_off1C_0, vfunc_off1C_1, vfunc_off1C_2, vfunc_off1C_3</span></li>
+  </ul>
+  <p class="note">Partly rewritten classes with the fewest functions left. The remaining ones are often awkward: unnamed, very long, or needing a part of the game that is not described yet.</p>
+</section>
+
+<section>
+  <h2>Functions rewritten</h2>
+  <div class="panel"><div id="chart"><svg id="plot" tabindex="0" aria-label="Functions rewritten over time; the table below lists the values"></svg><div id="tip"></div></div></div>
+  <details><summary>Show as a table</summary><div class="scroll"><table><thead><tr><th>Date</th><th>Functions</th><th>Change</th></tr></thead><tbody>
+<tr><td>2026-12-21</td><td class="num">3,566</td><td>Goals batches 71-72: constructors and destructors of the goals, node evaluators and navigations</td></tr>
+<tr><td>2026-12-22</td><td class="num">3,577</td><td>Goals batch 73: the methods and constructors the earlier count had missed</td></tr>
+<tr><td>2026-12-22</td><td class="num">3,744</td><td>Goals batches 74-77: the goals that belong to one kind of mob, and Rabbit::setRabbitType</td></tr>
+<tr><td>2026-12-22</td><td class="num">3,748</td><td>Goals batch 78: goal methods whose names were lost, shared vtable methods and target predicates</td></tr>
+<tr><td>2026-12-22</td><td class="num">4,091</td><td>Block states: every property, the state, its definition and the state predicates</td></tr>
+<tr><td>2026-12-22</td><td class="num">4,218</td><td>Block states: every block&#x27;s definition, the combinations they are built from, state predicates, ids, synched data and game rule</td></tr>
+<tr><td>2026-12-22</td><td class="num">4,275</td><td>Block states: the lookups in chunks, regions, levels, saves and villages, and the typed getters and setters</td></tr>
+<tr><td>2026-12-22</td><td class="num">6,903</td><td>Block registration: glass and bedrock values; powered rail&#x27;s stored byte</td></tr>
+<tr><td>2026-12-23</td><td class="num">15,009</td><td>Rules: every class, written from the game&#x27;s code (not tested yet)</td></tr>
+<tr><td>2026-12-23</td><td class="num">15,010</td><td>Entities: sheep, eggs and snowballs hand the event&#x27;s item on too</td></tr>
+<tr><td>2026-12-24</td><td class="num">15,008</td><td>Rules: every class, written from the game&#x27;s code (not tested yet)</td></tr>
+<tr><td>2026-12-24</td><td class="num">15,010</td><td>Rules: every class, written from the game&#x27;s code (not tested yet)</td></tr>
+  </tbody></table></div></details>
+</section>
+
+<section>
+  <details><summary>Naming progress (the groundwork)</summary>
+  <p><b class="num">21,516</b> of <span class="num">38,531</span> game functions have a name (56%); <span class="num">17,015</span> to go. <b class="num">1,520</b> of the named functions are compiler-generated startup, shutdown and factory code; without them, <b class="num">51.9%</b> are named. A further 4,779 functions belong to third-party and platform libraries and are not being named.</p>
+  <ul class="systems">
+<li><div class="row"><span>Entities and mobs</span><span class="num"><b>94%</b> · 3,110 of 3,297</span></div><div class="track" style="width:20.1%" role="img" aria-label="Entities and mobs: 3,110 of 3,297 functions named"><div class="fill" style="width:94.3%"></div></div></li>
+<li><div class="row"><span>Blocks</span><span class="num"><b>96%</b> · 2,718 of 2,839</span></div><div class="track" style="width:17.3%" role="img" aria-label="Blocks: 2,718 of 2,839 functions named"><div class="fill" style="width:95.7%"></div></div></li>
+<li><div class="row"><span>Items</span><span class="num"><b>92%</b> · 448 of 485</span></div><div class="track" style="width:4.0%" role="img" aria-label="Items: 448 of 485 functions named"><div class="fill" style="width:92.4%"></div></div></li>
+<li><div class="row"><span>Block entities</span><span class="num"><b>73%</b> · 392 of 536</span></div><div class="track" style="width:4.0%" role="img" aria-label="Block entities: 392 of 536 functions named"><div class="fill" style="width:73.1%"></div></div></li>
+<li><div class="row"><span>Other classes</span><span class="num"><b>85%</b> · 12,779 of 14,988</span></div><div class="track" style="width:91.5%" role="img" aria-label="Other classes: 12,779 of 14,988 functions named"><div class="fill" style="width:85.3%"></div></div></li>
+<li><div class="row"><span>Not yet tied to a class</span><span class="num"><b>13%</b> · 2,069 of 16,386</span></div><div class="track" style="width:100.0%" role="img" aria-label="Not yet tied to a class: 2,069 of 16,386 functions named"><div class="fill" style="width:12.6%"></div></div></li>
+  </ul>
+  <p class="note">Bar length is the number of functions; the filled part is named. A name can come from hand analysis, from matching Java Edition, or from a language model reading the code, and not every one is verified.</p>
+  <div class="scroll"><table><thead><tr><th>Date</th><th>Names</th><th>Change</th></tr></thead><tbody>
+<tr><td>2026-12-15</td><td class="num">6,023</td><td>Harness: result-first methods, per-argument objects, boundary values in fixtures; symbols for horse setStanding, synched dirty flags; rewrite statistics</td></tr>
+<tr><td>2026-12-15</td><td class="num">6,024</td><td>Generators for loot tables, ambiguous slots, registerAttributes and eye heights; attribute labels; emit helper</td></tr>
+<tr><td>2026-12-15</td><td class="num">6,025</td><td>Illager flags, skeleton goals, default main-hand items; asm.py finds decompiled names</td></tr>
+<tr><td>2026-12-15</td><td class="num">6,025</td><td>Harness: zero pages for unmapped memory, checked indirect calls; minecart type labels; Cow and Sheep speed constants</td></tr>
+<tr><td>2026-12-15</td><td class="num">6,029</td><td>Name the shared_ptr helpers (lock, copy), ItemInstance getItem/isEmpty</td></tr>
+<tr><td>2026-12-16</td><td class="num">6,037</td><td>Binder and harness support methods of a second base class; null this stays null in rewritten code; projectile helpers named</td></tr>
+<tr><td>2026-12-16</td><td class="num">6,059</td><td>Fireball and ender pearl helpers named; floating-point arguments beyond the eighth</td></tr>
+<tr><td>2026-12-16</td><td class="num">6,063</td><td>Item stack, inventory and player drop helpers named</td></tr>
+<tr><td>2026-12-16</td><td class="num">6,081</td><td>Binder: rewritten static functions; harness: skip real comparisons the game can&#x27;t repeat; pig, sheep and mooshroom helpers named</td></tr>
+<tr><td>2026-12-22</td><td class="num">6,147</td><td>Harness: calling the wrong method of a mocked object is noticed; more kinds of test data; names for the block state accessors</td></tr>
+<tr><td>2026-12-22</td><td class="num">6,199</td><td>Rewrite tools: a translator that writes whole classes as C++ from the game&#x27;s machine code, used for all block classes</td></tr>
+<tr><td>2026-12-23</td><td class="num">6,245</td><td>Rewrite tools: write_family.py writes whole systems (block entities to rules); arguments that calls leave out are found; results used as numbers or of 64 bits; names for the data streams</td></tr>
+  </tbody></table></div>
+  </details>
+</section>
+
+<section>
+  <h2>What runs today</h2>
+  <p>A native PC build plays: menus, creating, saving and loading worlds, mini game lobbies, controller and sound, with graphics redrawn on Vulkan. New features can be written as mods against typed game objects. Running mods on a real console is not done yet.</p>
+</section>
+
+<section>
+  <h2>Recent changes</h2>
+  <ul class="log">
+<li><time>2026-12-26</time><span>Harness: the copies of the process that run the tests can&#x27;t reach the graphics card; drawing code run on made-up objects had broken the game&#x27;s own drawing</span></li>
+<li><time>2026-12-25</time><span>Site: test results show how often each method was run, and a retest of the changed classes replaces what an older test says about them</span></li>
+<li><time>2026-12-25</time><span>Rewrite tools: a function that gives its own number on one way and the caller&#x27;s on another takes that number as an argument</span></li>
+<li><time>2026-12-25</time><span>Rewrite tools: half of a stored pair is read as a half, even when it only shows later that a variable holds the pair</span></li>
+<li><time>2026-12-25</time><span>Rewrite tools: a byte of the frame that the function set itself is read back and not taken for an empty allocator; constants are shifted with 64 bits</span></li>
+<li><time>2026-12-25</time><span>Rewrite tools: arguments that are only handed on keep their 64 bits, a rounded product is not merged with a sum, and a loop that starts before an object a constructor gave back finds it</span></li>
+<li><time>2026-12-25</time><span>Rewrite tools: 64-bit comparisons keep all their bits, and 32-bit ones look at the low half only</span></li>
+<li><time>2026-12-25</time><span>Bind: single methods of one class can be switched on by address, and their calls printed (MCX_BIND_SWITCH), to find the method behind a fault; harness: numbers that are not a number compare equal</span></li>
+  </ul>
+</section>
+
+<footer class="note">Updated 2026-12-26. Unofficial project, not affiliated with Mojang or Microsoft. No game code or assets are published.</footer>
+</main>
+<script>
+(function () {
+  var data = [["2026-12-15 16:24", 601, "getBreedOffspring for Cow, Pig, Chicken; AbstractHorse and Horse tick"], ["2026-12-15 17:32", 719, "Eye heights, DelayedRelease, GhostPlayer, Giant"], ["2026-12-15 22:41", 791, "MinecartSpawner, minecart types, speed constants"], ["2026-12-16 00:40", 796, "Snowball, ThrownEgg, ThrownExpBottle complete"], ["2026-12-16 01:05", 804, "Fireballs and ThrownEnderpearl complete"], ["2026-12-16 01:26", 806, "Cow complete: milking and tooltip; shared mob interaction helpers"], ["2026-12-16 03:30", 843, "Pig, Chicken, Sheep and MushroomCow complete"], ["2026-12-16 12:00", 933, "18 more classes complete: small entities, fish, water animals, painting, primed TNT"], ["2026-12-16 12:37", 947, "WitherSkull, CaveSpider and Husk complete"], ["2026-12-16 12:48", 962, "PigZombie and EvocationFangs complete"], ["2026-12-16 12:58", 967, "Mule complete"], ["2026-12-16 13:09", 984, "Donkey, Pufferfish, EnderCrystal complete"], ["2026-12-16 13:22", 1008, "ThrownPotion, MagmaCube, ZombieHorse complete"], ["2026-12-16 13:43", 1030, "LeashFenceKnotEntity, Blaze, Squid complete"], ["2026-12-16 13:55", 1050, "WitherSkeleton, Bat, Phantom complete"], ["2026-12-16 14:18", 1071, "Endermite, LlamaSpit, FishingHook complete"], ["2026-12-16 15:15", 1093, "Monster, Vex, EvocationIllager complete"], ["2026-12-16 15:29", 1123, "MinecartFurnace, PathfinderMob, VindicationIllager complete"], ["2026-12-16 15:41", 1142, "Ghast, Fireball complete"], ["2026-12-16 18:18", 1160, "PolarBear, Creeper complete"], ["2026-12-16 19:08", 1181, "ExperienceOrb, Spider complete"], ["2026-12-16 19:52", 1210, "AgableMob, MinecartTNT complete"], ["2026-12-16 20:22", 1223, "SnowMan complete"], ["2026-12-16 20:46", 1248, "AbstractChestedHorse, SkeletonHorse complete"], ["2026-12-16 21:49", 1261, "EyeOfEnderSignal, IllusionIllager complete"], ["2026-12-16 22:15", 1279, "ThrownTrident, TippableArrow complete"], ["2026-12-16 23:33", 1302, "ThrownTrident, TippableArrow complete"], ["2026-12-16 23:56", 1329, "Drowned, EnderMan complete"], ["2026-12-17 00:11", 1358, "VillagerGolem, AreaEffectCloud complete"], ["2026-12-17 01:14", 1385, "HangingEntity, FallingBlockEntity complete"], ["2026-12-17 01:27", 1395, "Witch complete"], ["2026-12-17 03:56", 1409, "ShulkerBullet, ThrowableProjectile complete"], ["2026-12-17 04:09", 1432, "TamableAnimal complete"], ["2026-12-17 04:33", 1452, "Turtle complete"], ["2026-12-17 04:49", 1467, "AbstractSkeleton complete"], ["2026-12-17 05:14", 1484, "Dolphin complete"], ["2026-12-17 06:18", 1502, "Guardian complete"], ["2026-12-17 06:43", 1523, "Animal complete"], ["2026-12-17 06:57", 1540, "ItemFrame complete"], ["2026-12-17 07:10", 1562, "Parrot complete"], ["2026-12-17 07:37", 1584, "Ocelot complete"], ["2026-12-17 08:10", 1603, "ItemEntity complete"], ["2026-12-17 08:25", 1625, "Horse complete"], ["2026-12-17 09:04", 1655, "Slime complete"], ["2026-12-17 09:19", 1679, "Rabbit complete"], ["2026-12-17 10:08", 1693, "AbstractRotatedItemProjectile complete"], ["2026-12-17 11:34", 1719, "Shulker complete"], ["2026-12-17 12:27", 1741, "MultiplayerLocalPlayer complete"], ["2026-12-17 12:46", 1778, "MinecartHopper complete"], ["2026-12-17 13:02", 1807, "Llama complete"], ["2026-12-17 16:43", 1840, "Boat complete"], ["2026-12-17 17:17", 1866, "Wolf complete"], ["2026-12-17 19:14", 1901, "Zombie complete"], ["2026-12-17 22:20", 1949, "ArmorStand complete"], ["2026-12-18 02:55", 1966, "EnderDragon: complete"], ["2026-12-18 04:49", 2003, "Minecart: complete"], ["2026-12-18 07:21", 2044, "AbstractHorse: complete"], ["2026-12-18 08:01", 2068, "AbstractHorse: complete"], ["2026-12-18 09:30", 2084, "Villager: complete"], ["2026-12-18 10:16", 2125, "WitherBoss: complete"], ["2026-12-18 11:26", 2193, "Mob: complete"], ["2026-12-18 13:26", 2264, "LocalPlayer: complete"], ["2026-12-18 14:55", 2335, "ServerPlayer: hurt"], ["2026-12-18 16:39", 2472, "Player: attack; class complete"], ["2026-12-18 21:29", 2615, "LivingEntity: travel"], ["2026-12-19 06:05", 2835, "Pass the source and item arguments into the rewritten Entity methods"], ["2026-12-19 14:38", 3018, "Arrow onHitEntity checked"], ["2026-12-20 19:20", 3200, "Goals batch 3"], ["2026-12-20 23:17", 3319, "Goals batch 13"], ["2026-12-21 00:22", 3325, "Goals batch 15"], ["2026-12-21 01:46", 3338, "Goals batch 17"], ["2026-12-21 02:20", 3352, "Goals batch 20"], ["2026-12-21 03:03", 3362, "Goals batch 23"], ["2026-12-21 04:32", 3379, "Goals batch 27"], ["2026-12-21 09:43", 3389, "Goals batch 31"], ["2026-12-21 10:40", 3396, "Goals batch 34"], ["2026-12-21 11:08", 3399, "Goals batch 36"], ["2026-12-21 11:26", 3404, "Goals batch 38"], ["2026-12-21 11:55", 3408, "Goals batch 40"], ["2026-12-21 12:37", 3411, "Goals batch 43"], ["2026-12-21 13:06", 3417, "Goals batch 46"], ["2026-12-21 13:33", 3423, "Goals batch 49"], ["2026-12-21 14:08", 3428, "Goals batch 52"], ["2026-12-21 14:37", 3431, "Goals batch 55"], ["2026-12-21 14:55", 3432, "Goals batch 56"], ["2026-12-21 15:23", 3436, "Goals batch 58"], ["2026-12-21 16:56", 3477, "Goals batches 61 and 62"], ["2026-12-21 18:00", 3518, "Goals batch 64"], ["2026-12-21 22:46", 3564, "Goals batches 66-70: the last goals, and fixes found by the stricter check"], ["2026-12-21 23:43", 3566, "Goals batches 71-72: constructors and destructors of the goals, node evaluators and navigations"], ["2026-12-22 00:21", 3577, "Goals batch 73: the methods and constructors the earlier count had missed"], ["2026-12-22 00:59", 3744, "Goals batches 74-77: the goals that belong to one kind of mob, and Rabbit::setRabbitType"], ["2026-12-22 02:46", 3748, "Goals batch 78: goal methods whose names were lost, shared vtable methods and target predicates"], ["2026-12-22 10:56", 4091, "Block states: every property, the state, its definition and the state predicates"], ["2026-12-22 13:49", 4218, "Block states: every block's definition, the combinations they are built from, state predicates, ids, synched data and game rule"], ["2026-12-22 16:34", 4275, "Block states: the lookups in chunks, regions, levels, saves and villages, and the typed getters and setters"], ["2026-12-22 22:34", 6903, "Block registration: glass and bedrock values; powered rail's stored byte"], ["2026-12-23 07:06", 15009, "Rules: every class, written from the game's code (not tested yet)"], ["2026-12-23 11:05", 15010, "Entities: sheep, eggs and snowballs hand the event's item on too"], ["2026-12-24 20:53", 15008, "Rules: every class, written from the game's code (not tested yet)"], ["2026-12-24 22:15", 15010, "Rules: every class, written from the game's code (not tested yet)"]], svg = document.getElementById('plot'), tip = document.getElementById('tip');
+  if (!data.length) return;
+  var NS = 'http://www.w3.org/2000/svg', points = [], marker;
+  function el(name, attrs, text) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (text !== undefined) e.textContent = text;
+    svg.appendChild(e);
+    return e;
+  }
+  function draw() {
+    svg.textContent = '';
+    var W = svg.clientWidth, H = 200, left = 44, right = 46, top = 14, bottom = 24;
+    var t = data.map(function (d) { return Date.parse(d[0]); });
+    var t0 = t[0], span = Math.max(1, t[t.length - 1] - t0);
+    var most = Math.max.apply(null, data.map(function (d) { return d[1]; }));
+    var step = most > 2000 ? 1000 : most > 800 ? 500 : 200, max = Math.ceil(most / step) * step;
+    function y(v) { return top + (H - top - bottom) * (1 - v / max); }
+    for (var v = 0; v <= max; v += step) {
+      el('line', { x1: left, x2: W - right, y1: y(v), y2: y(v), stroke: 'var(--line)' });
+      el('text', { x: left - 6, y: y(v) + 4, 'text-anchor': 'end', fill: 'var(--muted)', 'font-size': 11 }, v.toLocaleString('en-US'));
+    }
+    points = data.map(function (d, i) { return [left + (W - left - right) * (t[i] - t0) / span, y(d[1])]; });
+    var path = points.map(function (p, i) { return i ? 'H' + p[0] + 'V' + p[1] : 'M' + p[0] + ' ' + p[1]; }).join('');
+    el('path', { d: path, fill: 'none', stroke: 'var(--named)', 'stroke-width': 2 });
+    var last = points[points.length - 1];
+    el('circle', { cx: last[0], cy: last[1], r: 4, fill: 'var(--named)' });
+    el('text', { x: last[0] + 8, y: last[1] + 4, fill: 'var(--ink)', 'font-size': 12 }, data[data.length - 1][1].toLocaleString('en-US'));
+    el('text', { x: left, y: H - 6, fill: 'var(--muted)', 'font-size': 11 }, data[0][0].slice(0, 10));
+    el('text', { x: W - right, y: H - 6, 'text-anchor': 'end', fill: 'var(--muted)', 'font-size': 11 }, data[data.length - 1][0].slice(0, 10));
+    marker = el('circle', { r: 5, fill: 'none', stroke: 'var(--ink)', 'stroke-width': 2, visibility: 'hidden' });
+  }
+  var index = data.length - 1;
+  function show(i) {
+    index = Math.max(0, Math.min(data.length - 1, i));
+    var p = points[index];
+    marker.setAttribute('cx', p[0]); marker.setAttribute('cy', p[1]); marker.setAttribute('visibility', 'visible');
+    tip.textContent = data[index][0].slice(0, 10) + ': ' + data[index][1].toLocaleString('en-US') + ' functions rewritten. ' + data[index][2];
+    tip.style.display = 'block';
+    tip.style.left = Math.max(0, Math.min(p[0] - 120, svg.clientWidth - 240)) + 'px';
+    tip.style.top = (p[1] > 100 ? p[1] - 74 : p[1] + 14) + 'px';
+  }
+  function hide() { tip.style.display = 'none'; marker.setAttribute('visibility', 'hidden'); }
+  svg.addEventListener('pointermove', function (e) {
+    var x = e.clientX - svg.getBoundingClientRect().left, best = 0;
+    points.forEach(function (p, i) { if (Math.abs(p[0] - x) < Math.abs(points[best][0] - x)) best = i; });
+    show(best);
+  });
+  svg.addEventListener('pointerleave', hide);
+  svg.addEventListener('blur', hide);
+  svg.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowLeft') show(index - 1);
+    if (e.key === 'ArrowRight') show(index + 1);
+  });
+  draw();
+  window.addEventListener('resize', function () { draw(); tip.style.display = 'none'; });
+})();
+</script>
+</body>
+</html>
