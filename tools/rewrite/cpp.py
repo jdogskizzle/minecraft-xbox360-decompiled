@@ -71,9 +71,25 @@ def simplify(e):
     return e
 
 
+def still_called(e, calls):
+    """the statements left of an expression whose value nobody needs: the calls that were written into it and stand nowhere else (`calls`: how often each does)"""
+    if e is None: return []
+    if e[0] == 'call':
+        if not e[1].inline or calls[id(e[1])] > 1: return []
+        e[1].inline = False
+        Tidier.KEPT += 1
+        return [Eval(e[1])]
+    if e[0] in ('sel', 'and2', 'or2'):
+        ways = [still_called(x, calls) for x in (e[2:4] if e[0] == 'sel' else (e[2], None) if e[0] == 'and2' else (None, e[2]))]
+        if any(ways): return [If(e[1], *ways)] if ways[0] else [If(negate(e[1]), ways[1], [])]
+        return still_called(e[1], calls)
+    return [s for x in children(e) for s in still_called(x, calls)]
+
+
 class Tidier:
     """Makes the statements read like written code without changing what they do or in which order."""
     limit = 16
+    KEPT = 0
     def __init__(self, stable): self.stable = stable
 
     def run(self, statements):
@@ -133,8 +149,8 @@ class Tidier:
             if isinstance(s, Let) and self.uses[s.var] == 0:
                 # never read: the value is not needed
                 if self.sets[s.var] == 0 or not self.uses[s.var]:
-                    self.remove_sets(body, s.var); body.pop(i); self.changed = True; continue
-            if isinstance(s, Assign) and self.uses[s.var] == 0: body.pop(i); self.changed = True; continue
+                    self.remove_sets(body, s.var); body[i:i + 1] = still_called(s.value, self.calls); self.changed = True; self.recount(); continue
+            if isinstance(s, Assign) and self.uses[s.var] == 0: body[i:i + 1] = still_called(s.value, self.calls); self.changed = True; self.recount(); continue
             if isinstance(s, Assign) and s.value == ('var', s.var): body.pop(i); self.changed = True; continue
             if isinstance(s, If) and not s.then and not s.other:
                 if not any(x[0] == 'call' for x in deep(s.condition)): body.pop(i); self.changed = True; continue
@@ -189,7 +205,8 @@ class Tidier:
         for s in list(body):
             for b in bodies(s): self.remove_sets(b, var)
             if isinstance(s, Assign) and s.var is var:
-                body.remove(s)
+                at = next(i for i, t in enumerate(body) if t is s)
+                body[at:at + 1] = still_called(s.value, self.calls)
 
     def replace_all(self, statements, old, new):
         for s in statements:

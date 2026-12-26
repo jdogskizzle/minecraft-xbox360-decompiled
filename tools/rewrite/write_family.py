@@ -53,6 +53,7 @@ STATIC = {'AABB': 'newPermanent newTemp newTempFromBlockPos newTempFromBlockPosi
           'Items': 'getRegisteredItem init', 'Potions': 'getRegistered init', 'Potion': 'registerPotions', 'Enchantments': 'init', 'MobEffects': 'init', 'SoundEvents': 'init register',
           'IntCache': 'releaseAll', 'System': 'currentTimeMillis', 'NbtIo': 'readFromByteArray writeToByteArray', 'BiomeColors': 'getAverageSkyColor', 'IronBarsBlock': 'isExceptionForConnection',
           'VillagePieces': 'findAndCreatePieceFactory generateAndAddPiece generateAndAddRoadPiece', 'SpellcasterIllager::SpellType': 'byId', 'StringTable': 'getString',
+          'Direction': 'getRandomHorizontal',
           'Mth': 'wrapDegreesDouble clampInt clampDouble floorDiv wrapDegreesFmod absDifference'}
 # ... and those that have one here though Java's namesake has none
 WITH_OBJECT = {'BlockPos', 'RandomizableContainerBlockEntity', 'SynchedEntityData'}
@@ -414,6 +415,7 @@ class System(Family):
         hint = self.hint(a)
         if hint and self.machine.takes.get(a): return hint[0]
         if any(isinstance(u, tuple) and u[0] == 'stored' and u[1] == 0 and u[2] == 'table' for u in self.usage[a]['r3']): return False          # makes the object, or ends it
+        if (a, 4) in self.known.doublewords()[0] or any(re.match(r'std r4,\d+\(r1\)', l) for l in self.machine.lines[a]): return False          # r4 takes 64 bits, so it is no object
         way = self.passes_on(a)
         if way: return way[0] == 'r4'
         usage, returned = self.usage[a], self.returned[a]

@@ -16,11 +16,11 @@ sys.path.insert(0, os.path.join(HERE, '..', 'java'))
 import asm, doublewords, layout
 from block_methods import BONEMEAL, NEW_BLOCK_ENTITY, helpers, split, table
 from block_methods import method as signature
-from cpp import bodies, BYTES, KEYWORDS, WIDTH, Tidier, Writer, deep, every, expressions
+from cpp import bodies, BYTES, KEYWORDS, WIDTH, Tidier, Writer, change, deep, every, expressions
 from decomp import ROOT, WORK, functions
 from machine import IMPORTS, Machine
 from tidy_slots import load_table
-from translate import RELEASE, Assign, C, Call, Eval, If, Let, Return, Store, Translator, Types, Unsupported, add, boolean, is_c, signed, walk, wide
+from translate import RELEASE, Assign, C, Call, Eval, If, Let, Return, Store, Translator, Types, Unsupported, add, boolean, is_c, rebuild, signed, walk, wide
 import translate
 
 GAME = os.path.join(WORK, 'game')
@@ -881,9 +881,32 @@ class Family:
         code = translator.translate(address, {'void': None, 'double': 'f1'}.get(result, 'r3'), {this: ('add', ('arg', this), ('c', base))} if base else {}, wide_arguments)
         translate.WIDE_ARGUMENTS.clear(); translate.WIDE_ARGUMENTS.update(wide_arguments)          # for the writing, which asks as well
         widen(code, result == 'uint64_t', self.known.doublewords()[0], self.known.implementations)
+        lowest_byte(code)
         return registers, translator, code
 
 
+def lowest_byte(code):
+    """An answer of yes or no that is kept with all 64 bits of its register is still only the lowest byte where it is asked for."""
+    long = set()
+    def is_long(e): return e[0] == 'call' and e[1].boolean and wide(e) or e[0] == 'var' and e[1].truth and wide(e)
+    def asked(e):
+        if is_long(e): long.add(e[1]); return ('u8', e)
+        if e[0] in ('not1', 'and2', 'or2'): return (e[0], *map(asked, e[1:]))
+        return inside(e)
+    def inside(e):
+        if e[0] in ('not1', 'and2', 'or2'): return asked(e)
+        if e[0] == 'sel': return ('sel', asked(e[1]), inside(e[2]), inside(e[3]))
+        return rebuild(e, inside)
+    for s in list(every(code)):
+        if isinstance(s, If): s.condition = asked(s.condition)
+        else: change(s, inside)
+    for x in long:
+        if hasattr(x, 'truth'): x.truth = False
+        else: x.boolean = False
+    LONG_ANSWERS.extend(long)
+
+
+LONG_ANSWERS = []
 PLAIN_SUMS = ('add', 'sub', 'xor', 'or')
 LONG_SUMS = ('sum64', 'sub64', 'op64')
 

@@ -152,12 +152,16 @@ def negate(c):
     return ('not1', c)
 
 
+LONG_ANSWERS = []
+
+
 def compare(op, kind, a, b):
     if kind != 'f' and a[0] == 'c' and b[0] == 'c':
         x, y = (signed(a[1]), signed(b[1])) if kind == 's' else (a[1], b[1])
         return C(int({'==': x == y, '!=': x != y, '<': x < y, '>=': x >= y, '>': x > y, '<=': x <= y}[op]))
     if is_c(b, 0) and op in ('==', '!='):
         inner = a[1] if a[0] == 'u8' and a[1][0] == 'call' else a
+        if a[0] == 'u8' and inner[0] == 'call' and inner[1].wide: LONG_ANSWERS.append(inner[1]); return ('cmp', op, kind, a, b)          # all 64 bits are kept, but only the lowest byte is the answer
         if a[0] == 'u8' and inner[0] == 'call' and not inner[1].numeric: inner[1].boolean = True; return inner if op == '!=' else ('not1', inner)
         if boolean(a) and a[0] != 'c': return a if op == '!=' else negate(a)
     return ('cmp', op, kind, a, b)
@@ -763,13 +767,13 @@ class Translator:
             if e[0] == 'compared': return ('compared', e[1], fix(e[2]), fix(e[3]))
             if e[0] in ('s64', 'u64', 'fctiw', 'fctid', 'bits', 'seedtimes', 'seedplus'): return (e[0], fix(e[1]))
             if e[0] in ('subfc', 'sarcarry', 'carry'): return (e[0], *[fix(x) if isinstance(x, tuple) else x for x in e[1:]])
-            if only_stack and not any(x[0] == 'ld' and x[2][0] == 'sp' for x in walk(e)): return e
+            if only_stack and not any(x[0] == 'ld' and any(y[0] == 'sp' for y in walk(x[2])) for x in walk(e)): return e
             if e not in made:
                 made[e] = Var(e, self.floating(e), self.here(), 'load'); out.append(Let(made[e], e))
             return ('var', made[e])
         for r, e in list(state.regs.items()):
             if r in live or r[:2] == 'cr' or r == 'ca': state.regs[r] = fix(e)
-            elif self.loads(e) and (not only_stack or any(x[0] == 'ld' and x[2][0] == 'sp' for x in walk(e))): del state.regs[r]
+            elif self.loads(e) and (not only_stack or any(x[0] == 'ld' and any(y[0] == 'sp' for y in walk(x[2])) for x in walk(e))): del state.regs[r]
         for o, (size, e) in list(state.stack.items()): state.stack[o] = (size, fix(e))
 
     def private(self, offset):
