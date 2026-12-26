@@ -121,8 +121,8 @@ def test_values():
     tested, differing, unable = (sum(getattr(r, k) for r in now) for k in ('tested', 'different', 'unable'))
     return {
         'DIFFERENT': f'{differing:,}', 'TESTED': f'{tested:,}', 'UNABLE': f'{unable:,}', 'SAMESHARE': f'{(tested - differing - unable) / tested:.1%}' if tested else '0%',
-        'TESTROWS': '\n'.join(f'<tr><td>{html.escape(r.system)}</td><td class="num"><b>{r.different:,}</b></td><td class="num">{r.unable:,}</td><td class="num">{r.tested:,}</td><td class="num">{r.when[:10]}</td></tr>' for r in now),
-        'TESTHISTORY': '\n'.join(f'<tr><td class="num">{t.when[:10]}</td><td class="num">{html.escape(t.version)}</td><td class="num"><b>{t.different:,}</b></td><td class="num">{t.unable:,}</td><td class="num">{t.tested:,}</td></tr>' for t in whole),
+        'TESTROWS': '\n'.join(f'<tr><td>{html.escape(r.system)}</td><td class="num"><b>{r.different:,}</b></td><td class="num">{r.unable:,}</td><td class="num">{r.tested:,}</td><td class="num">{r.runs}</td><td class="num">{r.when[:10]}</td></tr>' for r in now),
+        'TESTHISTORY': '\n'.join(f'<tr><td class="num">{t.when[:10]}</td><td class="num">{html.escape(t.version)}</td><td class="num"><b>{t.different:,}</b></td><td class="num">{t.unable:,}</td><td class="num">{t.tested:,}</td><td class="num">{t.runs}</td></tr>' for t in whole),
     }
 
 
@@ -244,13 +244,13 @@ summary:focus-visible, svg:focus-visible { outline: 2px solid var(--named); }
 <section id="differing">
   <h2>Methods that still differ</h2>
   <p><b class="num">{{DIFFERENT}}</b> of <span class="num">{{TESTED}}</span> tested methods behave differently from the game's original code. {{SAMESHARE}} behave the same, and <span class="num">{{UNABLE}}</span> cannot be run on their own.</p>
-  <div class="scroll"><table><thead><tr><th>System</th><th>Differ</th><th>Cannot be tested</th><th>Tested</th><th>Last test</th></tr></thead><tbody>
+  <div class="scroll"><table><thead><tr><th>System</th><th>Differ</th><th>Cannot be tested</th><th>Tested</th><th>Runs per method</th><th>Last test</th></tr></thead><tbody>
 {{TESTROWS}}
   </tbody></table></div>
-  <details><summary>Earlier full tests</summary><div class="scroll"><table><thead><tr><th>Date</th><th>Version</th><th>Differ</th><th>Cannot be tested</th><th>Tested</th></tr></thead><tbody>
+  <details><summary>Earlier full tests</summary><div class="scroll"><table><thead><tr><th>Date</th><th>Version</th><th>Differ</th><th>Cannot be tested</th><th>Tested</th><th>Runs per method</th></tr></thead><tbody>
 {{TESTHISTORY}}
   </tbody></table></div></details>
-  <p class="note">A test program runs each method and the game's original with the same inputs, then compares the results and every byte written. Matching is not proof: playing the game has turned up faults that this test missed. Some differences come from the test itself. Entities, AI goals and block states were tested separately and are not in this count.</p>
+  <p class="note">A test program runs each method and the game's original with the same inputs, then compares the results and every byte written. The more often a method is run with different inputs, the more faults show: tests with 40 runs found faults that those with 4 had missed, so the count can rise although the code got better. Matching is not proof: playing the game has turned up faults that this test missed. Some differences come from the test itself. Entities, AI goals and block states were tested separately and are not in this count.</p>
 </section>
 
 <section>
