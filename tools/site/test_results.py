@@ -32,11 +32,13 @@ def newest(rows):
 
 
 def totals(rows):
-    """one for each version of which every system was tested"""
-    versions, everything = {}, set(newest(rows))
-    for r in rows: versions.setdefault(r.version, {})[r.system] = r
+    """one for each version of which every system was tested that there were tests of by then"""
+    versions, everything, by_then = {}, set(), {}
+    for r in rows:
+        versions.setdefault(r.version, {})[r.system] = r
+        everything.add(r.system); by_then[r.version] = set(everything)
     return [Total(max(r.when for r in v.values()), version, len(v), *(sum(getattr(r, k) for r in v.values()) for k in ('tested', 'same', 'different', 'unable')), min(r.runs for r in v.values()))
-            for version, v in versions.items() if set(v) == everything]
+            for version, v in versions.items() if set(v) == by_then[version]]
 
 
 def read(files, counted):
