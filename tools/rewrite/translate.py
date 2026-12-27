@@ -332,6 +332,7 @@ class Translator:
         if self.wanted: self.live = {l: set(s) | self.wanted - {'r3', 'f1'} for l, s in self.live.items()}
         self.escaped = sorted({self.offset(i) for b in f.blocks.values() for i in b.code if i.op == 'addi' and i.args[1] == 'r1' and i.args[0] != 'r1' and int(i.args[2]) >= 0})
         self.escaped = separate_objects(self.escaped, self.machine, address)
+        self.reached, self.indexed = set(), set()
         self.steps = {o: o + step for o, step in stepped_into(self.machine.lines.get(address, ())).items()}          # where a loop starts, one element before an object: the object
         self.takes, self.smallness = self.machine.takes[address], {}
         self.predecessors = collections.Counter(n for b in f.blocks.values() for n in b.next)
@@ -651,9 +652,10 @@ class Translator:
             for kind, key in candidates:
                 now = start.regs[key] if kind == 'r' else start.stack[key][1]
                 var = Var(floating=self.floating(now), loop=loop, why='loop')
-                loop['vars'][kind, key] = var; lets.append(Let(var, now))
+                loop['vars'][kind, key] = var; var.first = now; lets.append(Let(var, now))
                 if kind == 'r': start.regs[key] = ('var', var)
                 else: start.stack[key] = (start.stack[key][0], ('var', var))
+            loop['kept'] = dict(start.stack)
             self.loops.append(loop); unread = dict(self.unread)
             try: code, end = self.run(head, None, start)
             finally: self.loops.pop()
@@ -720,6 +722,9 @@ class Translator:
             now = state.regs.get(key) if kind == 'r' else state.stack.get(key, (0, None))[1]
             if now is None: loop['lost'].add((kind, key)); continue          # nothing reads it: the way round goes without it
             if now != ('var', var): loop['changed'].add((kind, key)); moves.append((var, now))
+        # what a turn forgets of the frame (a call or a computed address may have changed it) isn't known when the next one begins
+        for o, was in loop['kept'].items():
+            if ('s', o) not in loop['vars'] and self.escaped and self.escaped[0] <= o < self.f.frame and state.stack.get(o) != was: loop['lost'].add(('s', o))
         # all of them change at once: a value that needs another variable's old one has to go first
         while moves:
             for i, (var, value) in enumerate(moves):
@@ -809,7 +814,7 @@ class Translator:
             if size in ('u8', 'u16') and o not in state.stack:
                 part = self.part(state, o, BYTES[size])
                 if part: return part
-            if size == 'u8' and o < self.f.frame and o not in state.stack and not self.pointed_at(o) and not self.set_somewhere(o): return C(0)          # never set: the empty allocator the library hands around
+            if size == 'u8' and o < self.f.frame and o not in state.stack and not self.pointed_at(o) and not self.set_somewhere(o) and not self.set_through_pointer(o): return C(0)          # never set: the empty allocator the library hands around
             if size == 'u32' and o in state.stack and state.stack[o][0] == 'u64':          # the upper half of two words copied together
                 x = state.stack[o][1]
                 return ('ld', 'u32', x[2]) if x[0] == 'ld' and x[1] == 'u64' else ('shr64', x, C(32))
@@ -863,6 +868,10 @@ class Translator:
                 if m and int(m[1]) <= o < int(m[1]) + STORED[i.op]: return True
         return False
 
+    def set_through_pointer(self, o):
+        """was it stored to by an address that a register held, alone or with an index into the object it lies in?"""
+        return o in self.reached or any(b <= o and not any(b < e <= o for e in self.escaped) for b in self.indexed)
+
     def pointed_at(self, o):
         return any(i.op == 'addi' and i.args[1:] == ['r1', str(o)] and i.args[0] != 'r1' for b in self.f.blocks.values() for i in b.code)
 
@@ -895,7 +904,7 @@ class Translator:
 
     def store(self, state, size, address, value, out, live):
         if address[0] == 'sp':
-            o = address[1]; self.outgoing.add(o)
+            o = address[1]; self.outgoing.add(o); self.reached.add(o)
             width = {'u8': 1, 'u16': 2, 'u32': 4, 'f32': 4}.get(size, 8)
             for k in [k for k, (s, _) in state.stack.items() if k < o + width and o < k + {'u8': 1, 'u16': 2, 'u32': 4, 'f32': 4}.get(s, 8)]: del state.stack[k]
             if value[0] == 'arg' and re.fullmatch(r'[rf](1[4-9]|2\d|3[01])', value[1]) and size in ('u64', 'f64'): state.stack[o] = (size, value); return
@@ -906,7 +915,19 @@ class Translator:
             if self.simple(value): state.stack[o] = (size, value)
             out.append(Store(size, address, value)); return
         self.settle(state, out, set(live) | set(self.unread))         # what no code reads may be for a virtual call
+        self.indexed |= {x[1] for x in walk(self.origin(address)) if x[0] == 'sp'}
+        if self.into_frame(address):          # somewhere in an object of the frame: what is known of its places may no longer hold
+            for o in [o for o, (_, e) in state.stack.items() if self.escaped and self.escaped[0] <= o < self.f.frame and e[0] not in ('s64', 'u64', 'fctiw', 'fctid')]: del state.stack[o]
         out.append(Store(size, address, value))
+
+    def into_frame(self, e, seen=()):
+        """is an address made from one of the function's own frame?"""
+        for x in walk(e):
+            if x[0] == 'sp': return True
+            if x[0] == 'var' and x[1] not in seen:
+                values = [v for v in (x[1].init, getattr(x[1], 'first', None), *(arm.value for arm in getattr(x[1], 'arms', ()))) if v is not None]
+                if any(self.into_frame(v, (*seen, x[1])) for v in values): return True
+        return False
 
     def simple(self, e): return all(x[0] != 'ld' or self.stable(x) for x in walk(e))
 

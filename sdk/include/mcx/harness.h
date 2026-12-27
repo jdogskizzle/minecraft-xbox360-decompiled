@@ -6,6 +6,7 @@
 // Run it with MCX_HARNESS=<runs per method>; see runtime/harness.cpp for the environment variables.
 #pragma once
 #include <mcx/sdk.h>
+#include <bit>
 #include <cstring>
 #include <functional>
 #include <vector>
@@ -122,6 +123,11 @@ template <class T> T generate(Rng& rng, const Sandbox& sandbox, int copy, int in
     if constexpr (requires { std::remove_pointer_t<T>::testBytes; }) return fromAddress<std::remove_pointer_t<T>>(bigArgument(rng, copy, index, std::remove_pointer_t<T>::testBytes));
     else if constexpr (std::is_pointer_v<T>) return fromAddress<std::remove_pointer_t<T>>(argumentObject(sandbox, copy, index));
     else if constexpr (std::is_same_v<T, bool>) return rng.next() & 1;
+    else if constexpr (std::is_class_v<T>) {          // a structure given by value: numbers of the game's in every word
+        uint32_t words[sizeof(T) / sizeof(uint32_t)];
+        for (uint32_t& word : words) word = __builtin_bswap32(std::bit_cast<uint32_t>(rng.real(-10, 10)));
+        return std::bit_cast<T>(words);
+    }
     else if constexpr (std::is_floating_point_v<T>) {
         static const float common[] = {0, 1, -1, 0.5f, 2, 3, 10, 100};
         switch (rng.next() % 3) {
@@ -139,6 +145,9 @@ template <class T> T generate(Rng& rng, const Sandbox& sandbox, int copy, int in
         }
     }
 }
+
+// What a test can make up: numbers, pointers, and structures of plain words that are given by value.
+template <class T> constexpr bool canBeMade = std::is_arithmetic_v<T> || std::is_pointer_v<T> || (std::is_class_v<T> && std::is_trivially_copyable_v<T> && sizeof(T) % sizeof(uint32_t) == 0);
 
 constexpr uint32_t JUNK = 0x5A17C3E9;      // for the upper halves of registers that hold a word
 
@@ -316,20 +325,27 @@ void addStatic(const char* name, Function<Address, R(A)> game, R (*rewrite)(A)) 
 // Registers a rewritten method. Parameters can be numbers or pointers (an artificial object).
 template <uint32_t Address, class R, class C, class... A>
 void addMethod(const char* name, uint32_t vtable, int slot, Function<Address, R(C*, A...)> game, R (C::*rewrite)(A...), int base = 0) {
-    if constexpr (!((std::is_arithmetic_v<A> || std::is_pointer_v<A>) && ...)) addUntested(name);
+    if constexpr (!(canBeMade<A> && ...)) addUntested(name);
     else addCase<Address, R, C, A...>(name, vtable, slot, 0, (std::is_pointer_v<A> || ...),
         // a method of a second base class gets a pointer to that base, `base` bytes into the object
         [=](Sandbox&, C* object, A... x) { return game.original(reinterpret_cast<C*>(reinterpret_cast<uint8_t*>(object) + base), x...); },
         [=](Sandbox&, C* object, A... x) { return (object->*rewrite)(x...); });
 }
 
+// The place for a result, as the method declares it: a pointer or the address as a number.
+template <class P> P resultPlace(const Sandbox& sandbox, int copy) {
+    const uint32_t address = argumentObject(sandbox, copy, 0);
+    if constexpr (std::is_pointer_v<P>) return fromAddress<std::remove_pointer_t<P>>(address);
+    else return address;
+}
+
 // The same for a method that returns a structure through a pointer the game passes before the object.
 template <uint32_t Address, class R, class P0, class C, class... A> requires (!std::is_same_v<P0, C*>)
 void addMethod(const char* name, uint32_t vtable, int slot, Function<Address, R(P0, C*, A...)> game, R (C::*rewrite)(P0, A...), int base = 0) {
-    if constexpr (!std::is_pointer_v<P0> || !((std::is_arithmetic_v<A> || std::is_pointer_v<A>) && ...)) addUntested(name);
+    if constexpr (!(std::is_pointer_v<P0> || std::is_same_v<P0, uint32_t>) || !(canBeMade<A> && ...)) addUntested(name);
     else addCase<Address, R, C, A...>(name, vtable, slot, 1, true,
-        [=](Sandbox& s, C* object, A... x) { return game.original(fromAddress<std::remove_pointer_t<P0>>(argumentObject(s, 0, 0)), reinterpret_cast<C*>(reinterpret_cast<uint8_t*>(object) + base), x...); },
-        [=](Sandbox& s, C* object, A... x) { return (object->*rewrite)(fromAddress<std::remove_pointer_t<P0>>(argumentObject(s, 1, 0)), x...); });
+        [=](Sandbox& s, C* object, A... x) { return game.original(resultPlace<P0>(s, 0), reinterpret_cast<C*>(reinterpret_cast<uint8_t*>(object) + base), x...); },
+        [=](Sandbox& s, C* object, A... x) { return (object->*rewrite)(resultPlace<P0>(s, 1), x...); });
 }
 
 } // namespace mcx::harness

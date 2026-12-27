@@ -408,6 +408,13 @@ class System(Family):
     @staticmethod
     def pointed(usage): return 'object' in usage or any(isinstance(u, tuple) and u[0] in ('loaded', 'stored') for u in usage)
 
+    def keeps_whole(self, a, register):
+        """does the function put all 64 bits of an argument into its frame, before anything else is in that register?"""
+        for line in self.machine.lines[a]:
+            if re.match(rf'std {register},\d+\(r1\)', line): return True
+            if re.match(rf'(?!st|cmp|b)\S+ {register},', line) or line.startswith('bctrl') or re.match('bl 0x(?!82b8e6)', line): return False
+        return False
+
     def result_first(self, a):
         """is r3 the place for a structure the method returns, and the object in r4?"""
         cls, slot, offset, name = self.where[a]
@@ -415,7 +422,7 @@ class System(Family):
         hint = self.hint(a)
         if hint and self.machine.takes.get(a): return hint[0]
         if any(isinstance(u, tuple) and u[0] == 'stored' and u[1] == 0 and u[2] == 'table' for u in self.usage[a]['r3']): return False          # makes the object, or ends it
-        if (a, 4) in self.known.doublewords()[0] or any(re.match(r'std r4,\d+\(r1\)', l) for l in self.machine.lines[a]): return False          # r4 takes 64 bits, so it is no object
+        if (a, 4) in self.known.doublewords()[0] or self.keeps_whole(a, 'r4'): return False          # r4 takes 64 bits, so it is no object
         way = self.passes_on(a)
         if way: return way[0] == 'r4'
         usage, returned = self.usage[a], self.returned[a]
