@@ -87,10 +87,12 @@ class Extents:
     def uses(lines, held):
         """every use of the addresses held in registers: (register, end or offset, line, called function or None, constants in registers)"""
         held, constants = dict(held), {}
+        turns, count = counted_loops(lines), None           # the loops that count down, and how often the next one runs
         arriving, straight_on = {}, True                    # what is in the registers where a branch leads to; whether the line before leads here
-        for line in lines:
+        for at, line in enumerate(lines):
             op, _, rest = line.partition(' ')
             args = rest.split(',')
+            if op == 'mtctr': count = constants.get(int(rest[1:]))
             if op == 'L':
                 if not straight_on: held, constants = (dict(x) for x in arriving.get(int(rest, 16), ({}, {})))
                 straight_on = True
@@ -103,7 +105,9 @@ class Extents:
                 base = int(place[2][1:])
                 if base in held:
                     offset = held[base] + int(place[1])
-                    yield base, offset + SIZES[memory[1]], line, None, constants
+                    step = turns.get(at, {}).get(place[2], 0)
+                    for turn in range(count if step and count and 0 < step * count <= LARGEST else 1):
+                        yield base, offset + turn * step + SIZES[memory[1]], line, None, constants
                     if memory[2] and base != STACK: held.pop(base)
             if op == 'bl' and save_helper(int(args[-1], 16)): continue          # puts registers aside and changes none
             if op == 'bl' or op == 'b' and args[-1].startswith('0x'):
@@ -125,6 +129,24 @@ class Extents:
             held.pop(target, None); constants.pop(target, None)
             if address is not None: held[target] = address
             if constant is not None: constants[target] = constant
+
+
+def counted_loops(lines):
+    """for each line inside a loop that counts down: how far each register that walks through an object goes with every turn"""
+    starts, found = {}, {}
+    for at, line in enumerate(lines):
+        op, _, rest = line.partition(' ')
+        if op == 'L': starts[int(rest, 16)] = at
+        if op != 'bdnz' or int(rest.split(',')[-1], 16) not in starts: continue
+        first, steps = starts[int(rest.split(',')[-1], 16)], {}
+        for inside in lines[first:at]:
+            m = re.fullmatch(r'addi (r\d+),\1,(\d+)', inside)
+            walks = MEMORY.match(inside.partition(' ')[0])
+            place = PLACE.search(inside)
+            if m: steps[m[1]] = steps.get(m[1], 0) + int(m[2])
+            elif walks and walks[2] and place: steps[place[2]] = steps.get(place[2], 0) + int(place[1])
+        for line_at in range(first, at): found[line_at] = steps
+    return found
 
 
 def walked_back(lines):

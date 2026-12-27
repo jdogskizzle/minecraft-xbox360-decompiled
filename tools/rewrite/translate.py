@@ -218,8 +218,13 @@ def text_at(address):
     return text
 
 
-def format_count(address):
-    """how many values a format string asks for"""
+SCANNING = {0x82B923D0, 0x82B92370}          # swscanf_s, sscanf_s: they read values out of a text
+
+
+def format_count(address, function=None):
+    """how many values a format string asks for; the scanning functions also want the size of every place for a text, and nothing for a value that is skipped (`*`)"""
+    if function in SCANNING:
+        return sum(2 if m[2] in 'sScC[' else 1 for m in re.finditer(r'%(\*?)[0-9]*(?:hh|h|ll|l|L|w|I64|I32|I|z)?([a-zA-Z%[])', text_at(address)) if m[2] != '%' and not m[1])
     return sum(1 + m[1].count('*') for m in re.finditer(r'%([-+ #0-9.*]*)(?:hh|h|ll|l|L|w|I64|I32|I|z)?([a-zA-Z%])', text_at(address)) if m[2] != '%')
 
 
@@ -1505,7 +1510,7 @@ class Translator:
         takes = self.machine.takes[target]
         open_from = self.machine.variadic(target)
         if open_from:
-            self.finish_call(Call('direct', target, self.open_arguments(takes, open_from, state)), state, out, live, tail); return
+            self.finish_call(Call('direct', target, self.open_arguments(takes, open_from, state, target)), state, out, live, tail); return
         base = state.regs['r1'][1]
         if target == MEMORY_COPY and state.regs.get('r3') == ('sp', base + 0x50) and state.regs.get('r5') == C(POSE_SIZE) and self.poses():
             source = state.regs['r4']; self.pose = C(0) if source == ('sp', self.f.frame + 0x50) and self.f.address in self.poses() else source         # 0: the one this function was given
@@ -1531,12 +1536,12 @@ class Translator:
         for r in ('r3', 'r4', 'r5'): state.regs.pop(r, None)
         return True
 
-    def open_arguments(self, takes, first, state):
+    def open_arguments(self, takes, first, state, target):
         """the arguments of a function that takes any number of them, as many as its format says"""
         args = self.arguments({r for r in takes if r[0] == 'f' or int(r[1:]) < first}, state)
         while len(args) < first - 3: args.append(state.regs.get(f'r{3 + len(args)}', C(0)))
         text = self.origin(state.regs.get(f'r{first - 1}', C(0)))
-        count = format_count(text[1]) if text[0] == 'c' and 0x82000000 <= text[1] < 0x82D00000 else None
+        count = format_count(text[1], target) if text[0] == 'c' and 0x82000000 <= text[1] < 0x82D00000 else None
         letters = self.origin(state.regs.get(f'r{first}', C(0)))
         if count is None and letters[0] == 'c' and 0x82000000 <= letters[1] < 0x82D00000 and re.fullmatch(r'[a-z]{4,}', text_at(letters[1])):          # a recipe: a letter for each value that follows
             count = 1 + len(text_at(letters[1]))
@@ -1608,10 +1613,23 @@ class Translator:
         count = self.stack_count(target)
         if self.handed_end is not None and self.points_at_arguments(target): count = max(count, 8 + (self.handed_end - state.regs['r1'][1] - 0x50) // 8)
         self.handed_end = None
+        if self.on_boundary(target):                      # the rest of the structure, as far as it was written for this call
+            end = 9
+            while state.regs['r1'][1] + 0x50 + 8 * (end - 8) in state.stack: end += 1
+            if end > 9: count = max(count, end)
         places = self.places_on_stack[target] if self.stack_count(target) else ()
         values = {i: self.stacked(i, state, target) for i in places}
         if any(v is None for v in values.values()) or not any(r[0] == 'f' for r in takes): return self.on_stack(self.arguments(takes, state), count, state, target)
         return self.arguments(takes, state, stack=values)
+
+    def on_boundary(self, target):
+        """is a function given a structure that lies on a boundary of 16 bytes and goes on behind the registers? It keeps the registers 8 bytes further than their own places, so the first place on the stack stays unused"""
+        if target in IMPORTS or not self.machine.lines.get(target): return False
+        if target not in self.boundaries:
+            f = self.machine.function(target)
+            self.boundaries[target] = f.frame > 0 and any(i.op == 'std' and i.args[0] == 'r10' and i.args[-1].endswith('(r1)') and i.memory(i.args[-1])[0] - f.frame == 0x50 for b in f.blocks.values() for i in b.code)
+        return self.boundaries[target]
+    boundaries = {}
 
     def stacked(self, i, state, target):
         """what stands at the place of argument i, or None"""
@@ -1644,6 +1662,7 @@ class Translator:
                 args.append(value); continue
             found = next((state.stack[at + k] for k in (4, 7, 6, 0) if at + k in state.stack), None)
             if found is None and self.f.frame == 0 and target: found = 'u32', self.stacked(i, state, target)
+            if found is None and i == 8 and target and self.on_boundary(target): args.append(C(0)); continue
             if found is None or found[1][0] == 'arg' and found[1][1][0] in 'rf' and int(found[1][1][1:]) > 13: break          # nothing, or a register that is saved there
             args.append(found[1])
         return args

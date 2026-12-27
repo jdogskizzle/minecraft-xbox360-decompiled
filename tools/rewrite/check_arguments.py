@@ -131,7 +131,7 @@ def main():
                 first = machine.variadic(address)
                 if first:                                  # as many values as the format says
                     shown = re.match(r'(?:[^,()]|\([^()]*\))*(?:, *(?:[^,()]|\([^()]*\))*)*?, *data::text::(\w+)', text[call.end():call.end() + 400])
-                    wanted = format_count(text_at[shown[1]]) if shown and shown[1] in text_at else 0
+                    wanted = format_count(text_at[shown[1]], address) if shown and shown[1] in text_at else 0
                     if got - (first - 3) < wanted:
                         found += 1
                         print(f'{os.path.relpath(path, GAME)}:{text.count(chr(10), 0, call.start()) + 1}: {m[2]} ({address:08X}) prints {wanted} values, given {got - (first - 3)}')

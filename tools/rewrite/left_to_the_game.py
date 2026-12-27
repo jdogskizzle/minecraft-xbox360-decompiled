@@ -9,7 +9,7 @@ def places(program):
     kept = program + '.functions'
     if not os.path.exists(kept) or os.path.getmtime(kept) < os.path.getmtime(program):
         found = subprocess.run(['nm', '--defined-only', program], capture_output=True, text=True, check=True).stdout
-        with open(kept, 'w') as f: f.writelines(l + '\n' for l in found.split('\n') if re.search(r' [tT] (__imp__sub_|_Z12sub_|leaveToTheGame$)', l))
+        with open(kept, 'w') as f: f.writelines(l + '\n' for l in found.split('\n') if re.search(r' [tT] (__imp__sub_|_Z12sub_|_Z18rewritten_|leaveToTheGame$)', l))
     return {l.split()[2]: l.split()[0] for l in open(kept)}
 
 
@@ -19,7 +19,8 @@ def main():
     with open(file, 'w') as f:
         f.write(where['leaveToTheGame'] + '\n')
         for a in addresses:
-            rewritten = next(n for n in where if n.startswith(f'_Z12sub_{a.upper()}'))
+            behind = [n for n in where if n.startswith(f'_Z18rewritten_{a.upper()}')]          # the PC runtime has replaced the function itself and calls the rewrite
+            rewritten = behind[0] if behind else next(n for n in where if n.startswith(f'_Z12sub_{a.upper()}'))
             f.write(f"{where[rewritten]} {where[f'__imp__sub_{a.upper()}']}\n")
 
 
