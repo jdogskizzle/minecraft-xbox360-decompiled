@@ -19,6 +19,7 @@ SMALLEST_BLOCK = 16                 # a number that follows an address is taken 
 WORDS = 32                          # as many words of an object as the harness compares
 HASH_BUCKETS, BUCKETS_AT = 0x82494850, 16     # makes room in the table of a hash container, and where that table is in the container
 MEMORY_SET, MEMORY_COPIES = 0x82B8FD20, (0x82B8E8B0, 0x82B8EDE0)
+SIGN_IN_INFO = 0x82B5F358, 5, 40       # the console's system fills in a player's sign-in record, which its code doesn't show: function, register, size
 
 
 class Extents:
@@ -47,6 +48,7 @@ class Extents:
         if callee == VIRTUAL:
             length = constants.get(register + 1, 0)
             return length if SMALLEST_BLOCK <= length <= LARGEST and length % 4 == 0 else 0
+        if (callee, register) == SIGN_IN_INFO[:2]: return SIGN_IN_INFO[2]
         if callee == MEMORY_SET: return constants.get(5, 0) if register == 3 else 0
         if callee in MEMORY_COPIES: return constants.get(5, 0) if register in (3, 4) else 0
         return self.of(callee, register, depth)
