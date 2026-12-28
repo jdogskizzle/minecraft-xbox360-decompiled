@@ -2,6 +2,7 @@
 // once the game has created its registries, instead of letting the title go on.
 //   MCX_HARNESS_SEED=<n>      random seed (default 1)
 //   MCX_HARNESS_ONLY=<text>   only methods whose name contains the text (or one of several, with commas between them)
+//                             ^<text>: only methods whose name starts with the text
 //   MCX_HARNESS_VERBOSE=1     print every difference, not just the first few of each method
 #include "guest.h"
 #include <mcx/harness.h>
@@ -828,7 +829,9 @@ void gameRepeats() {
 bool namesOne(const std::string& list, const std::string& name) {
     for (size_t at = 0; at <= list.size();) {
         size_t end = std::min(list.find(',', at), list.size());
-        if (end > at && name.find(list.substr(at, end - at)) != std::string::npos) return true;
+        if (end > at + 1 && list[at] == '^') {
+            if (!name.compare(0, end - at - 1, list, at + 1, end - at - 1)) return true;
+        } else if (end > at && name.find(list.substr(at, end - at)) != std::string::npos) return true;
         at = end + 1;
     }
     return false;
