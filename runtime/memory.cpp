@@ -46,6 +46,18 @@ struct Heap {
         }
         return 0;
     }
+    // the state of the heap, for the harness to go back to
+    struct State { std::map<uint32_t, uint32_t> freeBlocks; std::unordered_map<uint32_t, uint32_t> used; std::vector<uint32_t> small[SMALL_LIMIT / 16 + 1]; };
+    void keep(State& state) {
+        std::lock_guard g(lock);
+        state.freeBlocks = freeBlocks; state.used = used;
+        for (size_t i = 0; i < std::size(small); i++) state.small[i] = small[i];
+    }
+    void goBack(const State& state) {
+        std::lock_guard g(lock);
+        freeBlocks = state.freeBlocks; used = state.used;
+        for (size_t i = 0; i < std::size(small); i++) small[i] = state.small[i];
+    }
     bool owns(uint32_t a) { std::lock_guard g(lock); return used.count(a); }
     void free(uint32_t a) {
         std::lock_guard g(lock);
@@ -68,7 +80,12 @@ struct Heap {
     uint32_t sizeOf(uint32_t a) { std::lock_guard g(lock); auto u = used.find(a); return u == used.end() ? 0 : u->second; }
 };
 Heap virtualHeap, physicalHeap, gameHeap;
+Heap::State keptVirtual, keptPhysical, keptGame;
 } // namespace
+
+// For the harness, which undoes what a run did: the same allocations afterwards lead to the same addresses.
+void keepHeaps() { virtualHeap.keep(keptVirtual); physicalHeap.keep(keptPhysical); gameHeap.keep(keptGame); }
+void putHeapsBack() { virtualHeap.goBack(keptVirtual); physicalHeap.goBack(keptPhysical); gameHeap.goBack(keptGame); }
 
 static constexpr size_t ADDRESS_SPACE = 0x100000000ull, BEYOND_END = 0x10000;      // the guest's 4 GB, and a gap after them
 static int physicalMemory = -1;      // the memory object behind the three mirrors

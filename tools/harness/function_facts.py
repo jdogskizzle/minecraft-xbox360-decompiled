@@ -21,6 +21,23 @@ extents = Extents(machine)
 facts = {'KEEPS_FIRST': [a for a, changed in machine.clobbers.items() if 'r3' not in changed],
          'KEEPS_NUMBER': [a for a, changed in machine.clobbers.items() if 'f1' not in changed],
          'IGNORES_FIRST': [a for a, takes in machine.takes.items() if 'r3' not in takes]}
+# What a function takes is partly concluded from its callers. One that never reads r3, and calls nothing but such functions, does not look
+# at it, whatever a caller leaves there.
+def never_reads(a, assumed):
+    for line in machine.lines[a]:
+        if line.startswith('L '): continue
+        made = Instruction(line)
+        if 'r3' in made.reads or made.op.rstrip('+-') in ('bctr', 'bctrl') or made.op == 'bl' and made.target not in assumed: return False
+        if made.op.startswith('b') and made.op != 'bl' and made.target and not in_function(a, made.target): return False
+    return True
+places_of = lambda a: {int(line[2:], 16) for line in machine.lines[a] if line.startswith('L ')} | {a}
+in_function = lambda a, target: target in places_of(a)
+ignoring = set(facts['IGNORES_FIRST'])
+while True:
+    more = {a for a in machine.lines if a not in ignoring and 'r3' in machine.takes.get(a, ()) and never_reads(a, ignoring)}
+    if not more: break
+    ignoring |= more
+facts['IGNORES_FIRST'] = sorted(ignoring)
 BIT = {'KEEPS_FIRST': 1, 'KEEPS_NUMBER': 2, 'IGNORES_FIRST': 4}          # Fact in runtime/harness.cpp
 known = {}
 for kind, found in facts.items():
@@ -29,6 +46,7 @@ def reads(a):
     takes = machine.takes.get(a, ())
     if {'std r9,64(r1)', 'std r10,72(r1)'} <= set(machine.lines.get(a, ())[:8]):          # for a list of any length (as printf): it stores all of them, passed or not
         takes = [r for r in takes if r[0] == 'r' and f'std {r},{8 * int(r[1:]) - 8}(r1)' not in machine.lines[a][:8]]
+    if a in ignoring: takes = [r for r in takes if r != 'r3']
     whole = sum(1 << int(r[1:]) - 3 for r in takes if r[0] == 'r' and 3 <= int(r[1:]) <= 10)
     return whole, max((int(r[1:]) for r in takes if r[0] == 'f' and int(r[1:]) <= 13), default=0)
 for a, takes in machine.takes.items():
@@ -39,9 +57,10 @@ def words(a, which):
     return ', '.join(map(hex, whole))
 text = ''.join('{0x%08X, %d, 0x%02X, %d, {%s}, {%s}},\n' % (a, bits, *reads(a), words(a, extents.looked_at), words(a, lambda *use: extents.touched(*use)[1])) for a, bits in sorted(known.items()))
 if not os.path.exists(sys.argv[1]) or open(sys.argv[1]).read() != text: open(sys.argv[1], 'w').write(text)
-# The places where the game's code calls something with leftovers in f1 to f3: it computed the number, used it itself, and then made the
-# call. Such a number proves nothing about what the called function takes. Each place is the address after the call, with a bit for each register.
-def leftovers(address, lines):
+# The places where the game's code calls something right after it put a number of its own into f1, f2 or f3: only there can a number be
+# meant for the called function. One that the code used itself in between was made for that, and one it did not touch is what the call
+# before returned. Each place is the address after the call, with a bit for each register.
+def numbers_for(address, lines):
     since, at = [], address            # what the code did since the call before, and where it is ("L 82...": a place that is jumped to)
     for line in lines:
         if line.startswith('L '): at = int(line[2:], 16); continue
@@ -50,17 +69,14 @@ def leftovers(address, lines):
         if made.op not in ('bl', 'bctrl'): since.append(made); continue
         mask = 0
         for register in ('f1', 'f2', 'f3'):
-            used = False
             for before in reversed(since):
-                if register in before.writes:
-                    if used: mask |= 1 << int(register[1:]) - 1
-                    break
-                used = used or register in before.reads
+                if register in before.writes: mask |= 1 << int(register[1:]) - 1
+                if register in before.writes or register in before.reads and not before.op.startswith('fcmp'): break
         if mask: yield at, mask
         since = []
-places = sorted({place: mask for a, lines in machine.lines.items() for place, mask in leftovers(a, lines)}.items())
-output = os.path.join(os.path.dirname(sys.argv[1]), 'leftover_numbers.inc')
+places = sorted({place: mask for a, lines in machine.lines.items() for place, mask in numbers_for(a, lines)}.items())
+output = os.path.join(os.path.dirname(sys.argv[1]), 'numbers_passed.inc')
 text = ''.join('{0x%08X, %d},\n' % place for place in places)
 if not os.path.exists(output) or open(output).read() != text: open(output, 'w').write(text)
-print(f'leftover numbers: {len(places)} calls')
+print(f'numbers passed: {len(places)} calls')
 print('function facts: ' + ', '.join(f'{len(found)} {kind.lower()}' for kind, found in facts.items()))
