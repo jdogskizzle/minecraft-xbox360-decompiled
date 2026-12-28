@@ -251,7 +251,7 @@ summary:focus-visible, svg:focus-visible { outline: 2px solid var(--named); }
   <details><summary>Earlier full tests</summary><div class="scroll"><table><thead><tr><th>Date</th><th>Version</th><th>Differ</th><th>Cannot be tested</th><th>Tested</th><th>Runs per method</th></tr></thead><tbody>
 {{TESTHISTORY}}
   </tbody></table></div></details>
-  <p class="note">A test program runs each method and the game's original with the same inputs, then compares the results and every byte written. The more often a method is run with different inputs, the more faults show: tests with 40 runs found faults that those with 4 had missed, so the count can rise although the code got better. Matching is not proof: playing the game has turned up faults that this test missed. Some differences come from the test itself. Most entities, the AI goals and the block states were tested earlier with fewer runs and are not in this count; the entities listed here are the classes added since and the base classes they share.</p>
+  <p class="note">A test program runs each method and the game's original with the same inputs, then compares the results and every byte written. The more often a method is run with different inputs, the more faults show: tests with 40 runs found faults that those with 4 had missed, so the count can rise although the code got better. Matching is not proof: playing the game has turned up faults that this test missed. Some differences come from the test itself. All rewritten methods, entities, AI goals and block states included, are in this count.</p>
 </section>
 
 <section>
