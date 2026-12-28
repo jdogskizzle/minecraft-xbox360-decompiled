@@ -50,6 +50,7 @@ constexpr uint32_t BLOCK = 0x5800, RANDOM = 0x5700, ARGUMENT = 0x5600, MOCK = 0x
                    SYNCHED = 0x2800, VTABLE = 0x2C00, ITEMS = 0x3000, ITEM_COUNT = 64, SHAPES = 0x4600, CONSTANTS = 0x82010000;
 uint32_t noop = 0;
 constexpr int FLOAT_ARGUMENTS = 13;               // numbers are passed in f1 to f13
+constexpr int COMPUTED_NUMBERS = 3;               // compilers take the higher ones for sums in between
 constexpr uint32_t NO_FUNCTIONS = 0x81000000;      // guest addresses below the game's code
 #define MCX_HEX_(x) 0x##x
 #define MCX_HEX(x) MCX_HEX_(x)
@@ -247,9 +248,33 @@ void resetGlobals(bool keepGameResult) {
     }
 }
 
+// The stack frame of whoever calls the method: a method may use the places for its own eight register arguments there, and nothing
+// above them. A rewrite without a frame of its own that puts a ninth argument "on the stack" writes over its caller's variables.
+constexpr uint32_t CALLERS_OWN = 80, CALLERS_END = 0xF0;          // the thread's first frame has 0x100 bytes above it
+constexpr uint8_t UNTOUCHED = 0x5A;
+std::vector<uint8_t> callersFrameAfterGame;
+std::string callersFrameChanged;
+
+uint8_t* callersFrame() { return g_base + abi::require().r1.u32 + CALLERS_OWN; }
+void refillCallersFrame() { std::memset(callersFrame(), UNTOUCHED, CALLERS_END - CALLERS_OWN); }
+// what the rewrite changed in its caller's frame and the game's code left alone
+void lookAtCallersFrame() {
+    if (callersFrameAfterGame.empty() || !callersFrameChanged.empty()) return;
+    for (uint32_t o = 0; o < callersFrameAfterGame.size(); o++) {
+        if (callersFrameAfterGame[o] != UNTOUCHED || callersFrame()[o] == UNTOUCHED) continue;
+        char text[120];
+        std::snprintf(text, sizeof text, "the rewrite writes into its caller's stack frame, at +%u", CALLERS_OWN + o);
+        callersFrameChanged = text;
+        return;
+    }
+}
+
 bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
     if (!noop) return false;
     demandPages = 0;
+    callersFrameAfterGame.clear();
+    callersFrameChanged.clear();
+    refillCallersFrame();
     for (BigArgument& big : bigArguments) big.afterGame.clear();
     // memory outside the sandbox that earlier runs may have written through null or garbage pointers
     guarded([] { std::memset(g_base, 0, 0x2000); });
@@ -350,7 +375,19 @@ void keepWhatIsAt(const Sandbox& sandbox, uint32_t address) {
     if (guarded([&] { std::memcpy(saved.bytes.data(), g_base + address, REACH); })) pointedAt.push_back(saved);
 }
 
+// A random generator that several objects share lies outside the sandbox. Its methods run for real, so without this the game's
+// run would leave it further on and the rewrite would draw other numbers.
+constexpr uint32_t RANDOM_CODE = 0x824FDC00, RANDOM_CODE_END = 0x824FE200;          // where the methods of Random are
+void keepGenerator(uint32_t block, uint32_t function, uint32_t generator) {
+    if (function < RANDOM_CODE || function >= RANDOM_CODE_END) return;
+    Sandbox around{};
+    around.block[0] = block;
+    keepWhatIsAt(around, generator);
+}
+
 void between(Sandbox& sandbox) {
+    if (callersFrameAfterGame.empty()) callersFrameAfterGame.assign(callersFrame(), callersFrame() + (CALLERS_END - CALLERS_OWN));
+    refillCallersFrame();
     for (BigArgument& big : bigArguments) if (big.address) {
         big.afterGame.assign(ptr(big.address), ptr(big.address) + big.initial.size());
     }
@@ -414,6 +451,8 @@ void leaveOutWhatVaries(Sandbox& sandbox, const std::vector<uint8_t>& first) {  
 
 std::string differences(const Sandbox& sandbox) {
     if (sandbox.afterGame.empty()) return "";
+    lookAtCallersFrame();
+    if (!callersFrameChanged.empty()) return callersFrameChanged;
     for (BigArgument& big : bigArguments)
         for (size_t o = 0; o + 4 <= big.afterGame.size(); o += 4) {
             uint32_t a = __builtin_bswap32(*reinterpret_cast<const uint32_t*>(big.afterGame.data() + o)), b = load32(big.address + uint32_t(o));
@@ -475,12 +514,16 @@ struct Call {
     uint8_t width[8] = {4, 4, 4, 4, 4, 4, 4, 4};     // 1, 2, 4 or 8 bytes
     struct Seen { int argument; uint32_t word, value; };
     std::vector<Seen> seen;               // what the callee looks at where its arguments point into the stack
+    bool computed[COMPUTED_NUMBERS] = {};    // f1 to f3 were changed since the call before: the code computed them, and it does that only for a call
     int integers = -1, floats = -1;        // which integer registers (a bit mask) and how many float registers the caller passed (known for the rewrite only)
 };
 
 struct MockRun::Impl {
     uint32_t entry; bool entered; uint64_t seed;
     uint32_t block, object, stackLow, stackHigh;
+    uint64_t numbersBefore[COMPUTED_NUMBERS] = {};      // f1 to f3 as the last call left them
+    bool ranForReal = false;              // a function ran since then that is not answered here, and may have left anything in them
+    void rememberNumbers(const PPCContext& ctx) { ranForReal = false; numbersBefore[0] = ctx.f1.u64; numbersBefore[1] = ctx.f2.u64; numbersBefore[2] = ctx.f3.u64; }
     std::vector<Call> calls;
 };
 
@@ -538,8 +581,11 @@ bool mockCall(const char* function, PPCContext& ctx, uint8_t*) {
     // the last call left behind, which is not the same on the two sides
     if (address == noop) ctx.f1.f64 = 0;
     bool isEntry = !m.entered && address == m.entry;
+    if (isEntry) m.rememberNumbers(ctx);
     if (transparent().count(address) && (isEntry || !answeredFor().count(address))) {
-        if (isEntry) m.entered = true; abi::lastCallIntegers = abi::lastCallFloats = -1; return false; }
+        if (isEntry) m.entered = true; else m.ranForReal = true;
+        if (!isEntry) keepGenerator(m.block, address, ctx.r3.u32);
+        abi::lastCallIntegers = abi::lastCallFloats = -1; return false; }
     if (!m.entered && address == m.entry) { m.entered = true; abi::lastCallIntegers = abi::lastCallFloats = -1; return false; }
     return answer(ctx, address);
 }
@@ -571,6 +617,7 @@ bool answer(PPCContext& ctx, uint32_t address) {
     for (int i = 0; i < 8; i++) c.r[i] = gpr[i]->u64;
     const PPCRegister* fpr[FLOAT_ARGUMENTS] = {&ctx.f1, &ctx.f2, &ctx.f3, &ctx.f4, &ctx.f5, &ctx.f6, &ctx.f7, &ctx.f8, &ctx.f9, &ctx.f10, &ctx.f11, &ctx.f12, &ctx.f13};
     for (int i = 0; i < FLOAT_ARGUMENTS; i++) c.f[i] = fpr[i]->u64;
+    for (int i = 0; i < COMPUTED_NUMBERS; i++) c.computed[i] = !m.ranForReal && c.f[i] != m.numbersBefore[i];
     if (c.function == STRING_CONSTRUCTOR) {    // (string, characters, ...): keep what it was given
         for (uint32_t at = c.r[1]; c.text.size() < 256; at += 2) {
             uint16_t ch = load16(at);
@@ -622,6 +669,7 @@ bool answer(PPCContext& ctx, uint32_t address) {
     if (!known(address, Fact::keepsNumber)) ctx.f1.f64 = double(float((h >> 16) % 2000) / 100.0f - 10.0f);
     if (getenv("MCX_HARNESS_TRACE")) log("harness: mock #%zu addr=%08X r3 now=%llX f1 now=%g  (in r3=%llX r4=%llX) mem[r3+1528]=%08X mem[r3+248]=%08X", m.calls.size(), address, (unsigned long long)ctx.r3.u64, ctx.f1.f64, (unsigned long long)c.r[0], (unsigned long long)c.r[1], load32(c.r[0] + 1528), load32(c.r[0] + 248));
     m.calls.push_back(c);
+    m.rememberNumbers(ctx);
     return true;
 }
 
@@ -698,7 +746,15 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite, const Mock
         }
         // what the called function reads although the rewrite did not pass it: comparing only what was passed would never show it
         const FunctionFacts* callee = b[i].integers < 0 ? nullptr : factsOf(b[i].function);
-        if (!callee) continue;
+        if (!callee) {
+            // nothing is known about the called function (a virtual one): a number the game's code computed just before was meant for it
+            for (int k = std::max(b[i].floats, 0); b[i].integers >= 0 && k < COMPUTED_NUMBERS; k++) {
+                double number; std::memcpy(&number, &b[i].f[k], 8);
+                if (a[i].computed[k] && a[i].f[k] != b[i].f[k] && number == NUMBER_NOT_PASSED)
+                    return "call " + std::to_string(i + 1) + " to " + name(b[i].function) + ": the game computes number " + std::to_string(k + 1) + " for it, the rewrite does not pass it";
+            }
+            continue;
+        }
         for (int k = 0; k < 8; k++)
             if (callee->reads >> k & 1 && !(b[i].integers >> k & 1) && a[i].r[k] != b[i].r[k] && b[i].r[k] == NOT_PASSED)
                 return "call " + std::to_string(i + 1) + " to " + name(b[i].function) + ": the rewrite does not pass argument " + std::to_string(k + 1);
