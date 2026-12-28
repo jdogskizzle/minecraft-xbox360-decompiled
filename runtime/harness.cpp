@@ -3,6 +3,7 @@
 //   MCX_HARNESS_SEED=<n>      random seed (default 1)
 //   MCX_HARNESS_ONLY=<text>   only methods whose name contains the text (or one of several, with commas between them)
 //                             ^<text>: only methods whose name starts with the text
+//   MCX_HARNESS_EXACT=1       undo and compare everything that is written, also outside the sandbox, in every run and not just in one that differs (slower)
 //   MCX_HARNESS_VERBOSE=1     print every difference, not just the first few of each method
 #include "guest.h"
 #include <mcx/harness.h>
@@ -36,6 +37,7 @@ bool neutralObject = false;            // see NeutralObject
 thread_local char fatalText[200] = "";       // what fatal() said, when that is what ended the guarded run
 thread_local int demandPages = 0;      // set while guarded() runs; the fault handler jumps to it
 
+struct Page { std::vector<uint8_t> before, after; };          // of memory that a run changed
 // Undoing exactly what a run wrote, wherever that was: while a run is watched, the guest's memory can only be read, and the first
 // write to a page keeps a copy of it. This is slow, so it is only done for a run that differed without it: an artificial object leads
 // to memory outside the sandbox (tables behind the mock object, say), and what the game's code left there the rewrite would find.
@@ -50,8 +52,20 @@ std::vector<uint8_t> behindTheBlock;                        // between the end o
 void watch(uint32_t block, uint32_t bytes);
 void letGo();                                               // memory can be written again
 void putBack();
+std::map<uint32_t, Page> changedPages();                    // what the last watched run wrote
 bool keepPage(uint32_t address);                            // true if a write there failed only because memory is watched
 }
+
+// The objects that the code under test makes: with calls mocked, operator new hands out pieces of this memory, the same ones to the
+// game's code and to the rewrite, and what each of the two leaves in them is compared.
+namespace made {
+constexpr uint32_t ROOM = 0x20000, LARGEST = 0x4000, GAP = 16;
+uint32_t at = 0, used = 0, mostUsed = 0;
+std::vector<uint8_t> initial, afterGame, afterGameBefore;
+}
+// The game's own memory outside the sandbox that a watched run changed (see undo): the pages as the game's code left them.
+std::map<uint32_t, Page> outsideAfterGame, outsideAfterGameBefore;
+bool leaveOutVarying = false;          // the game's code ran twice: where its own two results differ, nothing can be compared
 
 namespace {
 std::vector<uint32_t> mappedOnDemand;      // pages demandPage() has handed out
@@ -301,6 +315,17 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
     resetFirstTimeFlags();
     for (uint32_t page : mappedOnDemand) madvise(ptr(page), 0x1000, MADV_DONTNEED);
     uint64_t seed = rng.next();
+    if (!made::at) {
+        made::at = alloc(made::ROOM, 0x10000);
+        Rng content{0x6D616465};
+        scramble(made::at, made::ROOM, content);
+        made::initial.assign(ptr(made::at), ptr(made::at) + made::ROOM);
+    }
+    std::memcpy(ptr(made::at), made::initial.data(), made::ROOM);
+    made::used = made::mostUsed = 0;
+    made::afterGame.clear();
+    outsideAfterGame.clear();
+    leaveOutVarying = false;
     for (int copy = 0; copy < 1; copy++) {
         Rng r{seed * 2 + 1};
         uint32_t block = sandbox.block[0] = alloc(BLOCK, 0x10000);
@@ -410,6 +435,11 @@ void between(Sandbox& sandbox) {
         big.afterGame.assign(ptr(big.address), ptr(big.address) + big.initial.size());
     }
     sandbox.afterGame.assign(ptr(sandbox.block[0]), ptr(sandbox.block[0]) + BLOCK);
+    made::afterGameBefore = std::move(made::afterGame);
+    made::afterGame.assign(ptr(made::at), ptr(made::at) + made::ROOM);
+    std::memcpy(ptr(made::at), made::initial.data(), made::ROOM);
+    outsideAfterGameBefore = std::move(outsideAfterGame);
+    outsideAfterGame = undo::changedPages();
     undo::putBack();
     std::memcpy(ptr(sandbox.block[0]), sandbox.initial.data(), BLOCK);
     if (!sandbox.below.empty()) std::memcpy(ptr(sandbox.block[0]) - BELOW, sandbox.below.data(), BELOW);
@@ -445,7 +475,10 @@ bool alike(uint32_t a, uint32_t b) {
     if (a == b || besideTheStack(a) && besideTheStack(b)) return true;
     // two allocations the code made for itself can't have the same address: the same size will do
     // (an address in the game's heap region, 0x60000000 up: the object may be live or freed by now, so only the region is compared)
-    if (a >= 0x40000000 && a < 0x80000000 && b >= 0x40000000 && b < 0x80000000) return true;
+    // With calls mocked nothing is allocated but by the test itself, at the same places for both: only the stack differs. The bits
+    // of a decimal number from 2 up look like such an address, so everything else has to be equal.
+    auto onStack = [](uint32_t v) { return v >= currentStackLow && v < currentStackHigh; };
+    if (callsAreMocked ? onStack(a) && onStack(b) : a >= 0x40000000 && a < 0x80000000 && b >= 0x40000000 && b < 0x80000000) return true;
     // the high word of a double that is not a number: which NaN comes out depends on operand order
     // (and a float's, of which the sign and the payload differ too)
     auto notANumber = [](uint32_t v) { return (v & 0x7F800000) == 0x7F800000 && v & 0x007FFFFF; };
@@ -463,6 +496,7 @@ bool sameResult(const Sandbox& sandbox, uint64_t game, uint64_t rewrite, size_t 
 
 void leaveOutWhatVaries(Sandbox& sandbox, const std::vector<uint8_t>& first) {          // afterGame holds what the rewrite left, the sandbox what the game's second run did
     uint8_t* second = ptr(sandbox.block[0]);
+    leaveOutVarying = true;
     if (first.size() < BLOCK || sandbox.afterGame.size() < BLOCK) return;
     for (uint32_t o = 0; o < BLOCK; o += 4)
         if (!alike(word(first.data() + o), word(second + o))) std::memcpy(second + o, sandbox.afterGame.data() + o, 4);
@@ -491,6 +525,35 @@ std::string differences(const Sandbox& sandbox) {
         std::snprintf(text, sizeof text, "%s +0x%X differs: 0x%08X in the game, 0x%08X in the rewrite", where, at, a, b);
         if (getenv("MCX_HARNESS_DEBUG") && o < sandbox.initial.size()) log("harness: block +0x%X started as 0x%08X", o, word(sandbox.initial.data() + o));
         return text;
+    }
+    // the objects the code made
+    if (callsAreMocked && !made::afterGame.empty()) for (uint32_t o = 0; o < made::mostUsed; o += 4) {
+        uint32_t a = word(made::afterGame.data() + o), b = load32(made::at + o);
+        if (alike(a, b) || leaveOutVarying && !alike(word(made::afterGameBefore.data() + o), b)) continue;
+        char text[160];
+        std::snprintf(text, sizeof text, "an object it made, at +0x%X of them all, differs: 0x%08X in the game, 0x%08X in the rewrite", o, a, b);
+        return text;
+    }
+    // everything else, as far as it was watched
+    if (undo::wanted) {
+        const std::map<uint32_t, Page> now = undo::changedPages();
+        std::set<uint32_t> pages;
+        for (const auto& [page, content] : now) pages.insert(page);
+        for (const auto& [page, content] : outsideAfterGame) pages.insert(page);
+        for (uint32_t page : pages) {
+            if (page >= currentStackLow && page < currentStackHigh || page >= made::at && page < made::at + made::ROOM) continue;
+            const std::map<uint32_t, Page>::const_iterator left = outsideAfterGame.find(page), mine = now.find(page), before = outsideAfterGameBefore.find(page);
+            const uint8_t* expected = left != outsideAfterGame.end() ? left->second.after.data() : mine->second.before.data();
+            const uint8_t* found = mine != now.end() ? mine->second.after.data() : left->second.before.data();
+            const uint8_t* once = before != outsideAfterGameBefore.end() ? before->second.after.data() : mine != now.end() ? mine->second.before.data() : left->second.before.data();
+            for (uint32_t o = 0; o < PAGE; o += 4) {
+                uint32_t a = word(expected + o), b = word(found + o);
+                if (alike(a, b) || leaveOutVarying && !alike(word(once + o), b)) continue;
+                char text[160];
+                std::snprintf(text, sizeof text, "memory at 0x%08X differs: 0x%08X in the game, 0x%08X in the rewrite", page + o, a, b);
+                return text;
+            }
+        }
     }
     for (uint32_t page = GLOBALS; page < GLOBALS_END; page += PAGE) {
         auto changed = globalsAfterGame.find(page);
@@ -559,6 +622,7 @@ MockRun::MockRun(uint32_t entry, bool entered, const Sandbox& sandbox, int copy,
 }
 MockRun::~MockRun() { delete impl; }
 void MockRun::on() {
+    made::used = 0;
     if (undo::wanted) undo::watch(impl->block, BLOCK);
     mock = impl;
 }
@@ -699,7 +763,13 @@ bool answer(PPCContext& ctx, uint32_t address) {
     }
     // the place of a sprite: six numbers its maker fills in
     if (address == SPRITE_FROM_CORNERS || address == SPRITE_FROM_INDEX) for (uint32_t i = 0; i < SPRITE_BYTES; i += 4) store32(ctx.r3.u32 + i, 0);
-    if (!known(address, Fact::keepsFirst)) switch (h & 3) {
+    constexpr uint32_t OPERATOR_NEW = 0x82AE5180, OPERATOR_NEW_ARRAY = 0x82AE5F00;
+    const uint32_t bytes = uint32_t(c.r[0]);
+    if ((address == OPERATOR_NEW || address == OPERATOR_NEW_ARRAY) && bytes <= made::LARGEST && made::used + bytes + made::GAP <= made::ROOM && (h & 7)) {
+        ctx.r3.u64 = made::at + made::used;          // and now and then none, below: the code asks for that
+        made::used += (bytes + made::GAP + 15) & ~15u;
+        made::mostUsed = std::max(made::mostUsed, made::used);
+    } else if (!known(address, Fact::keepsFirst)) switch (h & 3) {
         case 0: ctx.r3.u64 = 0; break;
         case 1: case 2: ctx.r3.u64 = 1; break;       // 0 and 1 only: the callee may return a bool, which the game never sees as anything else
         default: ctx.r3.u64 = m.object; break;
@@ -757,7 +827,10 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite, const Mock
         // a call the rewrite made itself says which registers it passed; for one made by game code inside the rewrite only the first is compared
         // (and not when the callee ignores it, or there is none: a call through an empty slot of a made-up method table)
         bool firstMatters = b[i].function && !known(b[i].function, Fact::ignoresFirst);
-        int mask = b[i].integers < 0 ? firstMatters : b[i].integers, floats = b[i].floats < 0 ? 0 : std::min(b[i].floats, FLOAT_ARGUMENTS);
+        // where the called function's code is known, everything that it reads is compared
+        const FunctionFacts* takes = b[i].integers < 0 ? factsOf(b[i].function) : nullptr;
+        int mask = b[i].integers < 0 ? int(firstMatters) | (takes ? int(takes->reads) & ~1 : 0) : b[i].integers;
+        int floats = b[i].floats >= 0 ? std::min(b[i].floats, FLOAT_ARGUMENTS) : takes ? std::min(takes->numbers, FLOAT_ARGUMENTS) : 0;
         for (int k = 0; k < 8; k++) {
             if (!(mask >> k & 1) || varies(i, k)) continue;
             uint64_t keep = b[i].width[k] == 1 ? 0xFFull : b[i].width[k] == 2 ? 0xFFFFull : b[i].width[k] == 8 ? ~0ull : 0xFFFFFFFFull;      // the width the rewrite passed
@@ -933,8 +1006,11 @@ int runAll() {
                 for (int i = start; i < runs; i++) {
                     Rng rng = seedFor(i);
                     std::string detail;
+                    static const bool exactly = getenv("MCX_HARNESS_EXACT") != nullptr;          // watch every run: finds what is written wrongly outside the sandbox
+                    undo::wanted = exactly && mocked;
                     Verdict v = c.run(rng, detail, mocked);
-                    if (v == Verdict::Different && mocked) {          // once more, with everything undone in between that the game's code wrote
+                    undo::wanted = false;
+                    if (v == Verdict::Different && mocked && !exactly) {          // once more, with everything undone in between that the game's code wrote
                         Rng sameStart = seedFor(i);
                         std::string stillDifferent;
                         undo::wanted = true;
@@ -1125,6 +1201,15 @@ void putBack() {
     for (uint32_t i = 0; i < kept; i++) std::memcpy(g_base + keptAt[i], copies + size_t(i) * PAGE_BYTES, PAGE_BYTES);
     std::memcpy(ptr(blockAt + blockBytes), behindTheBlock.data(), behindTheBlock.size());
     kept = 0;
+}
+std::map<uint32_t, Page> changedPages() {
+    std::map<uint32_t, Page> all;
+    if (!wanted) return all;
+    for (uint32_t i = 0; i < kept; i++) {
+        const uint8_t *before = copies + size_t(i) * PAGE_BYTES, *after = g_base + keptAt[i];
+        if (std::memcmp(before, after, PAGE_BYTES)) all[keptAt[i]] = {{before, before + PAGE_BYTES}, {after, after + PAGE_BYTES}};
+    }
+    return all;
 }
 bool keepPage(uint32_t address) {
     if (!watching || leftOut(address) || kept == MOST_PAGES) return false;
