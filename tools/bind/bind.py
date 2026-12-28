@@ -458,7 +458,7 @@ def main():
                 vt = binder.vtable.get(cls)
                 if vt and offset:
                     hooks.append(f'static const int harness_base_{address} = (::mcx::harness::declareSecondBase(0x{vt:08X}, {offset}, 0x{binder.secondary[cls, offset]:08X}), 0);')
-                if not vt and shaped[cls]: vt = int(address, 16)      # a class without virtual methods: the harness knows each method by its address
+                if not vt: vt = int(address, 16)      # a class without virtual methods: the harness knows each method by its address
                 if vt and shaped[cls]: hooks += [h for h in fixtures(f'{vt:08X}', shaped[cls]) if h not in hooks]
                 if vt and 'const char*' not in sig.replace(' *', '*'):
                     hooks.append(f'static const int harness_{address} = (::mcx::harness::addMethod("{cls}::{name}", 0x{vt:08X}, {scope_key if slot is not None else -1}, {fn}, &{cls}::{body_name}{", " + str(offset) if offset else ""}), 0);')

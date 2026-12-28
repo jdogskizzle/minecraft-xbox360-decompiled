@@ -10,10 +10,11 @@ canned answers to do so too.
     tools/harness/function_facts.py OUTPUT.inc
 """
 import os
+import re
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rewrite'))
 from extents import Extents
-from machine import Machine
+from machine import Instruction, Machine
 
 machine = Machine()
 extents = Extents(machine)
@@ -38,4 +39,28 @@ def words(a, which):
     return ', '.join(map(hex, whole))
 text = ''.join('{0x%08X, %d, 0x%02X, %d, {%s}, {%s}},\n' % (a, bits, *reads(a), words(a, extents.looked_at), words(a, lambda *use: extents.touched(*use)[1])) for a, bits in sorted(known.items()))
 if not os.path.exists(sys.argv[1]) or open(sys.argv[1]).read() != text: open(sys.argv[1], 'w').write(text)
+# The places where the game's code calls something with leftovers in f1 to f3: it computed the number, used it itself, and then made the
+# call. Such a number proves nothing about what the called function takes. Each place is the address after the call, with a bit for each register.
+def leftovers(address, lines):
+    since, at = [], address            # what the code did since the call before, and where it is ("L 82...": a place that is jumped to)
+    for line in lines:
+        if line.startswith('L '): at = int(line[2:], 16); continue
+        made = Instruction(line)
+        at += 4
+        if made.op not in ('bl', 'bctrl'): since.append(made); continue
+        mask = 0
+        for register in ('f1', 'f2', 'f3'):
+            used = False
+            for before in reversed(since):
+                if register in before.writes:
+                    if used: mask |= 1 << int(register[1:]) - 1
+                    break
+                used = used or register in before.reads
+        if mask: yield at, mask
+        since = []
+places = sorted({place: mask for a, lines in machine.lines.items() for place, mask in leftovers(a, lines)}.items())
+output = os.path.join(os.path.dirname(sys.argv[1]), 'leftover_numbers.inc')
+text = ''.join('{0x%08X, %d},\n' % place for place in places)
+if not os.path.exists(output) or open(output).read() != text: open(output, 'w').write(text)
+print(f'leftover numbers: {len(places)} calls')
 print('function facts: ' + ', '.join(f'{len(found)} {kind.lower()}' for kind, found in facts.items()))
