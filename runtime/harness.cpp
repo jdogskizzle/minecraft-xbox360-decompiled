@@ -70,7 +70,7 @@ void opened(uint32_t page);                                 // a page that can b
 namespace made {
 constexpr uint32_t ROOM = 0x20000, LARGEST = 0x4000, GAP = 16;
 uint32_t at = 0, used = 0, mostUsed = 0;
-std::vector<uint8_t> initial, afterGame, afterGameBefore, afterFirst;          // afterFirst: of the first run, and kept
+std::vector<uint8_t> initial, afterGame, afterGameBefore;
 }
 // MCX_HARNESS_ONES=1: the canned answer that stands for "yes" is also the address of an object, one of its own. With a plain 1, code that
 // takes the answer for an object reads and writes at address 1, over what it wrote through an answer of 0: a stack address half over
@@ -80,7 +80,7 @@ constexpr uint32_t ROOM = 0x2000, PLACE = 0x1001;          // an address of whic
 uint32_t at = 0;
 }
 // The game's own memory outside the sandbox that a watched run changed (see undo): the pages as the game's code left them.
-std::map<uint32_t, Page> outsideAfterGame, outsideAfterGameBefore, outsideAfterFirst;
+std::map<uint32_t, Page> outsideAfterGame, outsideAfterGameBefore;
 bool leaveOutVarying = false;          // the game's code ran twice: where its own two results differ, nothing can be compared
 
 namespace {
@@ -280,7 +280,6 @@ void resetFirstTimeFlags() { for (uint32_t flag : firstTimeFlags) store32(flag, 
 // the rewrite leaves there has to be what the game's code left.
 constexpr uint32_t GLOBALS = 0x82C10000, GLOBALS_END = 0x82D18000, PAGE = 0x1000;
 std::vector<uint8_t> globalsAtStart;
-std::map<uint32_t, std::vector<uint8_t>> globalsAfterFirst;     // and of the first run, kept
 std::map<uint32_t, std::vector<uint8_t>> globalsAfterGame;      // the pages the game's run changed, as it left them
 
 void resetGlobals(bool keepGameResult) {
@@ -309,7 +308,9 @@ constexpr uint32_t ARGUMENTS_END = 0xD0;
 bool gameWipedTheStack = false;
 extern int runsMade;
 extern uint32_t stackBefore;
-std::vector<uint8_t> blockAfterGame;             // as the first run of the game's code left it
+// What the game's first run left in memory, and then the rewrite.
+struct Left { std::vector<uint8_t> block, made; std::map<uint32_t, Page> outside; std::map<uint32_t, std::vector<uint8_t>> globals; };
+std::vector<Left> whatWasLeft;
 
 uint8_t* callersFrame() { return g_base + abi::require().r1.u32 + CALLERS_OWN; }
 void refillCallersFrame() { std::memset(callersFrame(), UNTOUCHED, CALLERS_END - CALLERS_OWN); }
@@ -335,7 +336,7 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
     gameWipedTheStack = false;
     runsMade = 0;
     stackBefore = 0;
-    blockAfterGame.clear();
+    whatWasLeft.clear();
     refillCallersFrame();
     for (BigArgument& big : bigArguments) big.afterGame.clear();
     // memory outside the sandbox that earlier runs may have written through null or garbage pointers
@@ -470,14 +471,12 @@ void between(Sandbox& sandbox) {
         big.afterGame.assign(ptr(big.address), ptr(big.address) + big.initial.size());
     }
     sandbox.afterGame.assign(ptr(sandbox.block[0]), ptr(sandbox.block[0]) + BLOCK);
-    const bool first = blockAfterGame.empty();
-    if (first) blockAfterGame = sandbox.afterGame;
+    const bool keep = whatWasLeft.size() < 2;
     made::afterGameBefore = std::move(made::afterGame);
     made::afterGame.assign(ptr(made::at), ptr(made::at) + made::ROOM);
     std::memcpy(ptr(made::at), made::initial.data(), made::ROOM);
     outsideAfterGameBefore = std::move(outsideAfterGame);
     outsideAfterGame = undo::changedPages();
-    if (first) { made::afterFirst = made::afterGame; outsideAfterFirst = outsideAfterGame; }
     undo::putBack();
     std::memcpy(ptr(sandbox.block[0]), sandbox.initial.data(), BLOCK);
     if (!sandbox.below.empty()) std::memcpy(ptr(sandbox.block[0]) - BELOW, sandbox.below.data(), BELOW);
@@ -490,7 +489,7 @@ void between(Sandbox& sandbox) {
     guarded([] { std::memset(g_base, 0, 0x2000); });          // a null pointer led there
     guarded(clearEndsOfMemory);   // and a small negative one here
     resetGlobals(true);
-    if (first) globalsAfterFirst = globalsAfterGame;
+    if (keep) whatWasLeft.push_back({sandbox.afterGame, made::afterGame, outsideAfterGame, globalsAfterGame});
     resetFirstTimeFlags();
     for (uint32_t page : mappedOnDemand) madvise(ptr(page), 0x1000, MADV_DONTNEED);
     for (const Outside& saved : pointedAt)
@@ -647,6 +646,7 @@ struct MockRun::Impl {
     uint32_t entry = 0; bool entered = false; uint64_t seed = 0;
     uint32_t block = 0, object = 0, stackLow = 0, stackHigh = 0;
     int number = 0;
+    uint64_t whole = 0, decimal = 0;          // r3 and f1 at the end
     uint64_t numbersBefore[COMPUTED_NUMBERS] = {};      // f1 to f3 as the last call left them
     bool ranForReal = false;              // a function ran since then that is not answered here, and may have left anything in them
     void rememberNumbers(const PPCContext& ctx) { ranForReal = false; numbersBefore[0] = ctx.f1.u64; numbersBefore[1] = ctx.f2.u64; numbersBefore[2] = ctx.f3.u64; }
@@ -686,6 +686,7 @@ void MockRun::on() {
     mock = impl;
 }
 void MockRun::off() {
+    impl->whole = abi::require().r3.u64; impl->decimal = abi::require().f1.u64;
     if (stackBefore) { abi::require().r1.u32 = stackBefore; stackBefore = 0; }
     mock = nullptr; undo::letGo();
 }
@@ -956,7 +957,7 @@ std::string compareRuns(const MockRun::Impl& game, const MockRun::Impl& rewrite,
             return t;
         }
         for (int k = 0; k < floats; k++) {
-            if (a[i].f[k] != b[i].f[k]) {
+            if (a[i].f[k] != b[i].f[k] && !(i < before.size() && before[i].function == a[i].function && before[i].f[k] != a[i].f[k])) {
                 double x, y; std::memcpy(&x, &a[i].f[k], 8); std::memcpy(&y, &b[i].f[k], 8);
                 if (x != x && y != y) continue;            // both not a number; which NaN depends on operand order
                 char t[160]; std::snprintf(t, sizeof t, "call %zu to %s, float argument %d: %g in the game, %g in the rewrite", i + 1, name(a[i].function).c_str(), k + 1, x, y);
@@ -1028,29 +1029,57 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite, const Mock
 // A called function that is only answered fills nothing in, so the code may read what an earlier call left on the stack or in the upper
 // half of a register, and take it for an object. What it does from then on says nothing about the rewrite. Such a run is found by running the
 // game's code from the same start with its stack elsewhere and other upper halves.
+// Only what differs between those two runs is left out.
 namespace leftovers {
-struct Memory { std::vector<uint8_t> block, made; std::map<uint32_t, Page> outside; std::map<uint32_t, std::vector<uint8_t>> globals; };
-Memory ofTheGame() { return {blockAfterGame, made::afterFirst, outsideAfterFirst, globalsAfterFirst}; }
+bool ofTheStack(uint32_t page) { return page >= currentStackLow && page < currentStackHigh; }
 
-bool sameWords(const uint8_t* a, const uint8_t* b, size_t size) {
-    for (size_t o = 0; o < size; o += 4) if (!alike(word(a + o), word(b + o))) return false;
-    return true;
+// The first word that the rewrite left different although both runs of the game's code agree on it; `varies` when the two do not agree somewhere.
+std::string difference(const Left& game, const Left& rewrite, const Left& elsewhere, bool& varies) {
+    std::string found;
+    auto look = [&](const char* where, uint32_t at, const uint8_t* g, const uint8_t* w, const uint8_t* e, size_t size) {
+        for (size_t o = 0; o < size; o += 4) {
+            const uint32_t a = word(g + o), b = word(w + o);
+            if (!alike(a, word(e + o))) { varies = true; continue; }
+            if (alike(a, b) || !found.empty()) continue;
+            char text[160];
+            std::snprintf(text, sizeof text, "%s 0x%zX differs: 0x%08X in the game, 0x%08X in the rewrite", where, at + o, a, b);
+            found = text;
+        }
+    };
+    look("the sandbox at", 0, game.block.data(), rewrite.block.data(), elsewhere.block.data(), std::min({game.block.size(), rewrite.block.size(), elsewhere.block.size()}));
+    look("an object it made, at", 0, game.made.data(), rewrite.made.data(), elsewhere.made.data(), std::min({game.made.size(), rewrite.made.size(), elsewhere.made.size()}));
+    std::set<uint32_t> pages;
+    for (const Left* left : {&game, &rewrite, &elsewhere}) for (const auto& [page, content] : left->outside) if (!ofTheStack(page)) pages.insert(page);
+    for (uint32_t page : pages) {
+        const Page* start = nullptr;
+        for (const Left* left : {&game, &rewrite, &elsewhere}) if (auto p = left->outside.find(page); p != left->outside.end()) start = &p->second;
+        auto after = [&](const Left& left) { auto p = left.outside.find(page); return p == left.outside.end() ? start->before.data() : p->second.after.data(); };
+        // where the game's two runs write to different places of a page, the place comes from an address on the stack
+        // and what the rewrite writes elsewhere in that page is no mistake; what the game writes to the same place both times still counts
+        const bool moves = std::memcmp(after(game), after(elsewhere), PAGE) != 0;
+        for (size_t o = 0; o < PAGE; o += 4)
+            if (!moves || word(after(game) + o) != word(start->before.data() + o)) look("memory at", page + uint32_t(o), after(game) + o, after(rewrite) + o, after(elsewhere) + o, 4);
+    }
+    pages.clear();
+    for (const Left* left : {&game, &rewrite, &elsewhere}) for (const auto& [page, content] : left->globals) pages.insert(page);
+    for (uint32_t page : pages) {
+        auto after = [&](const Left& left) { auto p = left.globals.find(page); return p == left.globals.end() ? globalsAtStart.data() + (page - GLOBALS) : p->second.data(); };
+        look("the game's global", page, after(game), after(rewrite), after(elsewhere), PAGE);
+    }
+    return found;
 }
-bool same(const Memory& a, const Memory& b) {
-    if (a.block.size() != b.block.size() || a.made.size() != b.made.size() || a.globals.size() != b.globals.size()) return false;
-    if (!sameWords(a.block.data(), b.block.data(), a.block.size()) || !sameWords(a.made.data(), b.made.data(), a.made.size())) return false;
-    for (const auto& [page, bytes] : a.globals) {
-        auto other = b.globals.find(page);
-        if (other == b.globals.end() || !sameWords(bytes.data(), other->second.data(), bytes.size())) return false;
-    }
-    auto ofTheStack = [](uint32_t page) { return page >= currentStackLow && page < currentStackHigh; };
-    for (const auto* one : {&a, &b}) for (const auto& [page, content] : one->outside) {
-        if (ofTheStack(page)) continue;
-        const Memory& two = one == &a ? b : a;
-        auto other = two.outside.find(page);
-        if (!sameWords(content.after.data(), (other == two.outside.end() ? content.before : other->second.after).data(), PAGE)) return false;
-    }
-    return true;
+
+// How many calls the two runs of the game's code make to the same functions; SIZE_MAX if all.
+size_t callsInCommon(const MockRun::Impl& a, const MockRun::Impl& b) {
+    auto functions = [&](const MockRun::Impl& run) {
+        std::vector<uint32_t> all;
+        for (const Call& c : run.calls) if (c.function != STRING_TIDY && c.function != OPERATOR_DELETE) all.push_back(c.function >= run.stackLow && c.function < run.stackHigh ? run.stackLow : c.function);
+        return all;
+    };
+    const std::vector<uint32_t> x = functions(a), y = functions(b);
+    const size_t n = std::min(x.size(), y.size());
+    for (size_t i = 0; i < n; i++) if (x[i] != y[i]) return i;
+    return x.size() == y.size() ? SIZE_MAX : n;
 }
 }
 
@@ -1196,19 +1225,28 @@ int runAll() {
                     }
                     if (v == Verdict::Different && mocked && !gameWipedTheStack && endedRuns.size() == 2) {
                         const std::vector<MockRun::Impl> runs = std::move(endedRuns);
-                        const leftovers::Memory memory = leftovers::ofTheGame();
+                        const std::vector<Left> left = std::move(whatWasLeft);
                         endedRuns.clear();
+                        whatWasLeft.clear();
                         Rng sameStart = seedFor(i);
                         std::string unused;
                         undo::wanted = otherLeftovers = true;
                         const Verdict elsewhere = c.run(sameStart, unused, mocked);
                         undo::wanted = otherLeftovers = false;
-                        size_t agree = 0;
-                        const bool calls = endedRuns.size() == 2 && compareRuns(runs[0], endedRuns[0], nullptr, SIZE_MAX, &agree).empty();
-                        if (elsewhere != Verdict::Fault && (!calls || !leftovers::same(memory, leftovers::ofTheGame()))) {
-                            const std::string before = compareRuns(runs[0], runs[1], nullptr, agree);
-                            if (before.empty()) { v = Verdict::Fault; detail = "the game's code goes by what earlier calls left on the stack"; }
-                            else detail = before;
+                        if (elsewhere != Verdict::Fault && endedRuns.size() == 2 && !whatWasLeft.empty()) {
+                            const size_t common = leftovers::callsInCommon(runs[0], endedRuns[0]);
+                            bool varies = false;
+                            std::string real;
+                            if (left.size() == 2) real = leftovers::difference(left[0], left[1], whatWasLeft[0], varies);
+                            const std::string calls = compareRuns(runs[0], runs[1], &endedRuns[0], common);
+                            if (!calls.empty()) real += (real.empty() ? "" : "; ") + calls;
+                            // what the method returns, a fault, and its caller's frame count as long as the game's code goes the same way both times
+                            const bool elseDifferent = detail.starts_with("returned") || detail.starts_with("only the rewrite") || detail.find("its caller's stack frame") != std::string::npos;
+                            const bool decimal = detail.find('.') != std::string::npos && detail.starts_with("returned");
+                            const bool returnsOther = detail.starts_with("returned") && (decimal ? runs[0].decimal != endedRuns[0].decimal : uint32_t(runs[0].whole) != uint32_t(endedRuns[0].whole));
+                            if (real.empty() && common == SIZE_MAX && elseDifferent && !returnsOther) real = detail;
+                            if (!real.empty()) detail = real;
+                            else { v = Verdict::Fault; detail = "the game's code goes by what earlier calls left on the stack"; }
                         }
                         gameWipedTheStack = false;
                     }
