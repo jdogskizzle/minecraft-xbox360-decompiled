@@ -23,13 +23,31 @@ struct Heap {
     // freed blocks up to 4 KB are kept per 16-byte size class and reused first
     static constexpr uint32_t SMALL_LIMIT = 4096;
     std::vector<uint32_t> small[SMALL_LIMIT / 16 + 1];
+    // What changed since keep(), for goBack() to undo from the last change to the first. Copying the lists instead takes
+    // a tenth of a second when the game has made all its objects.
+    struct Change { enum Kind { USED, FREE, SMALL_TAKEN, SMALL_ADDED } kind; uint32_t address, size; };          // size: what it was before, 0 for not in the list
+    std::vector<Change> changes;
+    bool keeping = false;
+    void note(typename Change::Kind kind, uint32_t address, uint32_t size) { if (keeping) changes.push_back({kind, address, size}); }
+    void setUsed(uint32_t a, uint32_t size) {
+        auto [at, added] = used.try_emplace(a, size);
+        note(Change::USED, a, added ? 0 : at->second);
+        at->second = size;
+    }
+    void setFree(uint32_t a, uint32_t size) {
+        auto [at, added] = freeBlocks.try_emplace(a, size);
+        note(Change::FREE, a, added ? 0 : at->second);
+        at->second = size;
+    }
+    std::map<uint32_t, uint32_t>::iterator dropFree(std::map<uint32_t, uint32_t>::iterator at) { note(Change::FREE, at->first, at->second); return freeBlocks.erase(at); }
     void init(uint32_t lo, uint32_t hi) { freeBlocks[lo] = hi - lo; }
     uint32_t alloc(uint32_t size, uint32_t align) {
         size = (size + 15) & ~15u; if (!size) size = 16;
         std::lock_guard g(lock);
         if (size <= SMALL_LIMIT && align <= 16 && !small[size / 16].empty()) {
             uint32_t a = small[size / 16].back(); small[size / 16].pop_back();
-            used[a] = size;
+            note(Change::SMALL_TAKEN, a, size);
+            setUsed(a, size);
             std::memset(g_base + a, 0, size);
             return a;
         }
@@ -37,40 +55,42 @@ struct Heap {
             uint32_t start = (it->first + align - 1) & ~(align - 1), pad = start - it->first;
             if (it->second < pad + size) continue;
             uint32_t blockStart = it->first, blockSize = it->second;
-            freeBlocks.erase(it);
-            if (pad) freeBlocks[blockStart] = pad;
-            if (blockSize > pad + size) freeBlocks[start + size] = blockSize - pad - size;
-            used[start] = size;
+            dropFree(it);
+            if (pad) setFree(blockStart, pad);
+            if (blockSize > pad + size) setFree(start + size, blockSize - pad - size);
+            setUsed(start, size);
             std::memset(g_base + start, 0, size);
             return start;
         }
         return 0;
     }
-    // the state of the heap, for the harness to go back to
-    struct State { std::map<uint32_t, uint32_t> freeBlocks; std::unordered_map<uint32_t, uint32_t> used; std::vector<uint32_t> small[SMALL_LIMIT / 16 + 1]; };
-    void keep(State& state) {
+    void keep() { std::lock_guard g(lock); changes.clear(); keeping = true; }
+    void goBack() {
         std::lock_guard g(lock);
-        state.freeBlocks = freeBlocks; state.used = used;
-        for (size_t i = 0; i < std::size(small); i++) state.small[i] = small[i];
-    }
-    void goBack(const State& state) {
-        std::lock_guard g(lock);
-        freeBlocks = state.freeBlocks; used = state.used;
-        for (size_t i = 0; i < std::size(small); i++) small[i] = state.small[i];
+        for (auto change = changes.rbegin(); change != changes.rend(); ++change) {
+            const auto [kind, address, size] = *change;
+            if (kind == Change::SMALL_TAKEN) small[size / 16].push_back(address);
+            else if (kind == Change::SMALL_ADDED) small[size / 16].pop_back();
+            else if (kind == Change::USED) { if (size) used[address] = size; else used.erase(address); }
+            else if (size) freeBlocks[address] = size;
+            else freeBlocks.erase(address);
+        }
+        changes.clear();
+        keeping = false;
     }
     bool owns(uint32_t a) { std::lock_guard g(lock); return used.count(a); }
     void free(uint32_t a) {
         std::lock_guard g(lock);
         auto u = used.find(a); if (u == used.end()) return;
-        uint32_t start = a, size = u->second; used.erase(u);
-        if (size <= SMALL_LIMIT) { small[size / 16].push_back(start); return; }
+        uint32_t start = a, size = u->second; note(Change::USED, a, size); used.erase(u);
+        if (size <= SMALL_LIMIT) { small[size / 16].push_back(start); note(Change::SMALL_ADDED, start, size); return; }
         auto next = freeBlocks.lower_bound(start);
-        if (next != freeBlocks.end() && start + size == next->first) { size += next->second; next = freeBlocks.erase(next); }
+        if (next != freeBlocks.end() && start + size == next->first) { size += next->second; next = dropFree(next); }
         if (next != freeBlocks.begin()) {
             auto prev = std::prev(next);
-            if (prev->first + prev->second == start) { prev->second += size; return; }
+            if (prev->first + prev->second == start) { setFree(prev->first, prev->second + size); return; }
         }
-        freeBlocks[start] = size;
+        setFree(start, size);
     }
     bool containing(uint32_t a, uint32_t& base, uint32_t& size) {
         std::lock_guard g(lock);
@@ -80,12 +100,11 @@ struct Heap {
     uint32_t sizeOf(uint32_t a) { std::lock_guard g(lock); auto u = used.find(a); return u == used.end() ? 0 : u->second; }
 };
 Heap virtualHeap, physicalHeap, gameHeap;
-Heap::State keptVirtual, keptPhysical, keptGame;
 } // namespace
 
 // For the harness, which undoes what a run did: the same allocations afterwards lead to the same addresses.
-void keepHeaps() { virtualHeap.keep(keptVirtual); physicalHeap.keep(keptPhysical); gameHeap.keep(keptGame); }
-void putHeapsBack() { virtualHeap.goBack(keptVirtual); physicalHeap.goBack(keptPhysical); gameHeap.goBack(keptGame); }
+void keepHeaps() { virtualHeap.keep(); physicalHeap.keep(); gameHeap.keep(); }
+void putHeapsBack() { virtualHeap.goBack(); physicalHeap.goBack(); gameHeap.goBack(); }
 
 static constexpr size_t ADDRESS_SPACE = 0x100000000ull, BEYOND_END = 0x10000;      // the guest's 4 GB, and a gap after them
 static int physicalMemory = -1;      // the memory object behind the three mirrors

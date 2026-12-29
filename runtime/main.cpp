@@ -29,6 +29,8 @@
 
 extern std::unordered_map<size_t, const char*> XamExports, XboxKernelExports;
 
+namespace mcx::harness::undo { bool keepPage(uint32_t address); }          // harness.cpp: true if a write there failed only because the harness watches memory
+
 namespace mcx {
 
 int selfTest();
@@ -181,6 +183,10 @@ void returnFromCallOfNothing(void* context) {
 }
 
 void onFault(int sig, siginfo_t* info, void* context) {
+    if (sig == SIGSEGV) {
+        const uintptr_t at = reinterpret_cast<uintptr_t>(info->si_addr), base = reinterpret_cast<uintptr_t>(g_base);
+        if (at >= base && at < base + 0x100000000ull && harness::undo::keepPage(uint32_t(at - base))) return;          // memory the harness watches
+    }
     if (harness::guard) {
         uintptr_t at = reinterpret_cast<uintptr_t>(info->si_addr), base = reinterpret_cast<uintptr_t>(g_base);
         harness::fatalText[0] = 0;

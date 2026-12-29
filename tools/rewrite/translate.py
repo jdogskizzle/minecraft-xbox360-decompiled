@@ -762,9 +762,28 @@ class Translator:
     def stable(self, load):
         """memory that does not change while a function runs: the game's constants and the globals that hold its objects"""
         a = load[2]
-        return a[0] == 'c' and 0x82000000 <= a[1] < 0x821E0000 or a[0] == 'c' and 0x82C10000 <= a[1] < 0x82D18000 and self.global_stable(a[1])
+        return a[0] == 'c' and 0x82000000 <= a[1] < 0x821E0000 or a[0] == 'c' and 0x82C10000 <= a[1] < 0x82D18000 and a[1] not in self.written_globals() and self.global_stable(a[1])
 
     def global_stable(self, address): return True
+
+    def written_globals(self):
+        """the globals that the function itself writes: what it read of them before is the old value"""
+        if not hasattr(self, 'own_globals'):
+            self.own_globals = set()
+            for b in self.f.blocks.values(): self.globals_of(b, {})
+            upper = {i.args[0]: int(i.args[1]) << 16 for b in self.f.blocks.values() for i in b.code if i.op == 'lis'}          # the upper half may have been loaded in a block before
+            for b in self.f.blocks.values(): self.globals_of(b, dict(upper))
+        return self.own_globals
+
+    def globals_of(self, block, known):
+        for i in block.code:
+            m = re.fullmatch(r'(-?\d+)\((r\d+)\)', i.args[1]) if i.op in STORED and len(i.args) > 1 else None
+            if m and m[2] in known: self.own_globals.add((known[m[2]] + int(m[1])) & 0xFFFFFFFF)
+            made = None
+            if i.op == 'lis': made = int(i.args[1]) << 16
+            elif i.op == 'addi' and i.args[1] in known: made = known[i.args[1]] + int(i.args[2])
+            for r in i.writes: known.pop(r, None)
+            if made is not None: known[i.args[0]] = made
 
     def loads(self, e): return any(x[0] == 'ld' and not self.stable(x) for x in walk(e))
 
@@ -878,7 +897,10 @@ class Translator:
         return o in self.reached or any(b <= o and not any(b < e <= o for e in self.escaped) for b in self.indexed)
 
     def pointed_at(self, o):
-        return any(i.op == 'addi' and i.args[1:] == ['r1', str(o)] and i.args[0] != 'r1' for b in self.f.blocks.values() for i in b.code)
+        """is the address of the object that it begins, or of one that begins less than two words before, handed on? (a function that
+        returns a position and a yes or no fills in both)"""
+        starts = {str(o - k) for k in range(2 * 4)}
+        return any(i.op == 'addi' and i.args[1] == 'r1' and i.args[2] in starts and i.args[0] != 'r1' for b in self.f.blocks.values() for i in b.code)
 
     def origin(self, e):
         """an expression with the variables that only keep a value replaced by that value"""

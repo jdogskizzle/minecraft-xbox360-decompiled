@@ -10,6 +10,7 @@
 #include "guest.h"
 #include <mcx/harness.h>
 #include <algorithm>
+#include <array>
 #include <csetjmp>
 #include <csignal>
 #include <execinfo.h>
@@ -57,10 +58,11 @@ uint8_t* copies = nullptr;
 std::vector<uint8_t> behindTheBlock;                        // between the end of the sandbox and the end of its last page
 void watch(uint32_t block, uint32_t bytes);
 void watchRealRun();
-void letGo();                                               // memory can be written again
+void letGo();                                               // the run is over
 void putBack();
 std::map<uint32_t, Page> changedPages();                    // what the last watched run wrote
-bool keepPage(uint32_t address);                            // true if a write there failed only because memory is watched
+bool keepPage(uint32_t address);                            // true if a write there failed only because memory is closed
+void opened(uint32_t page);                                 // a page that can be written from now on, to be closed again before the next run
 }
 
 // The objects that the code under test makes: with calls mocked, operator new hands out pieces of this memory, the same ones to the
@@ -637,7 +639,12 @@ struct MockRun::Impl {
     bool ranForReal = false;              // a function ran since then that is not answered here, and may have left anything in them
     void rememberNumbers(const PPCContext& ctx) { ranForReal = false; numbersBefore[0] = ctx.f1.u64; numbersBefore[1] = ctx.f2.u64; numbersBefore[2] = ctx.f3.u64; }
     std::vector<Call> calls;
+    // Calls of functions that are not answered but run: what they were given. A function that ignores an argument would never show that it is
+    // wrong, though another class's version of the same method uses it.
+    struct Passed { uint32_t function; bool virtually; uint64_t r[8], f[FLOAT_ARGUMENTS]; uint8_t width[8]; int integers, floats; };
+    std::vector<Passed> passed;
 };
+bool calledVirtually = false;          // by the game's code, just now
 
 std::set<uint32_t>& transparent() { static std::set<uint32_t> s; return s; }
 thread_local void* mock = nullptr;
@@ -713,8 +720,23 @@ bool mockCall(const char* function, PPCContext& ctx, uint8_t*) {
     if (isEntry) m.rememberNumbers(ctx);
     if (transparent().count(address) && (isEntry || !answeredFor().count(address))) {
         if (isEntry) m.entered = true; else m.ranForReal = true;
-        if (!isEntry) keepGenerator(m.block, address, ctx.r3.u32);
+        if (!isEntry) {
+            keepGenerator(m.block, address, ctx.r3.u32);
+            constexpr size_t MOST_PASSED = 20000;
+            if (m.passed.size() < MOST_PASSED) {
+                MockRun::Impl::Passed p{address, calledVirtually};
+                const PPCRegister* gpr[8] = {&ctx.r3, &ctx.r4, &ctx.r5, &ctx.r6, &ctx.r7, &ctx.r8, &ctx.r9, &ctx.r10};
+                for (int i = 0; i < 8; i++) p.r[i] = gpr[i]->u64;
+                const PPCRegister* fpr[FLOAT_ARGUMENTS] = {&ctx.f1, &ctx.f2, &ctx.f3, &ctx.f4, &ctx.f5, &ctx.f6, &ctx.f7, &ctx.f8, &ctx.f9, &ctx.f10, &ctx.f11, &ctx.f12, &ctx.f13};
+                for (int i = 0; i < FLOAT_ARGUMENTS; i++) p.f[i] = fpr[i]->u64;
+                p.integers = abi::lastCallIntegers; p.floats = abi::lastCallFloats;
+                std::memcpy(p.width, abi::lastCallWidth, 8);
+                m.passed.push_back(p);
+            }
+        }
+        calledVirtually = false;
         abi::lastCallIntegers = abi::lastCallFloats = -1; return false; }
+    calledVirtually = false;
     if (!m.entered && address == m.entry) { m.entered = true; abi::lastCallIntegers = abi::lastCallFloats = -1; return false; }
     return answer(ctx, address);
 }
@@ -916,6 +938,37 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite, const Mock
     }
     if (a.size() != b.size())
         return "the game's code made " + std::to_string(a.size()) + " calls, the rewrite " + std::to_string(b.size()) + (a.size() > b.size() ? "; first missing: " + name(a[n].function) : "; first extra: " + name(b[n].function));
+    // functions that ran: compared where both sides called the same one equally often (the rewrite may call its own version directly, which nothing sees)
+    using Passed = MockRun::Impl::Passed;
+    std::map<uint32_t, std::array<std::vector<const Passed*>, 3>> ran;
+    for (const Passed& p : game.impl->passed) ran[p.function][0].push_back(&p);
+    for (const Passed& p : rewrite.impl->passed) ran[p.function][1].push_back(&p);
+    if (gameBefore) for (const Passed& p : gameBefore->impl->passed) ran[p.function][2].push_back(&p);
+    for (const auto& [function, lists] : ran) {
+        const auto& [inGame, inRewrite, inGameBefore] = lists;
+        if (inGame.size() != inRewrite.size()) continue;
+        const FunctionFacts* facts = factsOf(function);
+        for (size_t i = 0; i < inGame.size(); i++) {
+            const Passed &g = *inGame[i], &w = *inRewrite[i];
+            if (w.integers < 0) continue;          // not a call of the rewrite itself
+            const Passed* before = inGameBefore.size() == inGame.size() ? inGameBefore[i] : nullptr;
+            for (int k = 0; k < 8; k++) {
+                if (!(w.integers >> k & 1) || uint32_t(g.r[k]) == NOT_PASSED || before && before->r[k] != g.r[k]) continue;
+                if (!g.virtually && facts && !(facts->reads >> k & 1)) continue;
+                const uint64_t keep = w.width[k] == 8 ? ~0ull : (1ull << 8 * w.width[k]) - 1;
+                if (same(g.r[k] & keep, w.r[k] & keep, w.width[k])) continue;
+                char t[200]; std::snprintf(t, sizeof t, "call %zu of %s, which runs, argument %d: 0x%llX in the game, 0x%llX in the rewrite", i + 1, name(function).c_str(), k + 1, (unsigned long long)g.r[k], (unsigned long long)w.r[k]);
+                return t;
+            }
+            for (int k = 0; k < std::min(w.floats, FLOAT_ARGUMENTS); k++) {
+                if (g.f[k] == w.f[k] || before && before->f[k] != g.f[k] || !g.virtually && facts && k >= facts->numbers) continue;
+                double x, y; std::memcpy(&x, &g.f[k], 8); std::memcpy(&y, &w.f[k], 8);
+                if (x == NUMBER_NOT_PASSED || x != x && y != y) continue;
+                char t[200]; std::snprintf(t, sizeof t, "call %zu of %s, which runs, float argument %d: %g in the game, %g in the rewrite", i + 1, name(function).c_str(), k + 1, x, y);
+                return t;
+            }
+        }
+    }
     return "";
 }
 
@@ -1183,6 +1236,7 @@ void unknownCall(PPCContext& ctx, uint32_t target) {
 void callIndirect(PPCContext& ctx, uint8_t* base, uint32_t target) {
     PPCFunc* f = nullptr;
     if (target >= PPC_CODE_BASE && target < PPC_IMAGE_BASE + PPC_IMAGE_SIZE) f = PPC_LOOKUP_FUNC(base, target);
+    calledVirtually = mock && f;
     if (f) f(ctx, base); else unknownCall(ctx, target);
 }
 }
@@ -1191,11 +1245,10 @@ namespace mcx::harness {
 // An artificial object's garbage pointers lead to memory nobody mapped: give each page touched zeros (this only ever
 // runs in the forked copy), up to a limit, and let the faulting instruction run again.
 bool demandPage(uint32_t guestAddress) {
-    if (undo::keepPage(guestAddress)) return true;
     if (inFunctionTable(guestAddress)) return false;
     if (++demandPages > 4000) return false;
     void* page = mmap(g_base + (guestAddress & ~0xFFFu), 0x1000, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (page != MAP_FAILED) mappedOnDemand.push_back(guestAddress & ~0xFFFu);
+    if (page != MAP_FAILED) { mappedOnDemand.push_back(guestAddress & ~0xFFFu); undo::opened(guestAddress & ~0xFFFu); }
     return page != MAP_FAILED;
 }
 }
@@ -1222,6 +1275,34 @@ template <class F> void stretches(F each) {
 }
 void allow(int access) { stretches([&](uint64_t from, uint64_t to) { if (mprotect(g_base + from, to - from, access)) fatal("harness: cannot change the access to memory"); }); }
 }
+// Closing all memory for writing takes the kernel tens of milliseconds, as does opening it. So it stays closed from the first watched run
+// of a process on: a write opens its page (for the harness's own writes between the runs that is all that happens), and before the next
+// run only the pages that were opened are closed again.
+bool closed = false;
+uint32_t closedFor[3];                                      // the places that are left open: sandbox, its size, stack
+std::vector<uint32_t> openPages;
+void openEverything() {
+    if (!closed) return;
+    const uint32_t nextAt = blockAt, nextBytes = blockBytes;
+    blockAt = closedFor[0]; blockBytes = closedFor[1];          // what was closed, that is everything but the sandbox of then
+    allow(PROT_READ | PROT_WRITE);
+    blockAt = nextAt; blockBytes = nextBytes;
+    closed = false;
+    openPages.clear();
+}
+void closeEverything() {
+    const uint32_t places[] = {blockAt, blockBytes, currentStackLow};
+    if (closed && !std::equal(places, places + 3, closedFor)) openEverything();
+    if (!closed) { allow(PROT_READ); std::copy(places, places + 3, closedFor); }
+    std::sort(openPages.begin(), openPages.end());
+    for (size_t i = 0, end; i < openPages.size(); i = end) {
+        for (end = i + 1; end < openPages.size() && openPages[end] - openPages[i] == (end - i) * PAGE_BYTES;) end++;
+        if (mprotect(g_base + openPages[i], (end - i) * PAGE_BYTES, PROT_READ)) fatal("harness: cannot change the access to memory");
+    }
+    openPages.clear();
+    closed = true;
+}
+void opened(uint32_t page) { if (closed) openPages.push_back(page); }
 void watch(uint32_t block, uint32_t bytes) {
     if (watching) return;
     if (!copies) {
@@ -1232,15 +1313,11 @@ void watch(uint32_t block, uint32_t bytes) {
     blockAt = block; blockBytes = bytes; kept = 0;
     behindTheBlock.assign(ptr(block + bytes), ptr(blockEnd()));
     keepHeaps();
-    allow(PROT_READ);
+    closeEverything();
     watching = true;
 }
 void watchRealRun() { watch(realRunsFor, BLOCK); }
-void letGo() {
-    if (!watching) return;
-    watching = false;
-    allow(PROT_READ | PROT_WRITE);
-}
+void letGo() { watching = false; }
 void putBack() {
     letGo();
     if (!wanted) return;
@@ -1259,8 +1336,16 @@ std::map<uint32_t, Page> changedPages() {
     return all;
 }
 bool keepPage(uint32_t address) {
-    if (!watching || leftOut(address) || kept == MOST_PAGES) return false;
+    if (!closed || leftOut(address)) return false;
     const uint32_t page = pageOf(address);
+    if (std::find(openPages.begin(), openPages.end(), page) != openPages.end()) return false;          // open already: something else is wrong
+    if (!watching) {
+        if (openPages.size() >= MOST_PAGES) { openEverything(); return true; }
+        openPages.push_back(page);
+        return !mprotect(g_base + page, PAGE_BYTES, PROT_READ | PROT_WRITE);
+    }
+    if (kept == MOST_PAGES) return false;
+    openPages.push_back(page);
     std::memcpy(copies + size_t(kept) * PAGE_BYTES, g_base + page, PAGE_BYTES);
     keptAt[kept++] = page;
     return !mprotect(g_base + page, PAGE_BYTES, PROT_READ | PROT_WRITE);
