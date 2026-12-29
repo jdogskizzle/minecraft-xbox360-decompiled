@@ -70,7 +70,7 @@ void opened(uint32_t page);                                 // a page that can b
 namespace made {
 constexpr uint32_t ROOM = 0x20000, LARGEST = 0x4000, GAP = 16;
 uint32_t at = 0, used = 0, mostUsed = 0;
-std::vector<uint8_t> initial, afterGame, afterGameBefore;
+std::vector<uint8_t> initial, afterGame, afterGameBefore, afterFirst;          // afterFirst: of the first run, and kept
 }
 // MCX_HARNESS_ONES=1: the canned answer that stands for "yes" is also the address of an object, one of its own. With a plain 1, code that
 // takes the answer for an object reads and writes at address 1, over what it wrote through an answer of 0: a stack address half over
@@ -80,7 +80,7 @@ constexpr uint32_t ROOM = 0x2000, PLACE = 0x1001;          // an address of whic
 uint32_t at = 0;
 }
 // The game's own memory outside the sandbox that a watched run changed (see undo): the pages as the game's code left them.
-std::map<uint32_t, Page> outsideAfterGame, outsideAfterGameBefore;
+std::map<uint32_t, Page> outsideAfterGame, outsideAfterGameBefore, outsideAfterFirst;
 bool leaveOutVarying = false;          // the game's code ran twice: where its own two results differ, nothing can be compared
 
 namespace {
@@ -280,6 +280,7 @@ void resetFirstTimeFlags() { for (uint32_t flag : firstTimeFlags) store32(flag, 
 // the rewrite leaves there has to be what the game's code left.
 constexpr uint32_t GLOBALS = 0x82C10000, GLOBALS_END = 0x82D18000, PAGE = 0x1000;
 std::vector<uint8_t> globalsAtStart;
+std::map<uint32_t, std::vector<uint8_t>> globalsAfterFirst;     // and of the first run, kept
 std::map<uint32_t, std::vector<uint8_t>> globalsAfterGame;      // the pages the game's run changed, as it left them
 
 void resetGlobals(bool keepGameResult) {
@@ -306,6 +307,9 @@ std::string callersFrameChanged;
 // put back. What it does after that is not what its code says. Above the arguments, its own caller's frame shows it.
 constexpr uint32_t ARGUMENTS_END = 0xD0;
 bool gameWipedTheStack = false;
+extern int runsMade;
+extern uint32_t stackBefore;
+std::vector<uint8_t> blockAfterGame;             // as the first run of the game's code left it
 
 uint8_t* callersFrame() { return g_base + abi::require().r1.u32 + CALLERS_OWN; }
 void refillCallersFrame() { std::memset(callersFrame(), UNTOUCHED, CALLERS_END - CALLERS_OWN); }
@@ -329,6 +333,9 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
     callersFrameAfterGame.clear();
     callersFrameChanged.clear();
     gameWipedTheStack = false;
+    runsMade = 0;
+    stackBefore = 0;
+    blockAfterGame.clear();
     refillCallersFrame();
     for (BigArgument& big : bigArguments) big.afterGame.clear();
     // memory outside the sandbox that earlier runs may have written through null or garbage pointers
@@ -463,11 +470,14 @@ void between(Sandbox& sandbox) {
         big.afterGame.assign(ptr(big.address), ptr(big.address) + big.initial.size());
     }
     sandbox.afterGame.assign(ptr(sandbox.block[0]), ptr(sandbox.block[0]) + BLOCK);
+    const bool first = blockAfterGame.empty();
+    if (first) blockAfterGame = sandbox.afterGame;
     made::afterGameBefore = std::move(made::afterGame);
     made::afterGame.assign(ptr(made::at), ptr(made::at) + made::ROOM);
     std::memcpy(ptr(made::at), made::initial.data(), made::ROOM);
     outsideAfterGameBefore = std::move(outsideAfterGame);
     outsideAfterGame = undo::changedPages();
+    if (first) { made::afterFirst = made::afterGame; outsideAfterFirst = outsideAfterGame; }
     undo::putBack();
     std::memcpy(ptr(sandbox.block[0]), sandbox.initial.data(), BLOCK);
     if (!sandbox.below.empty()) std::memcpy(ptr(sandbox.block[0]) - BELOW, sandbox.below.data(), BELOW);
@@ -480,6 +490,7 @@ void between(Sandbox& sandbox) {
     guarded([] { std::memset(g_base, 0, 0x2000); });          // a null pointer led there
     guarded(clearEndsOfMemory);   // and a small negative one here
     resetGlobals(true);
+    if (first) globalsAfterFirst = globalsAfterGame;
     resetFirstTimeFlags();
     for (uint32_t page : mappedOnDemand) madvise(ptr(page), 0x1000, MADV_DONTNEED);
     for (const Outside& saved : pointedAt)
@@ -633,8 +644,9 @@ struct Call {
 };
 
 struct MockRun::Impl {
-    uint32_t entry; bool entered; uint64_t seed;
-    uint32_t block, object, stackLow, stackHigh;
+    uint32_t entry = 0; bool entered = false; uint64_t seed = 0;
+    uint32_t block = 0, object = 0, stackLow = 0, stackHigh = 0;
+    int number = 0;
     uint64_t numbersBefore[COMPUTED_NUMBERS] = {};      // f1 to f3 as the last call left them
     bool ranForReal = false;              // a function ran since then that is not answered here, and may have left anything in them
     void rememberNumbers(const PPCContext& ctx) { ranForReal = false; numbersBefore[0] = ctx.f1.u64; numbersBefore[1] = ctx.f2.u64; numbersBefore[2] = ctx.f3.u64; }
@@ -653,14 +665,30 @@ MockRun::MockRun(uint32_t entry, bool entered, const Sandbox& sandbox, int copy,
     impl->entry = entry; impl->entered = entered; impl->seed = seed;
     impl->block = sandbox.block[copy]; impl->object = sandbox.block[copy] + MOCK;
     impl->stackLow = currentStackLow; impl->stackHigh = currentStackHigh;
+    impl->number = runsMade++;
 }
-MockRun::~MockRun() { delete impl; }
+// The runs of the test that ended last, in the order in which they were made: the game's code first, then the rewrite.
+std::vector<MockRun::Impl> endedRuns;
+int runsMade = 0;
+bool otherLeftovers = false;          // give the game's code another stack and other upper halves this time
+constexpr uint32_t OTHER_STACK = 0x400, OTHER_HALVES = 0x3C96A1D7;
+uint32_t stackBefore = 0;             // while the game's code runs elsewhere on the stack: where it was
+MockRun::~MockRun() {
+    if (impl->number < 2) {
+        if (endedRuns.size() < 2) endedRuns.resize(2);
+        endedRuns[impl->number] = std::move(*impl);
+    }
+    delete impl;
+}
 void MockRun::on() {
     made::used = 0;
     if (undo::wanted) undo::watch(impl->block, BLOCK);
     mock = impl;
 }
-void MockRun::off() { mock = nullptr; undo::letGo(); }
+void MockRun::off() {
+    if (stackBefore) { abi::require().r1.u32 = stackBefore; stackBefore = 0; }
+    mock = nullptr; undo::letGo();
+}
 bool mockingAvailable() {
 #ifdef MCX_HARNESS_BUILD
     return true;
@@ -720,6 +748,14 @@ bool mockCall(const char* function, PPCContext& ctx, uint8_t*) {
     if (isEntry) m.rememberNumbers(ctx);
     if (transparent().count(address) && (isEntry || !answeredFor().count(address))) {
         if (isEntry) m.entered = true; else m.ranForReal = true;
+        if (isEntry && otherLeftovers && m.number == 0 && !stackBefore) {
+            constexpr uint32_t CALLERS_FRAME = 0x100;
+            stackBefore = ctx.r1.u32;
+            ctx.r1.u32 -= OTHER_STACK;
+            std::memcpy(g_base + ctx.r1.u32, g_base + stackBefore, CALLERS_FRAME);
+            for (PPCRegister* r : {&ctx.r3, &ctx.r4, &ctx.r5, &ctx.r6, &ctx.r7, &ctx.r8, &ctx.r9, &ctx.r10})
+                if (r->u64 >> 32 == JUNK) r->u64 = uint64_t(OTHER_HALVES) << 32 | r->u32;
+        }
         if (!isEntry) {
             keepGenerator(m.block, address, ctx.r3.u32);
             constexpr size_t MOST_PASSED = 20000;
@@ -743,11 +779,16 @@ bool mockCall(const char* function, PPCContext& ctx, uint8_t*) {
 
 constexpr uint32_t MEMORY_COPY = 0x82B8E8B0, SPRITE_FROM_CORNERS = 0x829C83E0, SPRITE_FROM_INDEX = 0x829C8990, SPRITE_BYTES = 24;
 
+constexpr uint32_t SAME_TYPE = 0x82B8E4B8;          // std::type_info's operator==
+
 bool answer(PPCContext& ctx, uint32_t address) {
     MockRun::Impl& m = *static_cast<MockRun::Impl*>(mock);
     // Parts of building and freeing a string: answered without counting, since the game inlines them in different
     // ways (and frees only long strings, which it reads from memory a mocked constructor never filled).
     if (address == WCSLEN || address == STRING_TIDY || address == OPERATOR_DELETE) { ctx.r3.u64 = 0; return true; }
+    // Whether two types are the same: a made-up answer could be "no" for a type and itself, and one with other bits set than the lowest is
+    // "yes" to code that looks at the whole word and "no" to code that looks at the last byte.
+    if (address == SAME_TYPE) { ctx.r3.u64 = ctx.r3.u32 == ctx.r4.u32; return true; }
     // nothing after a throw is meaningful (0x821E0018 builds a bad_weak_ptr just before the game throws it)
     if (address == THROWS_OUT_OF_RANGE || address == 0x821E0018) fatal("harness: the code throws here");
     // nor after the console was told to start another program: that never returns, and the game's code has no way on from there
@@ -838,7 +879,8 @@ bool answer(PPCContext& ctx, uint32_t address) {
     return true;
 }
 
-std::string compareCalls(const MockRun& game, const MockRun& rewrite, const MockRun* gameBefore) {
+// Compares at most the first `atMost` calls; `parted` becomes the number of calls up to which the two agree.
+std::string compareRuns(const MockRun::Impl& game, const MockRun::Impl& rewrite, const MockRun::Impl* gameBefore, size_t atMost = SIZE_MAX, size_t* parted = nullptr) {
     // Freeing a string is left out: the game's inlined destructor only calls these for a long string, and
     // reads that from memory a mocked constructor never filled.
     auto relevant = [](const std::vector<Call>& all) {
@@ -846,10 +888,14 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite, const Mock
         for (const Call& c : all) if (c.function != STRING_TIDY && c.function != OPERATOR_DELETE) out.push_back(c);
         return out;
     };
-    const std::vector<Call> a = relevant(game.impl->calls), b = relevant(rewrite.impl->calls);
-    const std::vector<Call> before = gameBefore ? relevant(gameBefore->impl->calls) : a;
+    std::vector<Call> a = relevant(game.calls), b = relevant(rewrite.calls);
+    if (a.size() > atMost) a.resize(atMost);
+    if (b.size() > atMost) b.resize(atMost);
+    if (parted) *parted = 0;
+    const std::vector<Call> before = gameBefore ? relevant(gameBefore->calls) : a;
     auto varies = [&](size_t i, int k) { return i < before.size() && before[i].function == a[i].function && before[i].r[k] != a[i].r[k]; };
     auto name = [](uint32_t f) { char t[16]; std::snprintf(t, sizeof t, "0x%08X", f); return std::string(t); };
+    auto onTheStack = [&](uint32_t f) { return f >= game.stackLow && f < game.stackHigh; };
     bool partsAtAFunction = false;
     for (size_t i = 0; i < std::min(a.size(), b.size()); i++) if (a[i].function != b[i].function) { partsAtAFunction = true; break; }
     if (getenv("MCX_HARNESS_DEBUG") && (a.size() != b.size() || partsAtAFunction || getenv("MCX_HARNESS_ALL"))) {      // both sequences, for working out where they part
@@ -865,16 +911,17 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite, const Mock
         if (width == 8) return x64 == y64 || same(x64 >> 32, y64 >> 32, 4) && same(uint32_t(x64), uint32_t(y64), 4);          // a structure of two words (a list and its length), or a number
         uint32_t x = uint32_t(x64), y = uint32_t(y64);
         if (x == y) return true;
-        uint32_t bx = game.impl->block, by = rewrite.impl->block;
+        uint32_t bx = game.block, by = rewrite.block;
         if (x >= bx && x < bx + BLOCK && y >= by && y < by + BLOCK) return x - bx == y - by;
-        auto stack = [&](uint32_t v) { return v >= game.impl->stackLow && v < game.impl->stackHigh; };
+        auto stack = [&](uint32_t v) { return v >= game.stackLow && v < game.stackHigh; };
         // the same address on the stack, read from one byte beside it (a text the test did not fill holds what was there)
-        const uint32_t top = game.impl->stackLow & 0xFF000000;
+        const uint32_t top = game.stackLow & 0xFF000000;
         return alike(x, y) && !(x >= 0x40000000 && x < 0x80000000) || stack(x) && stack(y) || stack(top | x >> 8) && stack(top | y >> 8) || besideTheStack(x) && besideTheStack(y);
     };
     size_t n = std::min(a.size(), b.size());
     for (size_t i = 0; i < n; i++) {
-        if (a[i].function != b[i].function)
+        if (parted) *parted = i;
+        if (a[i].function != b[i].function && !(onTheStack(a[i].function) && onTheStack(b[i].function)))          // garbage taken for an object leads to the stack
             return "call " + std::to_string(i + 1) + ": the game's code called " + name(a[i].function) + ", the rewrite " + name(b[i].function);
         if (a[i].function == STRING_CONSTRUCTOR) {
             if (a[i].text != b[i].text) return "call " + std::to_string(i + 1) + ": the string is \"" + a[i].text + "\" in the game, \"" + b[i].text + "\" in the rewrite";
@@ -936,14 +983,16 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite, const Mock
                 return "call " + std::to_string(i + 1) + " to " + name(b[i].function) + ": the rewrite does not pass number " + std::to_string(k + 1);
         }
     }
+    if (parted) *parted = n;
     if (a.size() != b.size())
         return "the game's code made " + std::to_string(a.size()) + " calls, the rewrite " + std::to_string(b.size()) + (a.size() > b.size() ? "; first missing: " + name(a[n].function) : "; first extra: " + name(b[n].function));
+    if (atMost != SIZE_MAX) return "";
     // functions that ran: compared where both sides called the same one equally often (the rewrite may call its own version directly, which nothing sees)
     using Passed = MockRun::Impl::Passed;
     std::map<uint32_t, std::array<std::vector<const Passed*>, 3>> ran;
-    for (const Passed& p : game.impl->passed) ran[p.function][0].push_back(&p);
-    for (const Passed& p : rewrite.impl->passed) ran[p.function][1].push_back(&p);
-    if (gameBefore) for (const Passed& p : gameBefore->impl->passed) ran[p.function][2].push_back(&p);
+    for (const Passed& p : game.passed) ran[p.function][0].push_back(&p);
+    for (const Passed& p : rewrite.passed) ran[p.function][1].push_back(&p);
+    if (gameBefore) for (const Passed& p : gameBefore->passed) ran[p.function][2].push_back(&p);
     for (const auto& [function, lists] : ran) {
         const auto& [inGame, inRewrite, inGameBefore] = lists;
         if (inGame.size() != inRewrite.size()) continue;
@@ -970,6 +1019,39 @@ std::string compareCalls(const MockRun& game, const MockRun& rewrite, const Mock
         }
     }
     return "";
+}
+std::string compareCalls(const MockRun& game, const MockRun& rewrite, const MockRun* gameBefore) {
+    return compareRuns(*game.impl, *rewrite.impl, gameBefore ? gameBefore->impl : nullptr);
+}
+
+// ---- does the game's own code do the same with other leftovers? ----
+// A called function that is only answered fills nothing in, so the code may read what an earlier call left on the stack or in the upper
+// half of a register, and take it for an object. What it does from then on says nothing about the rewrite. Such a run is found by running the
+// game's code from the same start with its stack elsewhere and other upper halves.
+namespace leftovers {
+struct Memory { std::vector<uint8_t> block, made; std::map<uint32_t, Page> outside; std::map<uint32_t, std::vector<uint8_t>> globals; };
+Memory ofTheGame() { return {blockAfterGame, made::afterFirst, outsideAfterFirst, globalsAfterFirst}; }
+
+bool sameWords(const uint8_t* a, const uint8_t* b, size_t size) {
+    for (size_t o = 0; o < size; o += 4) if (!alike(word(a + o), word(b + o))) return false;
+    return true;
+}
+bool same(const Memory& a, const Memory& b) {
+    if (a.block.size() != b.block.size() || a.made.size() != b.made.size() || a.globals.size() != b.globals.size()) return false;
+    if (!sameWords(a.block.data(), b.block.data(), a.block.size()) || !sameWords(a.made.data(), b.made.data(), a.made.size())) return false;
+    for (const auto& [page, bytes] : a.globals) {
+        auto other = b.globals.find(page);
+        if (other == b.globals.end() || !sameWords(bytes.data(), other->second.data(), bytes.size())) return false;
+    }
+    auto ofTheStack = [](uint32_t page) { return page >= currentStackLow && page < currentStackHigh; };
+    for (const auto* one : {&a, &b}) for (const auto& [page, content] : one->outside) {
+        if (ofTheStack(page)) continue;
+        const Memory& two = one == &a ? b : a;
+        auto other = two.outside.find(page);
+        if (!sameWords(content.after.data(), (other == two.outside.end() ? content.before : other->second.after).data(), PAGE)) return false;
+    }
+    return true;
+}
 }
 
 // A copy of the process shares the memory through which the driver talks to the graphics card. Drawing code run on made-up objects would
@@ -1111,6 +1193,24 @@ int runAll() {
                         undo::wanted = false;
                         if (exact == Verdict::Same) v = exact;
                         else if (exact == Verdict::Different) detail = stillDifferent;
+                    }
+                    if (v == Verdict::Different && mocked && !gameWipedTheStack && endedRuns.size() == 2) {
+                        const std::vector<MockRun::Impl> runs = std::move(endedRuns);
+                        const leftovers::Memory memory = leftovers::ofTheGame();
+                        endedRuns.clear();
+                        Rng sameStart = seedFor(i);
+                        std::string unused;
+                        undo::wanted = otherLeftovers = true;
+                        const Verdict elsewhere = c.run(sameStart, unused, mocked);
+                        undo::wanted = otherLeftovers = false;
+                        size_t agree = 0;
+                        const bool calls = endedRuns.size() == 2 && compareRuns(runs[0], endedRuns[0], nullptr, SIZE_MAX, &agree).empty();
+                        if (elsewhere != Verdict::Fault && (!calls || !leftovers::same(memory, leftovers::ofTheGame()))) {
+                            const std::string before = compareRuns(runs[0], runs[1], nullptr, agree);
+                            if (before.empty()) { v = Verdict::Fault; detail = "the game's code goes by what earlier calls left on the stack"; }
+                            else detail = before;
+                        }
+                        gameWipedTheStack = false;
                     }
                     if (v == Verdict::Different && gameWipedTheStack) { v = Verdict::Fault; detail = "the game's code wrote over its own stack"; }
                     std::string line = std::to_string(i) + (v == Verdict::Same ? " S " : v == Verdict::Fault ? " F " : " D ") + detail + "\n";
