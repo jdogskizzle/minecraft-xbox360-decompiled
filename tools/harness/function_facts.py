@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """What the harness should know about the game's functions, read from their code:
   KEEPS_FIRST    they leave their first argument in r3, so that a caller goes on with it as if it were the result (BlockPos::above
-                 returns the place it filled in); a canned answer does the same
+                 returns the place it filled in), or put it away and give it back at the end, as constructors do; a canned answer
+                 does the same
   KEEPS_NUMBER   the same for f1
   IGNORES_FIRST  they do not look at r3, so what a caller leaves in it means nothing
 and which registers they read: a bit for each of r3-r10, and how many of f1-f13. A rewrite that leaves one of them out is told so.
@@ -38,6 +39,28 @@ while True:
     if not more: break
     ignoring |= more
 facts['IGNORES_FIRST'] = sorted(ignoring)
+# Puts r3 away before anything else changes it, never writes to where it is kept, and ends in no other way than by giving it back.
+REGISTERS_BACK = range(0x82B8E690, 0x82B8E6E0)          # the shared ends of functions, which load r14-r31 again and return
+def gives_first_back(a):
+    lines = machine.lines[a]
+    kept, holds, ends = None, False, 0          # holds: r3 is the first argument again, here
+    for i, line in enumerate(lines):
+        if line.startswith('L '): holds = False; continue
+        made = Instruction(line)
+        returns = made.op == 'blr' or made.op == 'b' and made.target in REGISTERS_BACK
+        if returns:
+            if not holds: return False
+            ends += 1
+        elif made.op == 'b' and not in_function(a, made.target) or made.op.rstrip('+-') in ('bctr', 'beqlr', 'bnelr', 'bltlr', 'bgelr', 'bgtlr', 'blelr'): return False
+        elif kept is None:
+            if line.split()[0] == 'mr' and line.split()[1].endswith(',r3') and int(line.split()[1][1:].split(',')[0]) >= 14: kept = line.split()[1].split(',')[0]
+            elif made.op in ('bl', 'bctrl') and made.target not in SAVING or 'r3' in made.writes: return False
+        elif line.strip() == f'mr r3,{kept}': holds = True
+        elif made.op in ('bl', 'bctrl') or 'r3' in made.writes: holds = False
+        elif kept in made.writes and not (holds and line.strip().startswith(f'ld {kept},') and line.endswith('(r1)')): return False
+    return ends > 0
+SAVING = range(0x82B8E640, 0x82B8E690)          # the shared starts of functions, which store r14-r31
+facts['KEEPS_FIRST'] = sorted(set(facts['KEEPS_FIRST']) | {a for a in machine.lines if gives_first_back(a)})
 BIT = {'KEEPS_FIRST': 1, 'KEEPS_NUMBER': 2, 'IGNORES_FIRST': 4}          # Fact in runtime/harness.cpp
 known = {}
 for kind, found in facts.items():

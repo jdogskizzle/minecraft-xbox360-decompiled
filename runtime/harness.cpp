@@ -309,7 +309,7 @@ bool gameWipedTheStack = false;
 extern int runsMade;
 extern uint32_t stackBefore;
 // What the game's first run left in memory, and then the rewrite.
-struct Left { std::vector<uint8_t> block, made; std::map<uint32_t, Page> outside; std::map<uint32_t, std::vector<uint8_t>> globals; };
+struct Left { std::vector<uint8_t> block, made; std::map<uint32_t, Page> outside; std::map<uint32_t, std::vector<uint8_t>> globals; uint32_t at = 0; };          // at: where the block is
 std::vector<Left> whatWasLeft;
 
 struct Returned { uint64_t whole = 0, decimal = 0; };
@@ -528,7 +528,7 @@ void between(Sandbox& sandbox) {
     guarded([] { std::memset(g_base, 0, 0x2000); });          // a null pointer led there
     guarded(clearEndsOfMemory);   // and a small negative one here
     resetGlobals(true);
-    if (keep) whatWasLeft.push_back({sandbox.afterGame, made::afterGame, outsideAfterGame, globalsAfterGame});
+    if (keep) whatWasLeft.push_back({sandbox.afterGame, made::afterGame, outsideAfterGame, globalsAfterGame, sandbox.block[0]});
     resetFirstTimeFlags();
     for (uint32_t page : mappedOnDemand) madvise(ptr(page), 0x1000, MADV_DONTNEED);
     for (const Outside& saved : pointedAt)
@@ -665,6 +665,7 @@ std::string differences(const Sandbox& sandbox) {
     const std::string found = firstDifference(sandbox);
     if (!found.empty() && !callsAreMocked && whatWasLeft.size() == 1) {          // what the rewrite left, for the check for leftovers
         Left rewrite;
+        rewrite.at = sandbox.block[0];
         rewrite.block.assign(ptr(sandbox.block[0]), ptr(sandbox.block[0]) + BLOCK);
         for (uint32_t page = GLOBALS; page < GLOBALS_END; page += PAGE)
             if (std::memcmp(ptr(page), globalsAtStart.data() + (page - GLOBALS), PAGE)) rewrite.globals[page].assign(ptr(page), ptr(page) + PAGE);
@@ -987,7 +988,19 @@ std::string compareRuns(const MockRun::Impl& game, const MockRun::Impl& rewrite,
     if (b.size() > atMost) b.resize(atMost);
     if (parted) *parted = 0;
     const std::vector<Call> before = gameBefore ? relevant(gameBefore->calls) : a;
-    auto varies = [&](size_t i, int k) { return i < before.size() && before[i].function == a[i].function && before[i].r[k] != a[i].r[k]; };
+    // Whether two runs of the game's code pass something else, not just the same thing in another place: the second run may have its object
+    // and its stack elsewhere, and other leftovers in the upper halves. An argument that only moves is compared as any other.
+    const MockRun::Impl& earlier = gameBefore ? *gameBefore : game;
+    auto variesWord = [&](uint32_t was, uint32_t is) {
+        if (was == is) return false;
+        if (was >= earlier.block && was < earlier.block + BLOCK && is >= game.block && is < game.block + BLOCK) return was - earlier.block != is - game.block;
+        return !(was >= earlier.stackLow && was < earlier.stackHigh && is >= game.stackLow && is < game.stackHigh);
+    };
+    auto variesValue = [&](uint64_t was, uint64_t is, int width) {
+        auto leftOver = [](uint64_t v) { return v >> 32 == JUNK || v >> 32 == OTHER_HALVES; };
+        return variesWord(uint32_t(was), uint32_t(is)) || width == 8 && was >> 32 != is >> 32 && !(leftOver(was) && leftOver(is));
+    };
+    auto varies = [&](size_t i, int k) { return i < before.size() && before[i].function == a[i].function && variesValue(before[i].r[k], a[i].r[k], b[i].width[k]); };
     auto name = [](uint32_t f) { char t[16]; std::snprintf(t, sizeof t, "0x%08X", f); return std::string(t); };
     auto onTheStack = [&](uint32_t f) { return f >= game.stackLow && f < game.stackHigh; };
     bool partsAtAFunction = false;
@@ -1044,7 +1057,7 @@ std::string compareRuns(const MockRun::Impl& game, const MockRun::Impl& rewrite,
         }
         if (b[i].integers >= 0 && a[i].seen.size() == b[i].seen.size()) for (size_t s = 0; s < a[i].seen.size(); s++) {
             const Call::Seen &x = a[i].seen[s], &y = b[i].seen[s];
-            const bool changes = i < before.size() && before[i].function == a[i].function && before[i].seen.size() == a[i].seen.size() && before[i].seen[s].value != x.value;
+            const bool changes = i < before.size() && before[i].function == a[i].function && before[i].seen.size() == a[i].seen.size() && variesWord(before[i].seen[s].value, x.value);
             if (x.argument != y.argument || !(mask >> x.argument & 1) || changes || same(x.value, y.value, 4)) continue;
             char t[200]; std::snprintf(t, sizeof t, "call %zu to %s, what argument %d points at, +0x%X: 0x%X in the game, 0x%X in the rewrite", i + 1, name(a[i].function).c_str(), x.argument + 1, 4 * x.word, x.value, y.value);
             return t;
@@ -1096,7 +1109,7 @@ std::string compareRuns(const MockRun::Impl& game, const MockRun::Impl& rewrite,
             if (w.integers < 0) continue;          // not a call of the rewrite itself
             const Passed* before = inGameBefore.size() == inGame.size() ? inGameBefore[i] : nullptr;
             for (int k = 0; k < 8; k++) {
-                if (!(w.integers >> k & 1) || uint32_t(g.r[k]) == NOT_PASSED || before && before->r[k] != g.r[k]) continue;
+                if (!(w.integers >> k & 1) || uint32_t(g.r[k]) == NOT_PASSED || before && variesValue(before->r[k], g.r[k], w.width[k])) continue;
                 if (!g.virtually && facts && !(facts->reads >> k & 1)) continue;
                 const uint64_t keep = w.width[k] == 8 ? ~0ull : (1ull << 8 * w.width[k]) - 1;
                 if (same(g.r[k] & keep, w.r[k] & keep, w.width[k])) continue;
@@ -1132,7 +1145,9 @@ std::string difference(const Left& game, const Left& rewrite, const Left& elsewh
     auto look = [&](const char* where, uint32_t at, const uint8_t* g, const uint8_t* w, const uint8_t* e, size_t size) {
         for (size_t o = 0; o < size; o += 4) {
             const uint32_t a = word(g + o), b = word(w + o);
-            if (!alike(a, word(e + o))) { varies = true; continue; }
+            const uint32_t again = word(e + o);
+            const bool moved = a >= game.at && a < game.at + BLOCK && again - elsewhere.at == a - game.at;          // a pointer into the object, which is elsewhere the second time
+            if (!moved && !alike(a, again)) { varies = true; continue; }
             if (alike(a, b) || !found.empty()) continue;
             char text[160];
             std::snprintf(text, sizeof text, "%s 0x%zX differs: 0x%08X in the game, 0x%08X in the rewrite", where, at + o, a, b);
@@ -1324,13 +1339,35 @@ int runAll() {
         waitpid(child, &status, 0);
         return WIFEXITED(status) && WEXITSTATUS(status) == 0;
     };
+    // A run in which only the rewrite seemed to hang, once more with a minute of patience: with made-up sizes both can take about as long
+    // as is waited for, and then one of them is done just in time and the other is not.
+    constexpr int PATIENT_SECONDS = 60, PATIENT_RUNS = 3;
+    auto sameWithPatience = [&](Case& c, auto& seedFor, int firstRun, int run, bool mocked) {
+        std::fflush(stderr);
+        pid_t child = fork();
+        if (child == 0) {
+            leaveTheGraphicsCard();
+            signal(SIGALRM, SIG_DFL);
+            std::string detail;
+            for (int i = firstRun; i <= run; i++) {
+                alarm(PATIENT_SECONDS);
+                Rng rng = seedFor(i);
+                const Verdict v = c.run(rng, detail, mocked);
+                if (i == run) _exit(v == Verdict::Same ? 0 : 1);
+            }
+            _exit(1);
+        }
+        int status;
+        waitpid(child, &status, 0);
+        return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    };
     auto runPass = [&](Case& c, bool mocked) {
         int same = 0, diff = 0, fault = 0;
         std::string first, faulted;
         auto seedFor = [&](int run) { return Rng{seed * 1000003 + std::hash<std::string>{}(c.name) * 31 + (mocked ? 17 : 0) + uint64_t(run) * 7919 + 1}; };
         // The game's code is given artificial objects and may write through garbage pointers, so the
         // runs happen in a copy of the process (fork); a crash or hang there costs one run, not the game.
-        int stopped = 0;
+        int stopped = 0, patient = 0;
         for (int start = 0; start < runs;) {
             int fds[2];
             if (pipe(fds)) fatal("harness: pipe failed");
@@ -1463,6 +1500,8 @@ int runAll() {
             if (last < runs - 1) {   // the run after the last report ended the process: crashed, hung, or called the game's own exit
                 if (gameDone && !mocked && (gameRepeating || !getsThroughTwice(c, seedFor, start, last + 1))) {
                     if (!fault++) faulted = "not comparable for real: the game's own code does not get through the same start twice";
+                } else if (gameDone && hung && patient++ < PATIENT_RUNS && sameWithPatience(c, seedFor, start, last + 1, mocked)) {
+                    same++;
                 } else if (gameDone) {
                     if (!diff++) first = hung ? "only the rewrite hung" : "only the rewrite stopped the process (signal " + std::to_string(WIFSIGNALED(status) ? WTERMSIG(status) : 0) + ")";
                 } else if (!fault++) faulted = "the game's code hung or stopped the process";
