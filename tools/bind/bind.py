@@ -393,7 +393,7 @@ def main():
                 hooks.append(f'MCX_OVERRIDE(mod_{cls}, {address}, {fn}, ({sig})) {{')
                 if ret == 'void': hooks += [f'    if (!mod_{cls}.live()) return {orig};', f'    MCX_RAN(mod_{cls}, "{cls}::{name}");', f'    {call};', '}']
                 else: hooks += [f'    return MCX_CHECK(mod_{cls}, {orig}, {call});', '}']
-                vt = binder.vtable.get(cls) or (int(address, 16) if shaped[cls] else None)
+                vt = binder.vtable.get(cls) or int(address, 16)          # a class without a table: any known word will do where it would be
                 if vt and shaped[cls]: hooks += [h for h in fixtures(f'{vt:08X}', shaped[cls]) if h not in hooks]
                 single = len(params) == 1 and params[0][0] in ('int32_t', 'uint32_t') and ret in ('int32_t', 'uint32_t', 'bool')
                 if vt and not single and (not params or params[0][0].endswith('*') or params[0][0] in ('int32_t', 'uint32_t')):          # (a number: the object's address serves)

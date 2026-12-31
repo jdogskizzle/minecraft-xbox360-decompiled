@@ -9,7 +9,7 @@ namespace {
 // MCX_TRACE_MEM=1: log virtual memory allocations and frees
 bool traceMem() { static const bool on = getenv("MCX_TRACE_MEM") != nullptr; return on; }
 constexpr uint32_t MEM_COMMIT = 0x1000, MEM_RESERVE = 0x2000, MEM_DECOMMIT = 0x4000, MEM_RELEASE = 0x8000, MEM_PRIVATE = 0x20000,
-                   MEM_LARGE_PAGES = 0x20000000, PAGE_READWRITE = 0x04;
+                   MEM_LARGE_PAGES = 0x20000000, PAGE_READWRITE = 0x04, STATUS_MEMORY_NOT_ALLOCATED = 0xC00000A0;
 }
 
 // NtAllocateVirtualMemory(base*, size*, allocationType, protect, debugMemory)
@@ -35,6 +35,7 @@ MCX_IMPORT(NtAllocateVirtualMemory) {
 MCX_IMPORT(NtFreeVirtualMemory) {
     if (traceMem()) log("NtFreeVirtualMemory(base 0x%08X, size 0x%X, type 0x%X)", load32(ctx.r3.u32), load32(ctx.r4.u32), ctx.r5.u32);
     uint32_t region = load32(ctx.r3.u32), size = load32(ctx.r4.u32);
+    if (!region) { ctx.r3.u64 = STATUS_MEMORY_NOT_ALLOCATED; return; }          // nothing lives there; decommitting would clear other memory
     if (ctx.r5.u32 & MEM_RELEASE) free(region);
     // decommitted pages read as zero when committed again (heaps rely on it)
     else if (ctx.r5.u32 & MEM_DECOMMIT) std::memset(ptr(region & ~0xFFFu), 0, ((region & 0xFFFu) + size + 0xFFF) & ~0xFFFu);

@@ -351,12 +351,20 @@ void lookAtCallersFrame() {
 // Lists with random ends never come to one. For a method that never gets through with an object full of random words, a second try
 // with nearly all of them 0: lists are empty, counts are small, and what is left differs from run to run.
 bool almostEmpty = false;
+// A third try for what still has no end: no addresses at all in the object, arguments that are lists of nothing or of a few entries, and,
+// once a run has made many calls, answers of the kind that end a loop (nothing, -1, the end mark of the synched values).
+bool shortLists = false;
+constexpr uint32_t LIST_BYTES = 16;          // entries of 4, 8 and 16 bytes all come to its end
+constexpr uint32_t RING = 0x5500, RING_LINKS = 3, RING_BYTES = 0x20;          // in the sandbox, behind the mock object's methods
+constexpr uint32_t PLAYERS = 0xD0;          // where the object that the conditions of the minigames are asked about keeps its list
+constexpr size_t CALLS_BEFORE_ENDING = 100;
+constexpr uint32_t ENDING_ANSWERS[] = {0, 0xFFFFFFFF, 127, 1, 0xFF};
 void thinOut(uint32_t at, uint32_t size, Rng& rng) {
     constexpr uint32_t KEPT_ONE_IN = 8, SMALL = 4;
     for (uint32_t o = 0; o < size; o += 4) {
         const uint32_t v = load32(at + o);
         const bool keep = rng.next() % KEPT_ONE_IN == 0;
-        store32(at + o, !keep ? 0 : v < 0x10000 ? v % SMALL : v);
+        store32(at + o, !keep ? 0 : v < 0x10000 || shortLists ? v % SMALL : v);
     }
 }
 
@@ -453,6 +461,19 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
         // works as both: as the pointed-to object it has the mock vtable, and as a vtable its entries do nothing.
         for (uint32_t i = 1; i < 0x40; i++) store32(block + MOCK + 4 * i, method(i));
         for (uint32_t i = 0; i < 4; i++) store32(block + ARGUMENT + 0x40 * i, block + MOCK);
+        if (shortLists) for (uint32_t i = 0; i < 4; i++) {          // where it begins, where it ends, and where its room ends
+            const uint32_t end = block + MOCK + (r.next() & 1 ? LIST_BYTES : 0);
+            store32(block + ARGUMENT + 0x40 * i + 4, end);
+            store32(block + ARGUMENT + 0x40 * i + 8, end);
+            for (uint32_t o = 0x0C; o < 0x40; o += 4) store32(block + ARGUMENT + 0x40 * i + o, block + RING);
+            store32(block + ARGUMENT + 0x40 * i + PLAYERS, block + RING);
+        }
+        if (shortLists) for (uint32_t i = 0; i < RING_LINKS; i++) {          // a std::list of a few entries: next, previous, then what it holds
+            const uint32_t link = block + RING + RING_BYTES * i;
+            store32(link, block + RING + RING_BYTES * ((i + 1) % RING_LINKS));
+            store32(link + 4, block + RING + RING_BYTES * ((i + RING_LINKS - 1) % RING_LINKS));
+            for (uint32_t o = 8; o < RING_BYTES; o += 4) store32(link + o, block + MOCK);
+        }
         shape(block, vtable, r);
         if (neutralObject || getenv("MCX_HARNESS_NEUTRAL")) store32(block + OBJECT, block + MOCK);       // for a factory: what it is given is no object of its class
         sandbox.object[0] = sandbox.object[1] = block + OBJECT;
@@ -513,9 +534,11 @@ void between(Sandbox& sandbox) {
     if (whatWasLeft.empty()) gameReturned = {abi::require().r3.u64, abi::require().f1.u64};
     made::afterGameBefore = std::move(made::afterGame);
     made::afterGame.assign(ptr(made::at), ptr(made::at) + made::ROOM);
-    std::memcpy(ptr(made::at), made::initial.data(), made::ROOM);
     outsideAfterGameBefore = std::move(outsideAfterGame);
     outsideAfterGame = undo::changedPages();
+    // before anything is put back: a page that an earlier run touched may by now belong to the sandbox
+    for (uint32_t page : mappedOnDemand) madvise(ptr(page), 0x1000, MADV_DONTNEED);
+    std::memcpy(ptr(made::at), made::initial.data(), made::ROOM);
     undo::putBack();
     std::memcpy(ptr(sandbox.block[0]), sandbox.initial.data(), BLOCK);
     if (!sandbox.below.empty()) std::memcpy(ptr(sandbox.block[0]) - BELOW, sandbox.below.data(), BELOW);
@@ -530,7 +553,6 @@ void between(Sandbox& sandbox) {
     resetGlobals(true);
     if (keep) whatWasLeft.push_back({sandbox.afterGame, made::afterGame, outsideAfterGame, globalsAfterGame, sandbox.block[0]});
     resetFirstTimeFlags();
-    for (uint32_t page : mappedOnDemand) madvise(ptr(page), 0x1000, MADV_DONTNEED);
     for (const Outside& saved : pointedAt)
         guarded([&] { if (std::memcmp(g_base + saved.address, saved.bytes.data(), REACH)) std::memcpy(g_base + saved.address, saved.bytes.data(), REACH); });
     // last: a garbage pointer may have led to one of these, and what it led to was just put back
@@ -959,6 +981,8 @@ bool answer(PPCContext& ctx, uint32_t address) {
         case 1: case 2: ctx.r3.u64 = one::at ? one::at + one::PLACE : 1; break;       // 0 and 1 only: the callee may return a bool, which the game never sees as anything else
         default: ctx.r3.u64 = m.object; break;
     }
+    if (shortLists && m.calls.size() > CALLS_BEFORE_ENDING && !known(address, Fact::keepsFirst) && c.function != STRING_CONSTRUCTOR)
+        ctx.r3.u64 = ENDING_ANSWERS[m.calls.size() % std::size(ENDING_ANSWERS)];
     if (address == CURRENT_RENDER_STATE) ctx.r3.u64 = m.object;          // there always is one, and vectors are read from it: never 0 or 1
     // the upper half too: whoever keeps all 64 bits has to be given them by the rewrite as well
     if (!known(address, Fact::keepsFirst) && c.function != STRING_CONSTRUCTOR) ctx.r3.u64 |= (h | 1) << 32;
@@ -1538,7 +1562,12 @@ int runAll() {
             almostEmpty = true;
             const Stats realAgain = skipReal ? Stats{} : runPass(c, false), fakeAgain = mocking ? runPass(c, true) : Stats{};
             if (realAgain.same + realAgain.diff + fakeAgain.same + fakeAgain.diff) { real = realAgain; fake = fakeAgain; }
-            almostEmpty = false;
+            shortLists = !(real.same + real.diff + fake.same + fake.diff);
+            if (shortLists) {
+                const Stats realLast = skipReal ? Stats{} : runPass(c, false), fakeLast = mocking ? runPass(c, true) : Stats{};
+                if (realLast.same + realLast.diff + fakeLast.same + fakeLast.diff) { real = realLast; fake = fakeLast; }
+            }
+            almostEmpty = shortLists = false;
         }
         // a function that makes objects may be filed under the class it makes, while what it is given is something else
         const bool makes = c.name.find("::construct") != std::string::npos || c.name.find("::create") != std::string::npos;
