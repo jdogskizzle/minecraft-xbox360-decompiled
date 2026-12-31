@@ -8,6 +8,7 @@ from machine import save_helper
 
 SIZES = {'b': 1, 'h': 2, 'w': 4, 'd': 8, 'fs': 4, 'fd': 8}
 MEMORY = re.compile(r'(?:l|st)(fs|fd|b|h|w|d)[az]?(u?)$')
+INDEXED = re.compile(r'(l|st)(fs|fd|b|h|w|d)[az]?x$')
 PLACE = re.compile(r'(-?\d+)\((r\d+)\)$')
 FIRST, LAST = 3, 10                 # the registers arguments come in
 STACK = 1
@@ -78,6 +79,24 @@ class Extents:
         self.known[key] = read, written
         return read, written
 
+    def pieces(self, target, register, depth=0):
+        """which of the bytes in those words a function writes one or two at a time: a bit for each"""
+        key = 'pieces', target, register
+        if key in self.known: return self.known[key]
+        self.known[key] = 0
+        lines = self.machine.lines.get(target)
+        if not lines or depth > DEEPEST: return 0
+        all_of_them = (1 << 4 * WORDS) - 1
+        written = 0
+        for register_, offset, line, callee, constants in self.uses(lines, {register: 0}):
+            if callee is None:
+                size = SIZES[MEMORY.match(line.partition(' ')[0])[1]]
+                if line.startswith('st') and size < SIZES['w'] and offset >= size: written |= (1 << size) - 1 << offset - size & all_of_them
+            elif callee != VIRTUAL and offset >= 0 and callee != MEMORY_SET and callee not in MEMORY_COPIES:
+                written |= self.pieces(callee, register_, depth + 1) << offset & all_of_them
+        self.known[key] = written
+        return written
+
     def looked_at(self, target, register):
         """the words a function reads and never writes"""
         read, written = self.touched(target, register)
@@ -109,6 +128,15 @@ class Extents:
                     for turn in range(count if step and count and 0 < step * count <= LARGEST else 1):
                         yield base, offset + turn * step + SIZES[memory[1]], line, None, constants
                     if memory[2] and base != STACK: held.pop(base)
+            # an address and an index that is a known number: the same as an offset
+            indexed = INDEXED.match('stwx' if op == 'stfiwx' else op)          # stfiwx: a whole number straight from a decimal register
+            if indexed and len(args) == 3:
+                sides = [int(r.lstrip('r')) for r in args[1:]]
+                for base, index in (sides, sides[::-1]):
+                    offset = 0 if index == 0 and base == sides[1] else constants.get(index)
+                    if base in held and offset is not None and index not in held:
+                        yield base, held[base] + offset + SIZES[indexed[2]], f'{indexed[1]}{indexed[2]} {rest}', None, constants
+                        break
             if op == 'bl' and save_helper(int(args[-1], 16)): continue          # puts registers aside and changes none
             if op == 'bl' or op == 'b' and args[-1].startswith('0x'):
                 callee = int(args[-1], 16) if args[-1].startswith('0x') else None

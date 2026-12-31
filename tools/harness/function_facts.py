@@ -7,7 +7,7 @@
   IGNORES_FIRST  they do not look at r3, so what a caller leaves in it means nothing
 and which registers they read: a bit for each of r3-r10, and how many of f1-f13. A rewrite that leaves one of them out is told so.
 and which words they read through each of r3-r10, so that what the caller put there can be compared, and which they write, for the
-canned answers to do so too.
+canned answers to do so too; the bytes that they write one or two at a time (a flag in a record) are listed apart.
     tools/harness/function_facts.py OUTPUT.inc
 """
 import os
@@ -78,7 +78,12 @@ def words(a, which):
     whole = [which(a, register) if reads(a)[0] >> register - 3 & 1 else 0 for register in range(3, 11)]
     while whole and not whole[-1]: whole.pop()
     return ', '.join(map(hex, whole))
-text = ''.join('{0x%08X, %d, 0x%02X, %d, {%s}, {%s}},\n' % (a, bits, *reads(a), words(a, extents.looked_at), words(a, lambda *use: extents.touched(*use)[1])) for a, bits in sorted(known.items()))
+HALF = 64          # a number of the harness holds the bytes of 16 words
+def pieces(a):
+    whole = [extents.pieces(a, register) if reads(a)[0] >> register - 3 & 1 else 0 for register in range(3, 11)]
+    while whole and not whole[-1]: whole.pop()
+    return ', '.join('{%#x, %#x}' % (bytes_ & (1 << HALF) - 1, bytes_ >> HALF) for bytes_ in whole)
+text = ''.join('{0x%08X, %d, 0x%02X, %d, {%s}, {%s}, {%s}},\n' % (a, bits, *reads(a), words(a, extents.looked_at), words(a, lambda *use: extents.touched(*use)[1]), pieces(a)) for a, bits in sorted(known.items()))
 if not os.path.exists(sys.argv[1]) or open(sys.argv[1]).read() != text: open(sys.argv[1], 'w').write(text)
 # The places where the game's code calls something right after it put a number of its own into f1, f2 or f3: only there can a number be
 # meant for the called function. One that the code used itself in between was made for that, and one it did not touch is what the call

@@ -47,6 +47,10 @@ std::string differences(const Sandbox& sandbox);
 bool guarded(const std::function<void()>& f);
 std::string where();                       // the address of the last fault
 
+class MockRun;
+// Whether the last guarded run ended where the test itself stops the code (it throws, starts another program, or is in a loop that made-up
+// answers never end), in the try that compares what the two versions do until then.
+bool stoppedByTheTest(const MockRun& run);
 bool dividedByZero();                      // whether the last fault was a division by zero
 struct NeutralObject { NeutralObject(); ~NeutralObject(); };        // for a function that makes objects: what it is given is no object of its class
 bool faultedAtNull();                      // whether the last fault was a read or write through a null pointer of the host
@@ -198,9 +202,18 @@ void addCase(const char* name, uint32_t vtable, int slot, int first, bool hasPoi
         C* rewritten = fromAddress<C>(sandbox.object[1]);
         bool ok;
         std::string returned;
+        const auto atStart = abi::require();
+        std::string gameStopped;              // why the test stopped the game's code, when what it did until then is compared
+        auto stopped = [&](MockRun& run) {
+            if (!mocked || !stoppedByTheTest(run)) return false;
+            abi::require() = atStart;
+            run.off();
+            return true;
+        };
         std::conditional_t<std::is_void_v<R>, int, R> a{}, b{};
         if constexpr (std::is_void_v<R>) {
             ok = guarded([&] { clearStack(); Switch s(gameCalls, mocked); abi::upperHalves = JUNK; std::apply([&](A... x) { gameCall(sandbox, original, x...); }, gameArgs); });
+            if (!ok && stopped(gameCalls)) { gameStopped = where(); ok = true; }
             if (!ok) { detail = "the game's code faulted: " + where(); return Verdict::Fault; }
             between(sandbox);
             gameFinished();
@@ -214,6 +227,7 @@ void addCase(const char* name, uint32_t vtable, int slot, int first, bool hasPoi
             ok = guarded([&] { clearStack(); Switch s(rewriteCalls, mocked); abi::OverrideScope scope(slot >= 0 ? rewritten : nullptr, slot); std::apply([&](A... x) { rewriteCall(sandbox, rewritten, x...); }, rewriteArgs); });
         } else {
             ok = guarded([&] { clearStack(); Switch s(gameCalls, mocked); abi::upperHalves = JUNK; a = std::apply([&](A... x) { return gameCall(sandbox, original, x...); }, gameArgs); });
+            if (!ok && stopped(gameCalls)) { gameStopped = where(); ok = true; }
             if (!ok) { detail = "the game's code faulted: " + where(); return Verdict::Fault; }
             between(sandbox);
             gameFinished();
@@ -225,7 +239,11 @@ void addCase(const char* name, uint32_t vtable, int slot, int first, bool hasPoi
                 return through ? Verdict::Same : Verdict::Fault;
             }
             ok = guarded([&] { clearStack(); Switch s(rewriteCalls, mocked); abi::OverrideScope scope(slot >= 0 ? rewritten : nullptr, slot); b = std::apply([&](A... x) { return rewriteCall(sandbox, rewritten, x...); }, rewriteArgs); });
-            if (ok && !sameResult(sandbox, a, b)) returned = "returned " + show(a) + " in the game, " + show(b) + " in the rewrite";
+            if (ok && gameStopped.empty() && !sameResult(sandbox, a, b)) returned = "returned " + show(a) + " in the game, " + show(b) + " in the rewrite";
+        }
+        if (!gameStopped.empty()) {
+            if (ok) { detail = "only the rewrite goes on where the game's code stops: " + gameStopped; return Verdict::Different; }
+            ok = stopped(rewriteCalls) && where() == gameStopped;
         }
         if (!ok) {
             // The game's code got through this run and the rewrite did not: that is a difference, unless (with real
@@ -270,6 +288,7 @@ void addCase(const char* name, uint32_t vtable, int slot, int first, bool hasPoi
                 if constexpr (std::is_void_v<R>) std::apply([&](A... x) { gameCall(sandbox, original, x...); }, gameArgs);
                 else again = std::apply([&](A... x) { return gameCall(sandbox, original, x...); }, gameArgs);
             });
+            if (!through && !gameStopped.empty()) through = stopped(againCalls) && where() == gameStopped;
             if (through) {
                 leaveOutWhatVaries(sandbox, first);
                 if ((sameResult(sandbox, again, b) || !same(a, again)) && differences(sandbox).empty() && compareCalls(againCalls, rewriteCalls, &gameCalls).empty()) return Verdict::Same;
@@ -330,6 +349,15 @@ void addMethod(const char* name, uint32_t vtable, int slot, Function<Address, R(
         // a method of a second base class gets a pointer to that base, `base` bytes into the object
         [=](Sandbox&, C* object, A... x) { return game.original(reinterpret_cast<C*>(reinterpret_cast<uint8_t*>(object) + base), x...); },
         [=](Sandbox&, C* object, A... x) { return (object->*rewrite)(x...); });
+}
+
+// Registers a rewritten function that belongs to a class but has no object, and whose first argument is not one either (a 64-bit number).
+template <class C, uint32_t Address, class R, class... A>
+void addFree(const char* name, uint32_t vtable, Function<Address, R(A...)> game, R (*rewrite)(A...)) {
+    if constexpr (!(canBeMade<A> && ...)) addUntested(name);
+    else addCase<Address, R, C, A...>(name, vtable, -1, 0, (std::is_pointer_v<A> || ...),
+        [=](Sandbox&, C*, A... x) { return game.original(x...); },
+        [=](Sandbox&, C*, A... x) { return rewrite(x...); });
 }
 
 // The place for a result, as the method declares it: a pointer or the address as a number.

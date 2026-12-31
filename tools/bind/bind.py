@@ -408,6 +408,8 @@ def main():
                     hooks.append(f'static const int harness_{address} = (::mcx::harness::addMethod("{cls}::{name}", 0x{vt:08X}, -1, {fn}_method, static_cast<{ret} ({cls}::*)({types_s})>(&{fn}_as_method::call)), 0);')
                 elif vt and single:
                     hooks.append(f'static const int harness_{address} = (::mcx::harness::addStatic("{cls}::{name}", {fn}, &{cls}::{name}), 0);')
+                elif vt and params and params[0][0] in ('int64_t', 'uint64_t'):
+                    hooks.append(f'static const int harness_{address} = (::mcx::harness::addFree<{cls}>("{cls}::{name}", 0x{vt:08X}, {fn}, &{cls}::{name}), 0);')
                 else: hooks.append(f'static const int harness_{address} = (::mcx::harness::addUntested("{cls}::{name}"), 0);')
                 hooks.append('')
                 continue
