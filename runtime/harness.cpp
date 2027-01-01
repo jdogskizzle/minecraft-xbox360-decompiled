@@ -511,6 +511,13 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
             store32(block + OBJECT + STATE, r.next() % STATES);
             store32(block + OBJECT + MESSAGES, block + RING);
         }
+        // the game's side of the player: a list of pointers to what it owns, some of them empty
+        constexpr uint32_t GAME_MODE = 0x820D668C, OWNED = 0x48, MOST_OWNED = 3;
+        if (vtable == GAME_MODE) {
+            for (uint32_t i = 0; i < MOST_OWNED; i++) store32(block + SHAPES + 4 * i, r.next() % 4 ? block + MOCK : 0);
+            store32(block + OBJECT + OWNED, block + SHAPES);
+            store32(block + OBJECT + OWNED + 4, block + SHAPES + 4 * (r.next() % (MOST_OWNED + 1)));
+        }
         // the licence screen: its third argument, the group of screens that it belongs to, lists the screens that are there
         constexpr uint32_t LICENCE_SCREEN = 0x820B776C, GROUP = ARGUMENT + 2 * 0x40, SCREENS = 0x10, MOST_SCREENS = 3;
         if (vtable == LICENCE_SCREEN) {
@@ -797,8 +804,7 @@ struct MockRun::Impl {
     std::vector<Passed> passed;
     uint64_t kept[18] = {};               // r14 to r31 when the run began: every function gives them back as they were
 };
-void registersToKeep(uint64_t (&kept)[18]) {
-    const PPCContext& c = abi::require();
+void registersToKeep(uint64_t (&kept)[18], const PPCContext& c = abi::require()) {
     const PPCRegister* all[] = {&c.r14, &c.r15, &c.r16, &c.r17, &c.r18, &c.r19, &c.r20, &c.r21, &c.r22, &c.r23, &c.r24, &c.r25, &c.r26, &c.r27, &c.r28, &c.r29, &c.r30, &c.r31};
     for (int i = 0; i < 18; i++) kept[i] = all[i]->u64;
 }
@@ -843,8 +849,12 @@ MockRun::~MockRun() {
     }
     delete impl;
 }
+// what each of the running functions keeps on the stack for its caller (see followSavedRegisters)
+struct SavedRegisters { uint32_t stack; int first; uint64_t values[18]; };
+std::vector<SavedRegisters> savedRegisters;
 void MockRun::on() {
     made::used = 0;
+    savedRegisters.clear();
     registersToKeep(impl->kept);
     if (undo::wanted) undo::watch(impl->block, BLOCK);
     mock = impl;
@@ -908,8 +918,38 @@ bool passes(uint32_t from, int number) {
 
 bool answer(PPCContext& ctx, uint32_t address);
 
+// Every function of the game gives r14 to r31 back as it got them: a helper puts them on the stack at its start, another takes them back at its
+// end. When a made-up pointer leads into the stack, a write through it can change them there, and the caller goes on with wrong values. What the
+// two versions do from then on says nothing, as their stacks are laid out differently.
+void followSavedRegisters(const char* function, const PPCContext& ctx, bool gamesCode) {
+    constexpr char SAVES[] = "__imp____savegprlr_", RESTORES[] = "__imp____restgprlr_";
+    constexpr int LAST = 31, FIRST = 14;
+    constexpr uint32_t LAST_ONE_BELOW = 16;          // r31 lies there below the stack pointer, the others below it
+    const bool saves = !std::strncmp(function, SAVES, sizeof SAVES - 1);
+    if (!saves && std::strncmp(function, RESTORES, sizeof RESTORES - 1)) return;
+    while (!savedRegisters.empty() && (saves ? savedRegisters.back().stack <= ctx.r1.u32 : savedRegisters.back().stack < ctx.r1.u32)) savedRegisters.pop_back();
+    if (saves) {
+        SavedRegisters s{ctx.r1.u32, atoi(function + sizeof SAVES - 1)};
+        registersToKeep(s.values, ctx);          // the calls of the game's code work on a context of their own
+        savedRegisters.push_back(s);
+        return;
+    }
+    if (savedRegisters.empty() || savedRegisters.back().stack != ctx.r1.u32) return;
+    const SavedRegisters& s = savedRegisters.back();
+    for (int r = s.first; r <= LAST && gamesCode; r++) {
+        const uint64_t now = load64(ctx.r1.u32 - LAST_ONE_BELOW - 8 * (LAST - r));
+        if (now == s.values[r - FIRST]) continue;
+        gameWipedTheStack = true;
+        if (getenv("MCX_HARNESS_DEBUG")) log("harness: r%d, which %s keeps at %08X, was %016llX and is %016llX", r, function, ctx.r1.u32 - LAST_ONE_BELOW - 8 * (LAST - r), (unsigned long long)s.values[r - FIRST], (unsigned long long)now);
+    }
+    savedRegisters.pop_back();
+}
+
 bool mockCall(const char* function, PPCContext& ctx, uint8_t*) {
-    if (std::strncmp(function, "__imp__sub_", 11)) return false;       // the recompiler's own helpers (register save and restore) are not game functions
+    if (std::strncmp(function, "__imp__sub_", 11)) {       // the recompiler's own helpers (register save and restore) are not game functions
+        if (mock != &junkAtEntry) followSavedRegisters(function, ctx, static_cast<MockRun::Impl*>(mock)->number == 0);
+        return false;
+    }
     if (mock == &junkAtEntry) {
         if (junkAtEntry) { junkAtEntry = false; leaveJunk(ctx); }
         else fillDeadStack(ctx, JUNK_BELOW_A_CALL);
