@@ -1344,8 +1344,17 @@ std::string difference(const Left& game, const Left& rewrite, const Left& elsewh
         const auto inGame = written(game, page), inRewrite = written(rewrite, page);
         if (inGame.empty() == inRewrite.empty()) return false;
         const auto& words = inGame.empty() ? inRewrite : inGame;
-        return onlyIn(game, elsewhere, words) && onlyIn(elsewhere, game, words) && onlyIn(rewrite, game, words) && onlyIn(game, rewrite, words);
+        // the second run's place can be one that is left out, such as the stack itself: that the game does not write to its first place again is enough
+        return onlyIn(game, elsewhere, words) && onlyIn(rewrite, elsewhere, words) && onlyIn(rewrite, game, words) && onlyIn(game, rewrite, words);
     };
+    if (getenv("MCX_HARNESS_TRACE")) {          // what each run wrote outside the sandbox
+        constexpr size_t MOST_SHOWN = 6;
+        const std::pair<const char*, const Left*> runs[] = {{"the game", &game}, {"the rewrite", &rewrite}, {"the game on another stack", &elsewhere}};
+        for (const auto& [who, left] : runs) for (uint32_t page : pages) {
+            const auto words = written(*left, page);
+            for (size_t i = 0; i < words.size() && i < MOST_SHOWN; i++) log("harness: %s wrote %08X at %08X (%zu of %zu words in this page)", who, words[i].second, page + words[i].first, i + 1, words.size());
+        }
+    }
     for (uint32_t page : pages) {
         if (moved(page)) { varies = true; continue; }
         const Page* start = nullptr;
