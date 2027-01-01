@@ -511,6 +511,13 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
             store32(block + OBJECT + STATE, r.next() % STATES);
             store32(block + OBJECT + MESSAGES, block + RING);
         }
+        // the licence screen: its third argument, the group of screens that it belongs to, lists the screens that are there
+        constexpr uint32_t LICENCE_SCREEN = 0x820B776C, GROUP = ARGUMENT + 2 * 0x40, SCREENS = 0x10, MOST_SCREENS = 3;
+        if (vtable == LICENCE_SCREEN) {
+            for (uint32_t i = 0; i < MOST_SCREENS; i++) store32(block + SHAPES + 4 * i, block + MOCK);
+            store32(block + GROUP + SCREENS, block + SHAPES);
+            store32(block + GROUP + SCREENS + 4, block + SHAPES + 4 * (r.next() % (MOST_SCREENS + 1)));
+        }
         // the pause menu's buttons: a list of their ids, which is searched to its end
         constexpr uint32_t PAUSE_MENU = 0x820C29F4, BUTTON_IDS = 0x370, BUTTONS = 9;
         if (vtable == PAUSE_MENU) {
@@ -913,7 +920,7 @@ bool mockCall(const char* function, PPCContext& ctx, uint8_t*) {
     uint32_t address = uint32_t(strtoul(strrchr(function, '_') + 1, nullptr, 16));
     // MCX_HARNESS_WATCH=<offset>: with MCX_HARNESS_TRACE, what is at that offset from the stack pointer at each call
     static const char* const watched = getenv("MCX_HARNESS_WATCH");
-    if (watched) log("harness: call of %s from %08X, r1 %08X: %016llX there; r3 %08X r4 %08X, kept r29 %08X r30 %08X r31 %08X", function, uint32_t(ctx.lr), ctx.r1.u32, (unsigned long long)load64(ctx.r1.u32 + uint32_t(strtoul(watched, nullptr, 0))), ctx.r3.u32, ctx.r4.u32, ctx.r29.u32, ctx.r30.u32, ctx.r31.u32);
+    if (watched && getenv("MCX_HARNESS_TRACE")) log("harness: call of %s from %08X, r1 %08X: %016llX there; r3 %08X r4 %08X, kept r29 %08X r30 %08X r31 %08X", function, uint32_t(ctx.lr), ctx.r1.u32, (unsigned long long)load64(ctx.r1.u32 + uint32_t(strtoul(watched, nullptr, 0))), ctx.r3.u32, ctx.r4.u32, ctx.r29.u32, ctx.r30.u32, ctx.r31.u32);
     // a rewritten method: it runs for real, and what it calls is called by the game's code, with no known arguments
     // the fixtures' do-nothing virtual function returns nothing, so a caller expecting a number would read whatever
     // the last call left behind, which is not the same on the two sides
@@ -1553,6 +1560,11 @@ int runAll() {
                 signal(SIGUSR1, printHang);
                 reportTo = fds[1];
                 for (int i = start; i < runs; i++) {
+                    // MCX_HARNESS_ATTEMPT=<n>: with MCX_HARNESS_TRACE, traces only this attempt; the others run too, as it may depend on them
+                    static const char* const single = getenv("MCX_HARNESS_ATTEMPT");
+                    static const bool traced = getenv("MCX_HARNESS_TRACE") != nullptr;
+                    if (single && traced) { if (i == atoi(single)) setenv("MCX_HARNESS_TRACE", "1", 1); else unsetenv("MCX_HARNESS_TRACE"); }
+                    if (getenv("MCX_HARNESS_DEBUG")) log("harness: attempt %d", i);
                     Rng rng = seedFor(i);
                     std::string detail;
                     static const bool exactly = getenv("MCX_HARNESS_EXACT") != nullptr;          // watch every run: finds what is written wrongly outside the sandbox
