@@ -800,7 +800,19 @@ bool calledVirtually = false;          // by the game's code, just now
 std::set<uint32_t>& transparent() { static std::set<uint32_t> s; return s; }
 thread_local void* mock = nullptr;
 
+// Methods that put objects into a list of their own on the stack and then walk through it: when adding is only answered, the list begins and ends
+// at made-up addresses and the walk goes through the whole memory, the stack included. There, adding to the list runs for real.
+uint32_t methodUnderTest = 0;
+bool runsHere(uint32_t called) {
+    constexpr uint32_t STAIR_BLOCK_CLIP = 0x8257B348;
+    // adding a pointer, making room for it, and what those two call: getting memory and moving what is in the list
+    constexpr uint32_t ADDING_TO_A_LIST[] = {0x827D37D8, 0x827D31E8, 0x827D2CA0, 0x82776808, 0x82B8EDE0};
+    return methodUnderTest == STAIR_BLOCK_CLIP && std::find(std::begin(ADDING_TO_A_LIST), std::end(ADDING_TO_A_LIST), called) != std::end(ADDING_TO_A_LIST);
+}
+
+
 MockRun::MockRun(uint32_t entry, bool entered, const Sandbox& sandbox, int copy, uint64_t seed) : impl(new Impl) {
+    if (entry) methodUnderTest = entry;          // the rewrite, which runs next, comes without one
     impl->entry = entry; impl->entered = entered; impl->seed = seed;
     impl->block = sandbox.block[copy]; impl->object = sandbox.block[copy] + MOCK;
     impl->stackLow = currentStackLow; impl->stackHigh = currentStackHigh;
@@ -813,6 +825,9 @@ bool junkAtEntry = false;
 bool otherLeftovers = false;          // give the game's code another stack and other upper halves this time
 constexpr uint32_t OTHER_STACK = 0x4D0,          // not a multiple of 0x100: a value made of the last byte of a stack address changes too
                     OTHER_HALVES = 0x3C96A1D7;
+// A value can depend on the stack's address and still be the same on one other stack (the stack address by 12, say), so a second one is tried.
+constexpr uint32_t OTHER_STACKS[] = {OTHER_STACK, 0x6A0};
+uint32_t otherStack = OTHER_STACK;
 uint32_t stackBefore = 0;             // while the game's code runs elsewhere on the stack: where it was
 MockRun::~MockRun() {
     if (impl->number < 2) {
@@ -898,19 +913,19 @@ bool mockCall(const char* function, PPCContext& ctx, uint8_t*) {
     uint32_t address = uint32_t(strtoul(strrchr(function, '_') + 1, nullptr, 16));
     // MCX_HARNESS_WATCH=<offset>: with MCX_HARNESS_TRACE, what is at that offset from the stack pointer at each call
     static const char* const watched = getenv("MCX_HARNESS_WATCH");
-    if (watched) log("harness: call of %s from %08X, r1 %08X: %016llX there", function, uint32_t(ctx.lr), ctx.r1.u32, (unsigned long long)load64(ctx.r1.u32 + uint32_t(strtoul(watched, nullptr, 0))));
+    if (watched) log("harness: call of %s from %08X, r1 %08X: %016llX there; r3 %08X r4 %08X, kept r29 %08X r30 %08X r31 %08X", function, uint32_t(ctx.lr), ctx.r1.u32, (unsigned long long)load64(ctx.r1.u32 + uint32_t(strtoul(watched, nullptr, 0))), ctx.r3.u32, ctx.r4.u32, ctx.r29.u32, ctx.r30.u32, ctx.r31.u32);
     // a rewritten method: it runs for real, and what it calls is called by the game's code, with no known arguments
     // the fixtures' do-nothing virtual function returns nothing, so a caller expecting a number would read whatever
     // the last call left behind, which is not the same on the two sides
     if (address == noop) ctx.f1.f64 = 0;
     bool isEntry = !m.entered && address == m.entry;
     if (isEntry) m.rememberNumbers(ctx);
-    if (transparent().count(address) && (isEntry || !answeredFor().count(address))) {
+    if (transparent().count(address) && (isEntry || !answeredFor().count(address)) || !isEntry && runsHere(address)) {
         if (isEntry) m.entered = true; else m.ranForReal = true;
         if (isEntry && otherLeftovers && m.number == 0 && !stackBefore) {
             constexpr uint32_t CALLERS_FRAME = 0x100;
             stackBefore = ctx.r1.u32;
-            ctx.r1.u32 -= OTHER_STACK;
+            ctx.r1.u32 -= otherStack;
             std::memcpy(g_base + ctx.r1.u32, g_base + stackBefore, CALLERS_FRAME);
             leaveJunk(ctx);
             for (PPCRegister* r : {&ctx.r3, &ctx.r4, &ctx.r5, &ctx.r6, &ctx.r7, &ctx.r8, &ctx.r9, &ctx.r10})
@@ -1580,14 +1595,19 @@ int runAll() {
                     if (v == Verdict::Different && mocked && !gameWipedTheStack && endedRuns.size() == 2) {
                         const std::vector<MockRun::Impl> runs = std::move(endedRuns);
                         const std::vector<Left> left = std::move(whatWasLeft);
+                        const auto frameWrites = callersFrameWrites;
+                        const std::string first = detail;
+                        for (const uint32_t shift : OTHER_STACKS) {
+                        if (v != Verdict::Different) break;
                         endedRuns.clear();
                         whatWasLeft.clear();
                         Rng sameStart = seedFor(i);
                         std::string unused;
-                        const auto frameWrites = callersFrameWrites;
                         undo::wanted = otherLeftovers = true;
+                        otherStack = shift;
                         const Verdict elsewhere = c.run(sameStart, unused, mocked);
                         undo::wanted = otherLeftovers = false;
+                        otherStack = OTHER_STACK;
                         if (getenv("MCX_HARNESS_DEBUG")) log("harness: with other leftovers: %s, %zu left, %zu ended; %s", elsewhere == Verdict::Fault ? "fault" : elsewhere == Verdict::Same ? "same" : "different", whatWasLeft.size(), endedRuns.size(), unused.c_str());
                         // from a start where all that a run changes is put back, the two do the same: the first time the rewrite saw what the game's run left
                         if (elsewhere == Verdict::Same) v = Verdict::Same;
@@ -1599,11 +1619,11 @@ int runAll() {
                             const std::string calls = leftovers::callsThatCount(runs[0], runs[1], endedRuns[0], common);
                             if (!calls.empty()) real += (real.empty() ? "" : "; ") + calls;
                             // what the method returns, a fault, and its caller's frame count as long as the game's code goes the same way both times
-                            const bool elseDifferent = detail.starts_with("returned") || detail.starts_with("only the rewrite") || detail.find("its caller's stack frame") != std::string::npos;
-                            const bool decimal = detail.find('.') != std::string::npos && detail.starts_with("returned");
-                            const bool returnsOther = detail.starts_with("returned") && (decimal ? runs[0].decimal != endedRuns[0].decimal : uint32_t(runs[0].whole) != uint32_t(endedRuns[0].whole));
-                            const bool pastTheStack = detail.find("its caller's stack frame") != std::string::npos && left.size() == 2 && leftovers::wrotePastTheStackToo(runs[0], runs[1], left[0], frameWrites);
-                            if (real.empty() && common == SIZE_MAX && elseDifferent && !returnsOther && !pastTheStack) real = detail;
+                            const bool elseDifferent = first.starts_with("returned") || first.starts_with("only the rewrite") || first.find("its caller's stack frame") != std::string::npos;
+                            const bool decimal = first.find('.') != std::string::npos && first.starts_with("returned");
+                            const bool returnsOther = first.starts_with("returned") && (decimal ? runs[0].decimal != endedRuns[0].decimal : uint32_t(runs[0].whole) != uint32_t(endedRuns[0].whole));
+                            const bool pastTheStack = first.find("its caller's stack frame") != std::string::npos && left.size() == 2 && leftovers::wrotePastTheStackToo(runs[0], runs[1], left[0], frameWrites);
+                            if (real.empty() && common == SIZE_MAX && elseDifferent && !returnsOther && !pastTheStack) real = first;
                             if (!real.empty()) detail = real;
                             else { v = Verdict::Fault; detail = "the game's code goes by what earlier calls left on the stack"; }
                         }
@@ -1615,6 +1635,7 @@ int runAll() {
                                 if (calls.empty()) { v = Verdict::Fault; detail = "the game's code goes by what earlier calls left on the stack"; }
                                 else detail = calls;
                             }
+                        }
                         }
                         gameWipedTheStack = false;
                     }
