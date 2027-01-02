@@ -209,6 +209,14 @@ class Machine:
                     for j in range(i, min(i + 9, len(lines))):          # the way out where it was another value writes that one back: nothing changes
                         if lines[j] == f'stwcx. {old},0,{address}':
                             del lines[j:j + 2 if lines[j + 1].startswith('mtmsr') else j + 1]; break
+            elif len(body) == 4 and body[0][0] == 'ldarx' and body[1][0] == 'cmpd' and body[2][0] == 'bne' and body[3][0] == 'stdcx.':          # the same for 64 bits
+                old, _, address = body[0][1].split(',')
+                field, x, y = body[1][1].split(',')
+                if x == old:
+                    lines[i:end + 1] = [f'atomiccompare64 {old},{address},{y},{body[3][1].split(",")[0]}', f'cmpd {field},{old},{y}', f'bne {body[2][1]}']
+                    for j in range(i, min(i + 9, len(lines))):
+                        if lines[j] == f'stdcx. {old},0,{address}':
+                            del lines[j:j + 2 if lines[j + 1].startswith('mtmsr') else j + 1]; break
             i += 1
 
     def function(self, address):

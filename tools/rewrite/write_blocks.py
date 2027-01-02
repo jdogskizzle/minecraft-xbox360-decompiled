@@ -660,7 +660,7 @@ class Names:
     def call(self, call, writer):
         args = [self.operand(a, writer) for a in call.args]
         if call.kind == 'atomic': args = [writer.text(a) for a in call.args]
-        if call.kind == 'atomic': return {'add': 'addAtomically', 'swap': 'swapAtomically', 'compare': 'replaceAtomically'}[call.target] + f'({", ".join(args)})'
+        if call.kind == 'atomic': return {'add': 'addAtomically', 'swap': 'swapAtomically', 'compare': 'replaceAtomically', 'compare64': 'replaceLongAtomically'}[call.target] + f'({", ".join(args)})'
         if call.kind == 'pointer': return f'callAt<{self.returned(call) if self.is_used(call, writer) else "void"}>({", ".join(args)})'
         if call.kind == 'text': return f'nameText({", ".join(args)})'
         if call.kind == 'empty': return f'emptyText({args[0]})'
@@ -738,7 +738,7 @@ def results(constants, texts):
     return sorted(out, key=lambda x: (x[1], x[0])), [t.replace(AS_BOOL, '').replace(AS_NUMBER, '') for t in texts]
 
 RESERVED = {'memset', 'memcpy', 'memmove', 'memcmp', 'memchr', 'strlen', 'strcmp', 'strcpy', 'strcat', 'strncpy', 'strchr', 'strstr', 'sprintf', 'swprintf', 'wcslen', 'wcscmp', 'wcscpy', 'wcstombs', 'mbstowcs', 'malloc', 'calloc', 'realloc', 'free', 'abs', 'floor', 'ceil', 'sqrt', 'sin', 'cos', 'tan', 'atan', 'atan2', 'asin', 'acos', 'pow', 'exp', 'log', 'log10', 'fmod', 'modf', 'rand', 'srand', 'time', 'clock', 'exit', 'abort', 'qsort', 'atoi', 'atof', 'strtol', 'strtod', 'tolower', 'toupper', 'read', 'write', 'close', 'open', 'send', 'recv', 'connect', 'bind', 'listen', 'accept', 'signal', 'select', 'remove', 'rename', 'printf', 'fopen', 'fclose', 'index', 'round', 'pause', 'sleep', 'shareInto', 'addAtomically', 'swapAtomically', 'replaceAtomically', 'callAt', 'highProduct', 'truncatedLong', 'emptyText', 'freeText', 'threadArea', 'nextSeed', 'addressOf', 'twoDraws', 'isSet', 'isSetProperty', 'stateIs', 'member', 'setMember', 'wordAt', 'word', 'nameText', 'stateValue', 'stateWith', 'releaseReference', 'releaseIfHeld', 'valueOf', 'withValue', 'valueOfProperty', 'withValueProperty', 'pairOf', 'product', 'truncated', 'threadArea', 'floor', 'printf', 'memcpy', 'exit', 'abs'}
-RENAMED = {'pow': 'power', 'cos': 'cosine', 'sin': 'sine', '_Ref_count': 'takeOwnership', 'wcslen': 'lengthOfText', 'operator_new[]': 'operator_new_array'}          # names that say little, or that the C library has too
+RENAMED = {'PredicateConversion': 'newPredicateConversion', 'pow': 'power', 'cos': 'cosine', 'sin': 'sine', '_Ref_count': 'takeOwnership', 'wcslen': 'lengthOfText', 'operator_new[]': 'operator_new_array'}          # names that say little, or that the C library has too
 _fields = None
 
 
@@ -849,7 +849,7 @@ class Family:
         order = parameters if static else ([parameters[0], (f'{this}*', 'this')] + parameters[1:]) if first else [(f'{this}*', 'this')] + parameters
         out, floats = {}, 0
         for i, (kind, name) in enumerate(order):
-            if kind in ('double', 'float'): floats += 1; out[f'f{floats}'] = kind, name
+            if kind in ('double', 'float'): floats += 1; out[f'f{floats}' if floats <= 13 else f'fs{i}'] = kind, name
             else: out[f'r{i + 3}' if i < 8 else f's{i}'] = kind, name
         return out
 

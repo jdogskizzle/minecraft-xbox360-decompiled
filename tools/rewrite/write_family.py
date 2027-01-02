@@ -472,7 +472,7 @@ class System(Family):
         for _ in range(16):
             try: return super().write(address, file)
             except Unsupported as e:
-                m = re.match(r'uses ([rfs]\d+), which is not a parameter', str(e))
+                m = re.match(r'uses ([rfs]\d+|fs\d+), which is not a parameter', str(e))
                 result, name, parameters, first = self.extra[address][3]
                 if str(e) == 'returns a value it did not work out' and result == 'uint32_t' and not first:          # what is left in r3 comes with a floating point number: nobody is given it
                     self.extra[address] = *self.extra[address][:3], ('void', name, parameters, first), self.extra[address][4]; continue
@@ -525,7 +525,8 @@ class System(Family):
         takes |= self.forced[a]
         if self.group in REST and first and name == 'toString': takes &= {'r3', 'r4'}          # what its text's format seems to be handed is left over
         whole = max((int(r[1:]) for r in takes if r[0] == 'r'), default=2 if static else 3)
-        floats = max((int(r[1:]) for r in takes if r[0] == 'f'), default=0)
+        floats = max((int(r[1:]) for r in takes if r[0] == 'f' and r[1] != 's'), default=0)
+        floating_places = {int(r[2:]) for r in takes if r[:2] == 'fs'}
         for v in [a] + versions: self.stack_arguments(v)
         merged = collections.defaultdict(set)
         for v in [a] + versions:
@@ -533,12 +534,12 @@ class System(Family):
         # whole numbers and floating point ones each have their own registers, but a floating point one uses up the place of a whole one
         parameters, places, left = [], [], list(range(1, floats + 1))
         count = self.stack_arguments(a)
-        given = {int(r[1:]) - 3 for r in takes if r[0] == 'r'} | {int(r[1:]) for r in takes if r[0] == 's'}
+        given = {int(r[1:]) - 3 for r in takes if r[0] == 'r'} | {int(re.sub(r'\D', '', r)) for r in takes if re.match('f?s', r)}
         last = max([whole - 3, count - 1] + list(given))
         n = (2 if first else 1) - static
         while n <= last or left:
             if n not in given and left: places.append(f'f{left.pop(0)}')
-            else: places.append(f'r{n + 3}' if n < 8 else f's{n}')
+            else: places.append(f'r{n + 3}' if n < 8 else f'fs{n}' if n in floating_places else f's{n}')
             n += 1
         layout_ = LAYOUTS.get(name) if self.group in REST and not first else None
         if layout_: places, number = [], 0
@@ -591,6 +592,7 @@ class System(Family):
 
     def parameter(self, register, usage, named, i, doubted=False):
         """(type, name)"""
+        if register[:2] == 'fs': return 'float', f'amount{i + 1}'
         if register[0] == 'f': return 'double', 'amount' if i == 0 else f'amount{i + 1}'
         text = '' if doubted else named or next((f for u in sorted((u for u in usage if isinstance(u, tuple) and u[0] == 'passed'), key=str) for f in [self.handed(u[1], u[2])] if f), '')
         shared = re.search(r'shared_ptr<(\w+)>', text)

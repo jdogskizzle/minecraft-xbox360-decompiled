@@ -339,7 +339,7 @@ class Translator:
         self.escaped = separate_objects(self.escaped, self.machine, address)
         self.reached, self.indexed = set(), set()
         self.sizes = {}
-        if self.raw: self.escaped = [min([0] + [i.memory(i.args[-1])[0] for b in f.blocks.values() for i in b.code if i.op in (self.LOADS.keys() | self.STORE.keys()) and i.args[-1].endswith('(r1)') and i.op != 'stwu']) & -8]
+        if self.raw: self.escaped = [min([0] + [i.memory(i.args[-1])[0] for b in f.blocks.values() for i in b.code if i.op in (self.LOADS.keys() | self.STORE.keys()) and i.args[-1].endswith('(r1)') and i.op != 'stwu'] + [int(i.args[2]) for b in f.blocks.values() for i in b.code if i.op == 'addi' and i.args[1] == 'r1' and i.args[0] not in ('r1', 'r12')]) - 8 & -8]
         self.steps = {} if self.raw else {o: o + step for o, step in stepped_into(self.machine.lines.get(address, ())).items()}          # where a loop starts, one element before an object: the object
         self.takes, self.smallness = self.machine.takes[address], {}
         self.predecessors = collections.Counter(n for b in f.blocks.values() for n in b.next)
@@ -560,6 +560,10 @@ class Translator:
                 size, x, y = x[0], x[1], y[1]
             def one(x, y):
                 if x == y: return x
+                carries = bool({x[0], y[0]} & {'subfc', 'sarcarry', 'carry'})
+                if carries:
+                    x, y = self.carry_of(x), self.carry_of(y)
+                    if x is None or y is None: return None
                 if x[0] == y[0] == 'compared' and {x[1], y[1]} == {'u', 's'}: return ('compared', 'same', one(x[2], y[2]), one(x[3], y[3]))          # good for a test of equality only
                 if x[0] == y[0] and x[0] in ('bits', 's64', 'u64', 'fctiw', 'fctid') and (x[0] != 'bits' or self.floating(x[1]) == self.floating(y[1])): return (x[0], one(x[1], y[1]))
                 if x[0] == y[0] == 'compared': return ('compared', x[1], one(x[2], y[2]), one(x[3], y[3])) if x[1] == y[1] else ('compared', None, x, y)
@@ -572,6 +576,7 @@ class Translator:
                     var = Var(floating=self.floating(x) or self.floating(y), loop=self.here())
                     lets.append(Let(var, None)); then_, other_ = Assign(var, x), Assign(var, y)
                     var.arms = (then_, other_); var.wide = wide(x) or wide(y)
+                    if carries: var.truth = True
                     made[x, y] = ('var', var)
                 return made[x, y]
             value = one(x, y)
@@ -694,12 +699,12 @@ class Translator:
             self.budget = budget
         else: raise Unsupported('a loop that does not settle')
         if code and isinstance(code[-1], Continue): code.pop()
-        out += lets + [Let(v, None) for v in leaving.values()] + [Loop(code, loop)]
+        out += lets + [Let(v, None) for v in leaving.values()] + [Let(v.other, None) for v in leaving.values() if v.around == 'compared'] + [Loop(code, loop)]
         if follow is None or not loop['exits']: return None, None
         after = loop['exits'][0].copy()
         after.stack = {o: v for o, v in after.stack.items() if all(e.stack.get(o) == v for e in loop['exits']) and not self.made_inside(v[1], loop)}
         for (kind, key), var in leaving.items():
-            now = (var.around, ('var', var)) if var.around else ('var', var)
+            now = ('compared', var.sign, ('var', var), ('var', var.other)) if var.around == 'compared' else (var.around, ('var', var)) if var.around else ('var', var)
             if kind == 'r': after.regs[key] = now
             else: after.stack[key] = (loop['exits'][0].stack[key][0], now)
         return follow, after
@@ -750,6 +755,11 @@ class Translator:
     def left(self, values):
         """a variable for what a loop leaves behind; a conversion under way is kept as the number it was made from"""
         kinds = {v[0] for v in values}
+        if kinds == {'compared'} and len({v[1] for v in values}) == 1 and values[0][1]:          # a comparison under way: what is compared
+            var = Var(floating=values[0][1] == 'f', loop=self.here(), why='left')
+            var.other = Var(floating=values[0][1] == 'f', loop=self.here(), why='left'); var.other.around = None
+            var.around = 'compared'; var.sign = values[0][1]
+            return var
         around = values[0][0] if len(kinds) == 1 and values[0][0] in ('fctiw', 'fctid', 'bits', 's64', 'u64') else None
         var = Var(floating=self.floating(values[0][1] if around else values[0]), loop=self.here(), why='left')
         var.around = around
@@ -760,7 +770,8 @@ class Translator:
         for (kind, key), var in loop['leaving'].items():
             value = state.regs[key] if kind == 'r' else state.stack[key][1]
             if var.around and value[0] != var.around: raise Unsupported('a loop left with different kinds of numbers')
-            out.append(Assign(var, value[1] if var.around else value))
+            if var.around == 'compared': out += [Assign(var, value[2]), Assign(var.other, value[3])]
+            else: out.append(Assign(var, value[1] if var.around else value))
         out.append(way or Break())
 
     # ---- memory
@@ -1055,6 +1066,7 @@ class Translator:
         op, a, regs = i.op, i.args, state.regs
         def R(name):
             if name == '0': return C(0)
+            if name not in regs and self.raw: return ('fc', 0.0, 'f64') if name[0] == 'f' else C(0)          # never set on this way
             if name not in regs: raise Unsupported(f'{i.text}: {name} holds nothing known')
             return regs[name]
         def put(value, name=None):
@@ -1063,6 +1075,7 @@ class Translator:
             elif self.heavy(value):
                 variable = Var(value, self.floating(value), self.here(), 'load'); variable.truth = boolean(value); out.append(Let(variable, value)); value = ('var', variable)
             regs[name or a[0]] = value
+        if op in ('mr', 'fmr') and a[0] == a[1]: return
         if op in ('twllei', 'twlgei', 'tdllei', 'tdlgei', 'twi', 'mflr', 'mtlr', 'nop', 'lwsync', 'sync', 'dcbt'): return
         if op == 'bl':
             if save_helper(i.target): return
@@ -1117,7 +1130,7 @@ class Translator:
             self.store(state, self.STORE[plain], address, R(a[0]), out, set(live) | {a[1]}); return
         if op in self.LOADS:
             offset, base = i.memory(a[1])
-            if a[0] in ('r12', 'r13'): put(('arg', a[0])); return
+            if a[0] == 'r13' or a[0] == 'r12' and base == 'r1': put(('arg', a[0])); return
             put(self.load(state, self.LOADS[op], add(R(base), C(offset)) if base != 'r0' else C(offset), out)); return
         if op in self.STORE:
             offset, base = i.memory(a[1])
@@ -1195,12 +1208,11 @@ class Translator:
         elif op == 'adde':
             # the high bits of both and the carry of their difference: is one at most the other?
             carry, parts = state.regs.get('ca'), {R(a[1]), R(a[2])}
-            if not carry or carry[0] != 'subfc': raise Unsupported(i.text)
-            x, y = carry[1:]
+            x, y = carry[1:] if carry and carry[0] == 'subfc' else (C(0), C(0))
             top = lambda e: C(e[1] >> 31) if e[0] == 'c' else ('shr', e, C(31))
             spread = lambda e: C(-(e[1] >> 31)) if e[0] == 'c' else ('sar', e, C(31))
-            if parts == {top(x), spread(y)}: put(('cmp', '<=', 's', x, y))
-            else: raise Unsupported(i.text)
+            if carry and carry[0] == 'subfc' and parts == {top(x), spread(y)}: put(('cmp', '<=', 's', x, y))
+            else: put(add(add(R(a[1]), R(a[2])), self.carried(state, i)))
         elif op == 'divw': put(('sdiv', R(a[1]), R(a[2])))
         elif op == 'divwu': put(('udiv', R(a[1]), R(a[2])))
         elif op in ('and', 'or', 'xor'):
@@ -1395,12 +1407,17 @@ class Translator:
 
     def carried(self, state, i):
         """the carry of the last sum or difference, as 0 or 1"""
-        carry = state.regs.get('ca')
+        found = self.carry_of(state.regs.get('ca'))
+        if found is None: raise Unsupported(i.text)
+        return found
+
+    @staticmethod
+    def carry_of(carry):
         if carry and boolean(carry): return carry
         if carry and carry[0] == 'subfc': return compare('>=', 'u', carry[2], carry[1])
         if carry and carry[0] == 'carry' and is_c(carry[2]): return compare('>', 'u', carry[1], C(~carry[2][1])) if carry[2] != C(0) else C(0)
         if carry and carry[0] == 'sarcarry' and not wide(carry[1]): return select(compare('<', 's', carry[1], C(0)), compare('!=', 'u', ('and', carry[1], C((1 << carry[2]) - 1)), C(0)), C(0))
-        raise Unsupported(i.text)
+        return None
 
     @staticmethod
     def turned(x, by):
@@ -1417,12 +1434,12 @@ class Translator:
     def atomic(self, op, a, state, out, live, put):
         """a word changed in one step, whatever other threads do"""
         R = state.regs.get
-        kind = {'atomicadd': 'add', 'atomicaddx': 'add', 'atomicswap': 'swap', 'atomiccompare': 'compare'}[op]
+        kind = {'atomicadd': 'add', 'atomicaddx': 'add', 'atomicswap': 'swap', 'atomiccompare': 'compare', 'atomiccompare64': 'compare64'}[op]
         args = [R(a[1])] + ([C(int(a[2]))] if op == 'atomicadd' else [R(r) for r in a[2:]])
         if None in args: raise Unsupported(op)
         self.settle(state, out, set(live) | set(self.unread) | {r for r in a[1:] if r[0] == 'r'})
         args = [R(a[1])] + ([C(int(a[2]))] if op == 'atomicadd' else [R(r) for r in a[2:]])
-        call = Call('atomic', kind, args); call.loop = self.here()
+        call = Call('atomic', kind, args); call.loop = self.here(); call.wide = kind == 'compare64'
         out.append(Eval(call)); put(('call', call))
 
     def refuse(self, text): raise Unsupported(text)
