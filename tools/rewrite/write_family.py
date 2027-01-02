@@ -216,7 +216,7 @@ class System(Family):
             elif name.startswith('~') or name == 'destructor': name = 'destroy'
             elif name.endswith('_deleting'): name = 'destroyAndFree'
             name = re.sub(r'\W+', '_', name).strip('_')
-            self.where[a] = c, None, 0, f'function_{a:08X}' if is_auto(name) else name
+            self.where[a] = c, None, 0, f'{"unnamed" if a in self.loose else "function"}_{a:08X}' if is_auto(name) else name          # (a constant for a call is named function_...)
 
     def second_base(self, row):
         """which class a second table of an object belongs to: one above it with as many methods that is not on the main line"""

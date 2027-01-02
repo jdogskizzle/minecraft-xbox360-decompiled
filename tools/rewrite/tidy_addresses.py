@@ -24,7 +24,7 @@ LOCAL = re.compile(r'constexpr\s+mcx::(?:Function|GameCall)<\s*(?:0x([0-9A-Fa-f]
 UNNAMED = re.compile(r'^(FUN_|Function_|sub_|thunk_|LAB_)')
 RESERVED = set(keyword.kwlist) | {'true', 'false', 'nullptr', 'delete', 'new', 'register', 'union', 'class', 'struct', 'template', 'default', 'switch',
                                   'and', 'or', 'not', 'xor', 'this', 'operator', 'typename', 'namespace', 'virtual', 'int',
-                                  'long', 'short', 'char', 'float', 'double', 'void', 'bool', 'signed', 'unsigned', 'auto'}
+                                  'long', 'short', 'char', 'float', 'double', 'void', 'bool', 'signed', 'unsigned', 'auto', 'NULL'}
 
 
 def sources():

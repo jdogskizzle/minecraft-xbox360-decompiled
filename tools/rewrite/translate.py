@@ -941,6 +941,7 @@ class Translator:
             self.settle(state, out, set(live) | set(self.unread), only_stack=True)
             if self.simple(value): state.stack[o] = (size, value)
             out.append(Store(size, address, value)); return
+        if size == 'f64' and value[0] == 'fctid': size, value = 'u64', ('d2l', value[1])          # a whole number that goes to memory from a floating point register
         self.settle(state, out, set(live) | set(self.unread))         # what no code reads may be for a virtual call
         self.indexed |= {x[1] for x in walk(self.origin(address)) if x[0] == 'sp'}
         if self.into_frame(address):          # somewhere in an object of the frame: what is known of its places may no longer hold
@@ -1104,7 +1105,7 @@ class Translator:
             offset, base = i.memory(a[1])
             address = add(R(base), C(offset)); value = self.load(state, 'u32', address, out); state.regs[base] = address; put(value); return
         if op == 'stfiwx':
-            self.store(state, 'u32', add(R(a[1]), R(a[2])), ('d2i', R(a[0])[1]) if R(a[0])[0] == 'fctiw' else self.refuse(i.text), out, live); return
+            self.store(state, 'u32', add(R(a[1]), R(a[2])), ('d2i', R(a[0])[1]) if R(a[0])[0] == 'fctiw' else ('low32', ('d2l', R(a[0])[1])) if R(a[0])[0] == 'fctid' else self.refuse(i.text), out, live); return
         if op == 'mulld' and RANDOM in (R(a[1]), R(a[2])): put(('seedtimes', R(a[2]) if R(a[1]) == RANDOM else R(a[1]))); return
         if op == 'addi' and R(a[1])[0] == 'seedtimes' and a[2] == '11': put(('seedplus', R(a[1])[1])); return
         if op == 'clrldi' and a[2] == '16' and R(a[1])[0] == 'seedplus': put(('seeds', R(a[1])[1])); return
@@ -1120,9 +1121,9 @@ class Translator:
             x = R(a[1]); put(('shr64', x, C(int(a[2])))); state.regs['ca'] = ('sarcarry', x, int(a[2])); return
         if op == 'rldimi' and a[2:] == ['32', '0']: put(('pair', R(a[1]), R(a[0]))); return
         if op == 'rldicr' and a[2:] == ['32', '63']: put(('pair', R(a[1]), C(0))); return
-        if op in ('lwzx', 'lbzx', 'lhzx', 'lfsx', 'lfdx', 'lhax', 'ldx'):
+        if op in ('lwzx', 'lbzx', 'lhzx', 'lfsx', 'lfdx', 'lhax', 'ldx', 'lwax'):
             address = add(R(a[1]), R(a[2])) if a[1] not in ('0', 'r0') else R(a[2])
-            put(self.load(state, {'lwzx': 'u32', 'lbzx': 'u8', 'lhzx': 'u16', 'lfsx': 'f32', 'lfdx': 'f64', 'lhax': 's16', 'ldx': 'u64'}[op], address, out)); return
+            put(self.load(state, {'lwzx': 'u32', 'lbzx': 'u8', 'lhzx': 'u16', 'lfsx': 'f32', 'lfdx': 'f64', 'lhax': 's16', 'ldx': 'u64', 'lwax': 's32'}[op], address, out)); return
         if op in ('stwx', 'stbx', 'sthx', 'stfsx', 'stfdx', 'stdx'):
             address = add(R(a[1]), R(a[2])) if a[1] not in ('0', 'r0') else R(a[2])
             self.store(state, {'stwx': 'u32', 'stbx': 'u8', 'sthx': 'u16', 'stfsx': 'f32', 'stfdx': 'f64', 'stdx': 'u64'}[op], address, R(a[0]), out, live); return
@@ -1206,7 +1207,9 @@ class Translator:
             elif carry and carry[0] == 'sarcarry' and self.origin(R(a[1])) == self.origin(('sar', carry[1], C(carry[2]))): put(('sdiv', carry[1], C(1 << carry[2])))
             elif carry and carry[0] == 'subfc' and R(a[1]) in (('shr', ('not', ('xor', carry[1], carry[2])), C(31)), ('shr', ('not', ('xor', carry[2], carry[1])), C(31))):
                 put(('lowbit', ('cmp', '>', 's', carry[1], carry[2])))          # same sign, and the carry of the difference: only the lowest bit is used
-            else: raise Unsupported(i.text)
+            else: put(add(R(a[1]), self.carried(state, i)))
+        elif op == 'adde': put(add(add(R(a[1]), R(a[2])), self.carried(state, i)))
+        elif op == 'rotlw': put(self.turned(R(a[1]), R(a[2])))
         elif op == 'extsb': put(('s8', R(a[1])))
         elif op == 'extsh': put(('s16', R(a[1])) if not (R(a[1])[0] == 'ld' and R(a[1])[1] == 's16') else R(a[1]))
         elif op == 'extsw': put(('s64', R(a[1])))
@@ -1219,8 +1222,8 @@ class Translator:
         elif op == 'subfe' and a[1] != a[2] and state.regs.get('ca', ('',))[0] == 'subfc':
             y, x = state.regs['ca'][1:]
             top = lambda e: C(e[1] >> 31) if e[0] == 'c' else ('shr', e, C(31))
-            if (R(a[1]), R(a[2])) != (top(x), top(y)): raise Unsupported(i.text)
-            put(select(('cmp', '<', 's', x, y), C(-1), C(0)))
+            if (R(a[1]), R(a[2])) != (top(x), top(y)): put(add(self.sub(R(a[2]), R(a[1])), add(self.carried(state, i), C(-1))))
+            else: put(select(('cmp', '<', 's', x, y), C(-1), C(0)))
         elif op == 'subfe' and a[1] == a[2] and state.regs['ca'][0] == 'subfc':
             _, x, y = state.regs['ca']; put(select(compare('>=', 'u', y, x), C(0), C(-1)))
         elif op == 'addc':
@@ -1238,6 +1241,8 @@ class Translator:
             _, x, y = state.regs['ca']; put(compare('>=', 'u', y, x))
         elif op == 'addme' and R(a[1])[0] == 'shr' and state.regs.get('ca') == compare('==', 'u', R(a[1])[1], C(0)) and is_c(R(a[1])[2], 31):
             put(select(('cmp', '>', 's', R(a[1])[1], C(0)), C(-1), C(0)))
+        elif op == 'addme': put(add(add(R(a[1]), self.carried(state, i)), C(-1)))
+        elif op == 'subfze': put(add(('not', R(a[1])), self.carried(state, i)))
         elif op == 'mulhwu': put(('mulhighu', R(a[1]), R(a[2])))
         elif op == 'subfe' and a[1] == a[2]:
             put(select(state.regs['ca'], C(0), C(-1)))
@@ -1249,7 +1254,7 @@ class Translator:
             carry, x, y = state.regs['ca'], R(a[2]), R(a[1])
             if y == add(x, C(-1)) and carry == compare('!=', 'u', x, C(0)): put(carry)
             elif self.origin(y) == self.origin(add(x, C(-1))) and self.origin(carry) == self.origin(compare('!=', 'u', x, C(0))): put(compare('!=', 'u', x, C(0)))
-            else: raise Unsupported(i.text)
+            else: put(add(self.sub(x, y), add(self.carried(state, i), C(-1))))
         elif op in ('cmpwi', 'cmplwi', 'cmpw', 'cmplw', 'cmpld', 'cmpldi', 'cmpd', 'cmpdi'):
             field = a[0] if a[0].startswith('cr') else 'cr0'
             x, y = a[-2:]
@@ -1272,6 +1277,7 @@ class Translator:
             put(('single', e) if single else e)
         elif op == 'fsel': put(('sel', ('cmp', '>=', 'f', R(a[1]), ('fc', 0.0, 'f64')), R(a[2]), R(a[3])))
         elif op == 'frsp': put(('single', R(a[1])))
+        elif op == 'fnabs': put(('fneg', ('fabs', R(a[1]))))
         elif op == 'fneg': put(('fneg', R(a[1])))
         elif op == 'fabs': put(('fabs', R(a[1])))
         elif op == 'fctidz': put(('fctid', R(a[1])))
@@ -1322,6 +1328,7 @@ class Translator:
         if op == 'mulld': put(('op64', '*', R(a[1]), R(a[2]))); return True
         if op == 'mulli' and wide(R(a[1])): put(('op64', '*', R(a[1]), c64(int(a[2])))); return True
         if op == 'mulhd': put(('op64', 'mulhigh', R(a[1]), R(a[2]))); return True
+        if op == 'divdu': put(('op64', '/u', R(a[1]), R(a[2]))); return True
         if op == 'divd': put(('op64', '/', R(a[1]), R(a[2]))); return True
         if op == 'neg' and wide(R(a[1])): put(('op64', '-', c64(0), R(a[1]))); return True
         if op == 'not' and wide(R(a[1])): put(('op64', '~', R(a[1]), C(0))); return True
@@ -1337,6 +1344,7 @@ class Translator:
             small = mb == 0 and y[0] == 'u64' and y[1][0] in ('u8', 'u16', 'and') and (y[1][2][1] if y[1][0] == 'and' and is_c(y[1][2]) else {'u8': 255, 'u16': 65535}.get(y[1][0], 1 << 63)) < 1 << sh
             put(('op64', '|', moved, y if small else ('op64', '&', y, c64(~mask)))); return True
         if op == 'sradi' and R(a[1])[0] == 's64': put(('s64', ('sar', R(a[1])[1], C(min(31, int(a[2])))))); return True
+        if op == 'sradi': put(('op64', '>>', R(a[1]), C(int(a[2])))); self.now_regs['ca'] = ('sarcarry', R(a[1]), int(a[2])) if a[0] != a[1] else ('unknown',); return True
         if op == 'rldicl':
             x, sh, mb = R(a[1]), int(a[2]), int(a[3])
             if sh == 0: put(('op64', '&', x, c64((1 << 64 - mb) - 1))); return True
@@ -1358,7 +1366,23 @@ class Translator:
             if sh + me == 63 and sh == 32: put(('op64', '<<', x, C(sh))); return True
             if sh + me == 63 and x[0] in ('add', 'sub', 'arg', 'c'): put(('op64', '<<', x, C(sh))); return True
             if sh + me < 63: put(('op64', '&', ('op64', '<<', x, C(sh)), c64(((1 << me + 1) - 1) << 63 - me))); return True
+            if sh + me == 63: put(('op64', '<<', x, C(sh))); return True
         return False
+
+    def carried(self, state, i):
+        """the carry of the last sum or difference, as 0 or 1"""
+        carry = state.regs.get('ca')
+        if carry and boolean(carry): return carry
+        if carry and carry[0] == 'subfc': return compare('>=', 'u', carry[2], carry[1])
+        if carry and carry[0] == 'carry' and is_c(carry[2]): return compare('>', 'u', carry[1], C(~carry[2][1])) if carry[2] != C(0) else C(0)
+        if carry and carry[0] == 'sarcarry' and not wide(carry[1]): return select(compare('<', 's', carry[1], C(0)), compare('!=', 'u', ('and', carry[1], C((1 << carry[2]) - 1)), C(0)), C(0))
+        raise Unsupported(i.text)
+
+    @staticmethod
+    def turned(x, by):
+        """the bits of a word moved round by a number of places that is worked out"""
+        by = ('and', by, C(31))
+        return ('or', ('shl', x, by), ('shr', x, ('and', ('sub', C(32), by), C(31))))
 
     @staticmethod
     def quotient_times(e):

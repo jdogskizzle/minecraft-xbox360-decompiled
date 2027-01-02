@@ -542,6 +542,7 @@ class Writer:
             return f'uint64_t({self.unsigned(v)})'
         if op == '~': return f'~{operand(x, 3)}', 3
         if op == 'mulhigh': return f'highProduct({operand(x, 20)}, {operand(y, 20)})', 0
+        if op == '/u': return f'{operand(x, 5)} / {operand(y, 4)}', 5
         if op in '/%': return f'uint64_t({operand(x, 5, True)} {op} {operand(y, 4, y[0] not in ("c", "c64"))})', 0
         if op in ('>>', '>>u'):
             by = str(y[1]) if y[0] == 'c' else f'({self.text(y)} & 63)'

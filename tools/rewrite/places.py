@@ -91,7 +91,22 @@ def constant_users(kind):
     return _CONSTANT_USERS[kind]
 
 
+_HEADER_USERS = {}
+
+
+def header_users(kind):
+    """the groups, and the (group, name) pairs, that the headers' own code refers to: those have to be where every file sees them"""
+    if kind not in _HEADER_USERS:
+        found = set()
+        for path in headers():
+            text = BLOCK.sub('', open(path, errors='replace').read())
+            for group, name in re.findall(r'\b%s::(\w+)::(\w+)' % kind, text): found |= {group, (group, name)}
+        _HEADER_USERS[kind] = found
+    return _HEADER_USERS[kind]
+
+
 def target_of_constant(kind, group, name, index, builtin):
+    if (group, name) in header_users(kind): return shared_file(kind)
     counts = constant_users(kind).get((group, name), {})
     if len(counts) >= 2: return shared_file(kind)          # used by several classes: it belongs to none of them
     for user in sorted(counts, key=lambda u: (-counts[u], u)):
@@ -102,6 +117,7 @@ def target_of_constant(kind, group, name, index, builtin):
 def target(group, index, builtin, kind=None):
     if group in index and group not in ('game', 'Layouts'): return index[group]
     if kind and group not in GENERIC_GROUPS:
+        if group in header_users(kind): return shared_file(kind)
         counts = users(kind).get(group, {})
         for user in sorted(counts, key=lambda u: (-counts[u], u)):
             if user in index: return index[user]
