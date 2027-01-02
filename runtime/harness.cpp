@@ -602,6 +602,7 @@ void between(Sandbox& sandbox) {
     for (uint32_t page : mappedOnDemand) madvise(ptr(page), 0x1000, MADV_DONTNEED);
     std::memcpy(ptr(made::at), made::initial.data(), made::ROOM);
     undo::putBack();
+    demandPages = 0;          // each version gets the same room: what the game's code used is not taken from the rewrite
     std::memcpy(ptr(sandbox.block[0]), sandbox.initial.data(), BLOCK);
     if (!sandbox.below.empty()) std::memcpy(ptr(sandbox.block[0]) - BELOW, sandbox.below.data(), BELOW);
     // what the game's code wrote through a null or garbage pointer goes too: the bottom of memory, and every page
@@ -1959,7 +1960,11 @@ bool keepPage(uint32_t address) {
         openPages.push_back(page);
         return !mprotect(g_base + page, PAGE_BYTES, PROT_READ | PROT_WRITE);
     }
-    if (kept == MOST_PAGES) return false;
+    if (kept == MOST_PAGES) {
+        static const bool wantsToKnow = getenv("MCX_HARNESS_DEBUG");
+        if (wantsToKnow) log("harness: the run has changed the %u pages that can be kept; the next would be %08X", MOST_PAGES, page);
+        return false;
+    }
     openPages.push_back(page);
     std::memcpy(copies + size_t(kept) * PAGE_BYTES, g_base + page, PAGE_BYTES);
     keptAt[kept++] = page;
