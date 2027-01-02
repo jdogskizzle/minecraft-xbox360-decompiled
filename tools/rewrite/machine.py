@@ -13,6 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'analysis'))
 from decomp import WORK
 
+VECTOR_RESULTS = {0x8289F758}          # the determinant of a matrix, in all four words of a vector
 CACHE = os.path.join(WORK, 'trace', 'machine.pickle')
 SOURCES = os.path.join(WORK, 'recomp', 'ppc', 'ppc_recomp.*.cpp')
 ARGUMENTS = [f'r{n}' for n in range(3, 11)] + [f'f{n}' for n in range(1, 14)]
@@ -220,7 +221,12 @@ class Machine:
             i += 1
 
     def function(self, address):
-        if address not in self.made: self.made[address] = Function(address, vectors.expand(self.lines[address]))
+        if address not in self.made:
+            lines = []
+            for line in self.lines[address]:          # a function that hands back a vector has no place for it in C++: its few lines are written here
+                called = int(line[3:], 16) if re.fullmatch(r'bl 0x\w{8}', line) else None
+                lines += vectors.straight(self.lines[called]) if called in VECTOR_RESULTS else [line]
+            self.made[address] = Function(address, vectors.expand(lines))
         return self.made[address]
 
     def variadic(self, address):

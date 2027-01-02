@@ -292,6 +292,9 @@ def numeric_uses(statements):
     return found
 
 
+def start_of(kept): return [Let(v, None) for _, v in sorted(kept.items())]
+
+
 class Translator:
     def __init__(self, machine, types=None):
         self.machine, self.types = machine, types or Types()
@@ -358,6 +361,7 @@ class Translator:
             o, size = i.memory(i.args[-1])[0], self.STORE[i.op]
             if not self.raw and o >= f.frame + 0x50 and o not in state.stack: state.stack[o] = (size, self.load(state, size, ('sp', o), []))
         given = [Store('u64', ('sp', f.frame + 0x10 + 8 * n), ('arg', f's{n}')) for n in range(8, self.stack_count(address))] if self.raw else []
+        if self.flat: return given + self.in_steps(state)
         out, end = self.run(address, None, state)
         out[:0] = given
         if end is not None: raise Unsupported('falls off the end')
@@ -365,6 +369,7 @@ class Translator:
         return out
 
     cut, unset, patience, wanted, pose = None, {}, 1, set(), None
+    flat = False                     # the blocks are written as numbered steps, for functions whose jumps make no loops and ways that meet
     raw = False                      # the frame is kept as memory, for functions that put things there in ways that cannot be followed
 
     def settled_test(self, first):
@@ -420,7 +425,7 @@ class Translator:
                 for n in it:
                     if n not in f.blocks or n in done: continue
                     if n in active:
-                        if n not in dominators[at]: raise Unsupported('a loop with two ways in')
+                        if n not in dominators[at] and not self.flat: raise Unsupported('a loop with two ways in')
                         continue
                     active.add(n); stack.append((n, iter(f.blocks[n].next))); break
                 else: stack.pop(); active.discard(at); done.add(at); finish.append(at)
@@ -486,6 +491,75 @@ class Translator:
                     if len(later) <= 4 and all(self.small(x) for x in later): continue
                 return j
         return None
+
+    # ---- as numbered steps
+    def in_steps(self, entry):
+        """every block by itself, in a loop that goes from step to step; what a block leaves in a register for others is kept in a variable of that register"""
+        order, wide_ones = [l for l in self.f.order if l in self.f.blocks], set()
+        if self.f.frame and not any(i.op == 'stwu' and i.args[-1].endswith('(r1)') for i in self.f.blocks[self.f.address].code): raise Unsupported('a frame that is made on the way')
+        number = {l: n for n, l in enumerate(order)}
+        for _ in range(8):
+            kept, step, steps, more = {}, Var(C(0)), [], set()
+            number = {l: n for n, l in enumerate(order)}
+            todo = list(order)
+            def variable(r):
+                if r not in kept:
+                    v = kept[r] = Var(floating=r[0] == 'f', loop=None, why='step'); v.wide, v.truth = r in wide_ones, r == 'ca'
+                return kept[r]
+            def move(state, live, out):
+                lets, sets = [], []
+                for r in sorted(live - {'r1', 'r12', 'r13'}):
+                    value = state.regs.get(r)
+                    if value is None or value == ('var', kept.get(r)): continue
+                    if value[0] == 'compared': value = self.ordered(value)
+                    elif r == 'ca': value = self.carry_of(value)
+                    elif value[0] in ('fctiw', 'fctid'): raise Unsupported('a conversion that goes from step to step')
+                    elif value[0] in ('s64', 'u64'): value = ('op64', '|', value, c64(0))
+                    elif value[0] == 'bits': value = ('bitsd', value[1]) if r[0] == 'f' else value[1]
+                    if value is None: continue
+                    if r[0] == 'r' and wide(value) and r not in wide_ones: more.add(r)
+                    new = Var(value, self.floating(value), None, 'load'); new.truth = r == 'ca'
+                    lets.append(Let(new, value)); sets.append(Assign(variable(r), ('var', new)))
+                out += lets + sets
+            def live_at(label):
+                if label == 'return': return {self.returns} if self.returns else set()
+                return self.machine.takes.get(label[1], set()) if isinstance(label, tuple) and label[0] == 'tail' else self.live[label]
+            def go(label):
+                if label not in number: number[label] = len(number); todo.append(label)
+                return [Assign(step, C(number[label]))]
+            start = []
+            move(entry, {r for r in self.live[self.f.address] if re.fullmatch(r'r([3-9]|10)|f([1-9]|1[0-3])', r)}, start)
+            for label in todo:
+                state, out = State(), []
+                state.regs.update({f'{k}{n}': ('arg', f'{k}{n}') for k in 'rf' for n in range(14, 32)})
+                state.regs['r1'], state.regs['r13'] = entry.regs['r1'] if label == self.f.address else ('sp', 0), ('arg', 'r13')
+                for r in live_at(label):
+                    if r in ('r1', 'r12', 'r13'): continue
+                    v = ('var', variable(r))
+                    state.regs[r] = ('compared', 's', v, C(0)) if r[:2] == 'cr' else v
+                self.unread = {r: True for r in live_at(label) if re.fullmatch(r'r([3-9]|10)|f([1-9]|1[0-3])', r)}
+                if label == 'return': out.append(self.give_back(state)); way = None
+                elif isinstance(label, tuple) and label[0] == 'tail': self.direct(label[1], state, out, set(), tail=True); way = None
+                else: way = self.block(label, state, out)
+                if way is not None:
+                    live = set().union(*(live_at(n) for n in way[-2:] if not isinstance(n, tuple) or n[0] in ('tail', 'after'))) if len(way) == 3 else live_at(way[0])
+                    if len(way) == 3:
+                        test = Var(way[0], False, None, 'load'); test.truth = True; out.append(Let(test, way[0]))
+                        move(state, live, out); out.append(If(('var', test), go(way[1]), go(way[2])))
+                    else: move(state, live, out); out += go(way[0])
+                    out.append(Continue())
+                steps.append(If(compare('==', 'u', ('var', step), C(number[label])), out, []))
+            if not more - wide_ones:
+                return start_of(kept) + start + [Let(step, C(number[self.f.address])), Loop(steps, {'head': None, 'outer': None})]
+            wide_ones |= more
+        raise Unsupported('steps that do not settle')
+
+    def ordered(self, c):
+        """how two values compare, as a number: less is -1, the same 0, more 1 (and 2 when one of them is no number)"""
+        _, kind, x, y = c
+        if kind in (None, 'same'): raise Unsupported('a comparison of two kinds')
+        last = C(1) if kind != 'f' else ('sel', ('cmp', '>', 'f', x, y), C(1), C(2))
+        return ('sel', ('cmp', '<', kind, x, y), C(-1), ('sel', ('cmp', '==', kind, x, y), C(0), last))
 
     # ---- running it
     def run(self, label, stop, state):
@@ -702,6 +776,7 @@ class Translator:
         out += lets + [Let(v, None) for v in leaving.values()] + [Let(v.other, None) for v in leaving.values() if v.around == 'compared'] + [Loop(code, loop)]
         if follow is None or not loop['exits']: return None, None
         after = loop['exits'][0].copy()
+        after.regs = {r: v for r, v in after.regs.items() if all(r in e.regs for e in loop['exits'])}          # what one way out does not know, nobody reads
         after.stack = {o: v for o, v in after.stack.items() if all(e.stack.get(o) == v for e in loop['exits']) and not self.made_inside(v[1], loop)}
         for (kind, key), var in leaving.items():
             now = ('compared', var.sign, ('var', var), ('var', var.other)) if var.around == 'compared' else (var.around, ('var', var)) if var.around else ('var', var)
@@ -899,7 +974,10 @@ class Translator:
             if self.private(o): raise Unsupported(f'reads a place of the frame ({o}) that was not written as {size}')
         if address[0] == 'c' and size in ('f32', 'f64') and address[1] < 0x821E0000: return self.float_constant(size, address[1])
         found = self.read_property(size, address, out)
-        if found: return found
+        if found:                                                # what the two calls gave is nowhere any more
+            lost = [x[1] for x in walk(address) if x[0] == 'call']
+            for r in [r for r, v in state.regs.items() if isinstance(v, tuple) and any(x[0] == 'call' and any(x[1] is c for c in lost) for x in walk(v))]: del state.regs[r]
+            return found
         return ('ld', size, address)
 
     def set_somewhere(self, o):
@@ -1066,7 +1144,7 @@ class Translator:
         op, a, regs = i.op, i.args, state.regs
         def R(name):
             if name == '0': return C(0)
-            if name not in regs and self.raw: return ('fc', 0.0, 'f64') if name[0] == 'f' else C(0)          # never set on this way
+            if name not in regs and self.raw and int(name[1:]) < 1000: return ('fc', 0.0, 'f64') if name[0] == 'f' else C(0)          # never set on this way
             if name not in regs: raise Unsupported(f'{i.text}: {name} holds nothing known')
             return regs[name]
         def put(value, name=None):
@@ -1328,6 +1406,14 @@ class Translator:
             if x[0] != 'bits' and self.floating(x): put(('i2d', 'wide', ('bits64', x))); return
             if x[0] != 'bits' or x[1][0] not in ('s64', 'u64'): raise Unsupported('a conversion from an unknown number')
             put(('i2d', x[1][0], x[1][1]))
+        elif op in ('vwadd', 'vwsub', 'vwmul', 'vwdiv', 'vwsqrt', 'vweq', 'vwint'):          # numbers of a vector (vectors.py): words that hold their bits
+            number = lambda e: e[1] if e[0] == 'bitsi' else ('fc', struct.unpack('>f', struct.pack('>I', e[1] & MASK))[0], 'f32') if e[0] == 'c' else ('ld', 'f32', *e[2:]) if e[0] == 'ld' and e[1] == 'u32' else ('bitsf', e)
+            x = R(a[1])
+            if op == 'vwint': made = ('fop', '*', ('i2d', 's64', x), ('fc', 1.0 / (1 << int(a[2])), 'f32'))
+            elif op == 'vwsqrt': made = ('fsqrt', number(x))
+            elif op == 'vweq': put(('sel', ('cmp', '==', 'f', number(x), number(R(a[2]))), C(-1), C(0))); return
+            else: made = ('fop', {'vwadd': '+', 'vwsub': '-', 'vwmul': '*', 'vwdiv': '/'}[op], number(x), number(R(a[2])))
+            put(('bitsi', ('single', made)))
         elif op == 'fsqrts': put(('single', ('fsqrt', R(a[1]))))
         elif op == 'sqrt' or op == 'fsqrt': put(('fsqrt', R(a[1])))
         else: raise Unsupported(i.text)
@@ -1920,7 +2006,7 @@ class Translator:
 
     def read_property(self, size, address, out):
         """boxed = state->getValue(property); boxed = boxed->is(type) ? boxed : null; the value is at +8"""
-        if address[0] != 'add' or not is_c(address[2], 8) or address[1][0] != 'sel': return None
+        if self.raw or address[0] != 'add' or not is_c(address[2], 8) or address[1][0] != 'sel': return None
         _, c, x, y = address[1]
         if is_c(x, 0): c, x, y = negate(c), y, x
         if not is_c(y, 0) or c[0] != 'call' or x[0] != 'call': return None

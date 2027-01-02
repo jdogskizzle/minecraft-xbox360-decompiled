@@ -649,7 +649,7 @@ class Names:
         for n in (name, f'{parts[-2] if len(parts) > 1 else "game"}_{name}', f'{name}_{a:08X}'):
             if n in KEYWORDS: n += '_'
             have = FILE_FUNCTIONS.get(writer.file, {}).get(n)
-            mark = {'bool': AS_BOOL, 'uint32_t': AS_NUMBER}.get(ret, '')
+            mark = {'bool': AS_BOOL, 'uint32_t': AS_NUMBER, 'double': AS_AMOUNT}.get(ret, '')
             if n in RESERVED or n in METHOD_NAMES or n in self.known.property_names: continue
             if have is None: FILE_FUNCTIONS.setdefault(writer.file, {})[n] = (a, {ret}); return n + mark
             if have[0] == a: have[1].add(ret); return n + mark
@@ -721,7 +721,7 @@ PARAMETER_KINDS = {}                 # (address of a function, argument) -> the 
 FILE_FUNCTIONS, SLOTS_USED = {}, set()
 SLOT_NAMES = os.path.join(WORK, 'trace', 'slot_names.tsv')
 TRUTHFUL, ALL_TRUTHFUL, LONG, ALL_LONG = {}, {}, {}, {}
-AS_BOOL, AS_NUMBER = '\x01', '\x02'          # after a function's name until the file is written: how its result is used here
+AS_BOOL, AS_NUMBER, AS_AMOUNT = '\x01', '\x02', '\x03'          # after a function's name until the file is written: how its result is used here
 
 
 def results(constants, texts):
@@ -733,9 +733,11 @@ def results(constants, texts):
         kinds = [k for k, mark in (('bool', AS_BOOL), ('uint32_t', AS_NUMBER)) if k in used and shown(mark)] + sorted(used - {'void', 'bool', 'uint32_t'}) or ['void']
         if 'uint64_t' in kinds: kinds = [k for k in kinds if k != 'uint32_t']          # the wider one serves both
         both = 'bool' in kinds and ('uint32_t' in kinds or 'uint64_t' in kinds)
-        for r in kinds: out.append((n + 'Value' if both and r in ('uint32_t', 'uint64_t') else n, a, r))
+        amount = 'double' in kinds and len(kinds) > 1          # a number with decimals in one place, something else in another
+        for r in kinds: out.append((n + 'Value' if both and r in ('uint32_t', 'uint64_t') else n + 'Amount' if amount and r == 'double' else n, a, r))
+        if amount: texts = [re.sub(rf'\b{n}{AS_AMOUNT}', n + 'Amount', t) for t in texts]
         if both: texts = [re.sub(rf'\b{n}{AS_NUMBER}', n + 'Value', t) for t in texts]
-    return sorted(out, key=lambda x: (x[1], x[0])), [t.replace(AS_BOOL, '').replace(AS_NUMBER, '') for t in texts]
+    return sorted(out, key=lambda x: (x[1], x[0])), [t.replace(AS_BOOL, '').replace(AS_NUMBER, '').replace(AS_AMOUNT, '') for t in texts]
 
 RESERVED = {'memset', 'memcpy', 'memmove', 'memcmp', 'memchr', 'strlen', 'strcmp', 'strcpy', 'strcat', 'strncpy', 'strchr', 'strstr', 'sprintf', 'swprintf', 'wcslen', 'wcscmp', 'wcscpy', 'wcstombs', 'mbstowcs', 'malloc', 'calloc', 'realloc', 'free', 'abs', 'floor', 'ceil', 'sqrt', 'sin', 'cos', 'tan', 'atan', 'atan2', 'asin', 'acos', 'pow', 'exp', 'log', 'log10', 'fmod', 'modf', 'rand', 'srand', 'time', 'clock', 'exit', 'abort', 'qsort', 'atoi', 'atof', 'strtol', 'strtod', 'tolower', 'toupper', 'read', 'write', 'close', 'open', 'send', 'recv', 'connect', 'bind', 'listen', 'accept', 'signal', 'select', 'remove', 'rename', 'printf', 'fopen', 'fclose', 'index', 'round', 'pause', 'sleep', 'shareInto', 'addAtomically', 'swapAtomically', 'replaceAtomically', 'callAt', 'highProduct', 'truncatedLong', 'emptyText', 'freeText', 'threadArea', 'nextSeed', 'addressOf', 'twoDraws', 'isSet', 'isSetProperty', 'stateIs', 'member', 'setMember', 'wordAt', 'word', 'nameText', 'stateValue', 'stateWith', 'releaseReference', 'releaseIfHeld', 'valueOf', 'withValue', 'valueOfProperty', 'withValueProperty', 'pairOf', 'product', 'truncated', 'threadArea', 'floor', 'printf', 'memcpy', 'exit', 'abs'}
 RENAMED = {'PredicateConversion': 'newPredicateConversion', 'pow': 'power', 'cos': 'cosine', 'sin': 'sine', '_Ref_count': 'takeOwnership', 'wcslen': 'lengthOfText', 'operator_new[]': 'operator_new_array'}          # names that say little, or that the C library has too
@@ -884,7 +886,7 @@ class Family:
         registers = self.registers(parameters, first, cls, static)
         self.known.parameters, self.known.owner = registers, cls
         translator = Translator(self.machine, self.known)
-        translator.raw = address in RAW_FRAMES
+        translator.raw, translator.flat = address in RAW_FRAMES, address in IN_STEPS
         this = 'r4' if first else 'r3'
         wide_arguments = {r for r, (kind, _) in registers.items() if r[0] == 'r' and kind in ('uint64_t', 'int64_t')}
         code = translator.translate(address, {'void': None, 'double': 'f1'}.get(result, 'r3'), {this: ('add', ('arg', this), ('c', base))} if base else {}, wide_arguments)
@@ -894,6 +896,7 @@ class Family:
         return registers, translator, code
 
 
+IN_STEPS = set()                       # functions written as numbered steps (Translator.flat)
 RAW_FRAMES = set()                     # functions whose stack frame is written as plain memory (Translator.raw)
 
 

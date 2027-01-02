@@ -36,6 +36,7 @@ REST = {'RestEntity': ('Entities and mobs', 'entity'), 'RestAi': ('AI goals', 'a
         'RestPlatform': ('Platform (Xbox and 4J)', 'platform'), 'RestHelpers': ('Shared helpers', 'util')}
 FOLDERS.update({group: folder for group, (_, folder) in REST.items()})
 LOOSE = 'Loose'                                            # everything that is left, each with the class homes.py gives it
+LONGEST, LONGEST_LINE = 120_000, 120   # characters of a function, and for each instruction it was made from, from which on it is written as steps
 FOLDERS[LOOSE] = 'common'
 # what a parameter of a class is called
 NAMES = {'BlockPos': 'pos', 'BlockState': 'state', 'CompoundTag': 'tag', 'LivingEntity': 'mob', 'ItemInstance': 'item', 'ItemStack': 'item', 'AABB': 'box', 'Vec3': 'position',
@@ -470,7 +471,7 @@ class System(Family):
     def write(self, address, file):
         """as Family's; a register that turns out to be used after all becomes a parameter"""
         for _ in range(16):
-            try: return super().write(address, file)
+            try: return self.shortest(address, file, super().write(address, file))
             except Unsupported as e:
                 m = re.match(r'uses ([rfs]\d+|fs\d+), which is not a parameter', str(e))
                 result, name, parameters, first = self.extra[address][3]
@@ -479,11 +480,26 @@ class System(Family):
                 if result == 'double' and str(e).endswith('r3 holds nothing known'):          # the number is only what its last call left there
                     self.extra[address] = *self.extra[address][:3], ('void', name, parameters, first), self.extra[address][4]; continue
                 if not m or m[1] in self.forced[address]:
-                    if self.group != LOOSE or address in write_blocks.RAW_FRAMES: raise
+                    if self.group != LOOSE or address in write_blocks.IN_STEPS: raise
+                    if address in write_blocks.RAW_FRAMES: write_blocks.IN_STEPS.add(address)
                     write_blocks.RAW_FRAMES.add(address); continue
                 self.forced[address].add(m[1])
                 self.describe(address)
         raise Unsupported('parameters that do not settle')
+
+    def shortest(self, address, file, made):
+        """a function whose ways part and meet so often that most of it would be repeated is written as numbered steps"""
+        long = len(made[2]) > LONGEST and len(made[2]) > LONGEST_LINE * len(self.machine.lines[address])
+        if self.group != LOOSE or address in write_blocks.IN_STEPS or not long: return made
+        framed = address in write_blocks.RAW_FRAMES
+        write_blocks.RAW_FRAMES.add(address); write_blocks.IN_STEPS.add(address)
+        try:
+            steps = super().write(address, file)
+            if len(steps[2]) * 2 < len(made[2]): return steps
+        except Unsupported: pass
+        write_blocks.IN_STEPS.discard(address)
+        if not framed: write_blocks.RAW_FRAMES.discard(address)
+        return made
 
     def java(self):
         if not hasattr(self, 'types'):
