@@ -7,7 +7,7 @@ named or not. A function is rewritten when the generated glue hooks it (work/rec
 tools/bind/bind.py from the class sources).
 
     rewrite_stats.py     prints the table"""
-import collections, os, re, sys
+import collections, glob, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'analysis'))
@@ -60,6 +60,15 @@ def counted():
             continue
         methods[cls].append((method, address.upper()))
     return methods, skipped
+
+
+def whole_game():
+    """(rewritten, all) functions of the game's own code, whether or not they have a name or a class"""
+    addresses = set()
+    for path in glob.glob(os.path.join(WORK, 'recomp', 'ppc', 'ppc_recomp.*.cpp')):
+        addresses |= set(re.findall(r'^PPC_FUNC_IMPL\(__imp__sub_([0-9A-F]{8})\)', open(path).read(), re.M))
+    game, done = {a for a in addresses if not library(a)}, rewritten()
+    return len(game & done), len(game)
 
 
 def outside_families(hierarchy):

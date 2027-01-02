@@ -143,7 +143,9 @@ def main():
     rwidest = max(x['total'] for x in rs.values())
     rhist = rewrite_history(complete, partial, fdone, ftotal)
     page = TEMPLATE
+    wdone, wtotal = rewrite_stats.whole_game()
     values = {
+        'WDONE': f'{wdone:,}', 'WTOTAL': f'{wtotal:,}', 'WLEFT': f'{wtotal - wdone:,}', 'WSHARE': f'{wdone / wtotal:.1%}', 'WSHARERAW': f'{wdone / wtotal * 100:.2f}',
         'PERCENT': f'{named / total:.0%}', 'PERCENTNUMBER': f'{named / total * 100:.0f}', 'PERCENTRAW': f'{named / total * 100:.2f}',
         'GLUE': f'{in_page:,}', 'LOGIC': f'{(named - in_page) / total:.1%}', 'NAMED': f'{named:,}', 'TOTAL': f'{total:,}', 'LEFT': f'{total - named:,}', 'LIBRARY': f'{libraries:,}',
         'BARS': '\n'.join(bar(label, n, t, widest) for label, n, t in systems),
@@ -175,7 +177,7 @@ TEMPLATE = '''<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Xbox 360 Edition decomp: C++ progress</title>
-<meta name="claude:search" content="Progress page for an unofficial decompilation of Minecraft: Xbox 360 Edition into readable C++. Shows how many classes are complete, a breakdown by system, the classes closest to done, and how many functions have been rewritten and verified.">
+<meta name="claude:search" content="Progress page for an unofficial decompilation of Minecraft: Xbox 360 Edition into readable C++. Shows how much of the game's code is rewritten, a breakdown by system, the classes closest to done, and how many functions have been rewritten and verified.">
 <link rel="preconnect" href="https://fonts.gstatic.com">
 <link href="https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -226,12 +228,12 @@ summary:focus-visible, svg:focus-visible { outline: 2px solid var(--named); }
 <main>
 <header>
   <h1>Xbox 360 Edition decomp</h1>
-  <p class="muted">Turning Minecraft: Xbox 360 Edition (title update 75) back into readable C++ that can be changed and brought forward to newer Java Edition features. Each class counts only when all of it is rewritten.</p>
-  <div class="hero">{{COMPLETE}}</div>
-  <p><b class="num">{{COMPLETE}}</b> of <span class="num">{{CLASSES}}</span> classes are complete C++. <span class="num">{{PARTIAL}}</span> more are partly rewritten.</p>
-  <div class="meter" role="img" aria-label="{{FSHARE}} of functions rewritten"><div style="width:{{FSHARERAW}}%"></div></div>
-  <p class="note"><b class="num">{{FDONE}}</b> of <span class="num">{{FTOTAL}}</span> functions across all counted classes are rewritten ({{FSHARE}}). Not all of them behave like the original yet: see <a href="#differing">methods that still differ</a>.</p>
-  <p class="note">A class is complete when every function the game has for it is rewritten, whether or not it has a name yet. Constructors, destructors and the factory functions ({{SKIPPED}} of them) are not rewritten yet and are not counted, or no class could finish.</p>
+  <p class="muted">Turning Minecraft: Xbox 360 Edition (title update 75) back into readable C++ that can be changed and brought forward to newer Java Edition features.</p>
+  <div class="hero">{{WSHARE}}</div>
+  <p><b class="num">{{WDONE}}</b> of the game's <span class="num">{{WTOTAL}}</span> functions are rewritten in C++. <span class="num">{{WLEFT}}</span> are left.</p>
+  <div class="meter" role="img" aria-label="{{WSHARE}} of the game's functions rewritten"><div style="width:{{WSHARERAW}}%"></div></div>
+  <p class="note">Correction of 2 January 2027: this page used to lead with {{FDONE}} of {{FTOTAL}} functions ({{FSHARE}}) and called the rewrite nearly finished. That counted only functions that belong to a known class, and left out constructors, destructors, templates, startup code and every function without a name. The number above counts all of the game's own code; libraries such as the sound system and Direct3D are not part of it. The game cannot be built from the C++ alone yet: what is not rewritten still runs as an automatic translation of the original program.</p>
+  <p class="note">Of the <span class="num">{{CLASSES}}</span> known classes, <b class="num">{{COMPLETE}}</b> have every counted method rewritten and <span class="num">{{PARTIAL}}</span> some of them. Not all rewritten functions are proven to behave like the original: see <a href="#differing">methods that still differ</a>.</p>
 </header>
 
 <section>
@@ -239,7 +241,7 @@ summary:focus-visible, svg:focus-visible { outline: 2px solid var(--named); }
   <ul class="systems">
 {{RBARS}}
   </ul>
-  <p class="note">Bar length is the number of functions; the filled part is rewritten. On 26 December 2026 the classes that used to be listed as "Everything else" were sorted into the systems, so several bars that stood at 100% show less than before; nothing was lost. Another {{UNTIED}} functions are not tied to a class yet and are not counted here.</p>
+  <p class="note">Bar length is the number of functions; the filled part is rewritten. On 26 December 2026 the classes that used to be listed as "Everything else" were sorted into the systems, so several bars that stood at 100% show less than before; nothing was lost. These bars count only methods of known classes: constructors, destructors and functions without a class are in the number at the top of the page, not here.</p>
 </section>
 
 <section id="differing">
