@@ -6,6 +6,8 @@
 // MCX_MOD_PLAY_CHECK_END=1: afterwards the player goes to the End, and then to MCX_MOD_PLAY_CHECK_X, _Y and _Z there, seen from six sides.
 // MCX_MOD_PLAY_CHECK_SCAN=world:x:z:r,...: each of these worlds (0 the surface, -1 the Nether, 1 the End) makes the chunks up to r chunks from
 // chunk x z, and every block in them goes into the log as a checksum for each chunk and a count of each kind of block.
+// MCX_MOD_PLAY_CHECK_SOUNDS=1: instead of all that, every sound that the game knows is played at the player, each at a pitch of its own, and
+// the name, loudness and pitch of every sound that reaches the sound library go into the log.
 #include <mcx/sdk.h>
 
 #include <cstdio>
@@ -46,6 +48,11 @@ constexpr Function<0x823BF9E0, uint32_t(uint32_t item)> itemId{};
 constexpr Function<0x823DFFD8, uint32_t(uint32_t self, uint32_t level, double x, double y, double z, uint32_t stack)> makeItemEntity{};
 constexpr Function<0x824563E0, uint32_t(uint32_t effect)> effectOf{};          // asked whenever an entity gets an effect
 constexpr Function<0x824002D0, void(uint32_t level, uint64_t time)> setGameTime{};
+
+constexpr Function<0x8258D3F8, uint32_t(uint32_t event)> registerSound{};
+constexpr Function<0x8234C038, void(uint32_t entity, uint32_t event, double volume, double pitch)> playSound{};
+constexpr Function<0x82B34518, uint32_t(uint32_t queue, uint32_t details, uint32_t bytes, uint32_t flags)> attachDetails{};
+constexpr Function<0x82B34C48, uint32_t(uint32_t queue, uint32_t name)> startSound{};
 
 constexpr uint32_t netherType = 0x82C6AB0C, endType = 0x82C6AB10;          // where the game keeps what it knows about these worlds
 constexpr uint32_t genericDamage = 0x82C67894;           // where the game keeps its damage source for no cause in particular
@@ -186,6 +193,37 @@ MCX_OVERRIDE(mod, 824563E0, effectOf, (uint32_t effect)) {
 }
 
 // The server tells each of its worlds the time once per tick.
+std::vector<uint32_t>& soundEvents() { static std::vector<uint32_t> all; return all; }
+
+MCX_OVERRIDE(mod, 8258D3F8, registerSound, (uint32_t event)) {
+    const uint32_t registered = registerSound.original(event);
+    soundEvents().push_back(registered);
+    return registered;
+}
+
+// what the next sound of this thread is played with
+thread_local float soundVolume = 0, soundPitch = 0;
+MCX_OVERRIDE(mod, 82B34518, attachDetails, (uint32_t queue, uint32_t details, uint32_t bytes, uint32_t flags)) {
+    constexpr uint32_t Volume = 12, Pitch = 16;
+    if (details && bytes > Pitch) { soundVolume = at<be<float>>(details + Volume); soundPitch = at<be<float>>(details + Pitch); }
+    return attachDetails.original(queue, details, bytes, flags);
+}
+
+MCX_OVERRIDE(mod, 82B34C48, startSound, (uint32_t queue, uint32_t name)) {
+    if (mod.option("sounds", 0) > 0) mod.log("sound %s: volume %.4f, pitch %.4f", &at<char>(name), soundVolume, soundPitch);
+    return startSound.original(queue, name);
+}
+
+// one sound after another
+void playSounds(uint32_t player, int now) {
+    constexpr int Between = 4;
+    constexpr double LowestPitch = 0.6, PitchStep = 0.002;
+    const size_t i = size_t(now / Between);
+    if (now % Between || i > soundEvents().size()) return;
+    if (i == soundEvents().size()) { mod.log("all %zu sounds are played", i); return; }
+    playSound(player, soundEvents()[i], 1.0, LowestPitch + PitchStep * double(i));
+}
+
 MCX_OVERRIDE(mod, 824002D0, setGameTime, (uint32_t level, uint64_t time)) {
     setGameTime.original(level, time);
     if (at<uint8_t>(level + field::clientSide)) return;
@@ -209,6 +247,7 @@ MCX_OVERRIDE(mod, 824002D0, setGameTime, (uint32_t level, uint64_t time)) {
     static uint32_t firstLevel = level;
     const int now = ticks++ - start;
     if (now < 0) return;
+    if (mod.option("sounds", 0) > 0) { playSounds(player, now); return; }
     const double x = number(player + field::x), y = number(player + field::y), z = number(player + field::z);
     if (level != firstLevel) {
         // held in the air at one place after another around the middle, looking at it

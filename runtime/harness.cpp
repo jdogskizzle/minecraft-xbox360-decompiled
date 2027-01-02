@@ -525,6 +525,19 @@ bool prepare(Sandbox& sandbox, uint32_t vtable, Rng& rng) {
             store32(block + GROUP + SCREENS, block + SHAPES);
             store32(block + GROUP + SCREENS + 4, block + SHAPES + 4 * (r.next() % (MOST_SCREENS + 1)));
         }
+        // a condition made of other conditions: a list of them, and the list of descriptions that its constructor makes them from
+        constexpr uint32_t CONNECTIVE = 0x820A5DD8, CONDITIONS = 0x8, DESCRIPTIONS = 0x20, DESCRIPTION_BYTES = 12, KIND = 4, KINDS = 3, MOST_CONDITIONS = 4;
+        if (vtable == CONNECTIVE) {
+            const uint32_t conditions = block + SHAPES, descriptions = conditions + 4 * MOST_CONDITIONS;
+            for (uint32_t i = 0; i < MOST_CONDITIONS; i++) {
+                store32(conditions + 4 * i, block + MOCK);
+                for (uint32_t o = 0; o < DESCRIPTION_BYTES; o += 4) store32(descriptions + DESCRIPTION_BYTES * i + o, o == KIND ? r.next() % KINDS : block + MOCK);
+            }
+            store32(block + OBJECT + CONDITIONS, conditions);
+            store32(block + OBJECT + CONDITIONS + 4, conditions + 4 * (r.next() % (MOST_CONDITIONS + 1)));
+            store32(block + ARGUMENT + DESCRIPTIONS, descriptions);
+            store32(block + ARGUMENT + DESCRIPTIONS + 4, descriptions + DESCRIPTION_BYTES * (r.next() % (MOST_CONDITIONS + 1)));
+        }
         // the pause menu's buttons: a list of their ids, which is searched to its end
         constexpr uint32_t PAUSE_MENU = 0x820C29F4, BUTTON_IDS = 0x370, BUTTONS = 9;
         if (vtable == PAUSE_MENU) {
