@@ -35,6 +35,8 @@ REST = {'RestEntity': ('Entities and mobs', 'entity'), 'RestAi': ('AI goals', 'a
         'RestStats': ('Stats and achievements', 'stats'), 'RestAudio': ('Audio', 'audio'), 'RestCommands': ('Commands', 'command'),
         'RestPlatform': ('Platform (Xbox and 4J)', 'platform'), 'RestHelpers': ('Shared helpers', 'util')}
 FOLDERS.update({group: folder for group, (_, folder) in REST.items()})
+LOOSE = 'Loose'                                            # everything that is left, each with the class homes.py gives it
+FOLDERS[LOOSE] = 'common'
 # what a parameter of a class is called
 NAMES = {'BlockPos': 'pos', 'BlockState': 'state', 'CompoundTag': 'tag', 'LivingEntity': 'mob', 'ItemInstance': 'item', 'ItemStack': 'item', 'AABB': 'box', 'Vec3': 'position',
          'LevelChunk': 'chunk', 'ChunkPrimer': 'primer', 'BoundingBox': 'box', 'WideString': 'text', 'ConsoleSaveFile': 'save', 'DamageSource': 'source'}
@@ -148,7 +150,12 @@ class System(Family):
         for _, g in SYSTEMS:
             if g == group: break
             earlier |= set(hierarchy.members(g))
-        if group in REST: self.members = sorted(c for c, system in outside_families(hierarchy).items() if system == REST[group][0])
+        self.loose = set()                                       # functions that only live in a class's file: they have no object
+        if group == LOOSE:
+            import homes
+            self.homes = homes.read()
+            self.members = sorted({c for _, c, _, _ in self.homes})
+        elif group in REST: self.members = sorted(c for c, system in outside_families(hierarchy).items() if system == REST[group][0])
         else: self.members = [c for c in hierarchy.members(group) if c not in earlier]
         self.classes = {identifier(c) for c in self.members}
         k.system, k.second = self, collections.defaultdict(list)
@@ -166,7 +173,12 @@ class System(Family):
     def collect(self):
         k, order = self.known, sorted(self.members, key=lambda c: (len(self.known.chain(c)), c))
         rows, wanted = [], set(self.members)
-        for name, address, text in functions():
+        if self.group == LOOSE:
+            texts = {int(address, 16): text for _, address, text in functions()}
+            for a, c, name, member in self.homes:
+                if not member: self.loose.add(a)
+                rows.append((a, c, name or f'FUN_{a:08x}', texts.get(a, '')))
+        for name, address, text in functions() if self.group != LOOSE else ():
             if library(address): continue
             parts = scopes(name)
             if len(parts) > 1 and '::'.join(parts[:-1]) in wanted: rows.append((int(address, 16), '::'.join(parts[:-1]), parts[-1], text))
@@ -196,7 +208,8 @@ class System(Family):
                 if a in self.done or a in self.where: continue
                 name = k.slots.get(base, {}).get(i) if base else None
                 self.where[a] = r[0], i, offset, name or f'{identifier(base or "base")}_{i}'; self.key[a] = key
-        for a, c, name, _ in sorted(rows, key=lambda r: (order.index(r[1]), r[0])):
+        places = {c: i for i, c in enumerate(order)}
+        for a, c, name, _ in sorted(rows, key=lambda r: (places[r[1]], r[0])):
             if a in self.where or a in self.done or a not in self.machine.lines: continue
             short = re.sub(r'<.*', '', c.split('::')[-1])
             if name == short: name = 'construct'
@@ -418,6 +431,7 @@ class System(Family):
     def result_first(self, a):
         """is r3 the place for a structure the method returns, and the object in r4?"""
         cls, slot, offset, name = self.where[a]
+        if a in self.loose: return False
         if re.search('construct|estr[ou]|operator|Destructor', name): return False
         hint = self.hint(a)
         if hint and self.machine.takes.get(a): return hint[0]
@@ -443,7 +457,8 @@ class System(Family):
     def static(self, a):
         """does the function belong to its class without having an object?"""
         cls, slot, _, name = self.where[a]
-        if self.group not in REST or slot is not None or re.match('construct|destroy|function_', name): return False
+        if a in self.loose: return True
+        if self.group not in REST and self.group != LOOSE or slot is not None or re.match('construct|destroy|function_', name): return False
         name = name.rstrip('_')
         if name in STATIC.get(cls, '').split(): return True
         if cls in WITH_OBJECT: return False
