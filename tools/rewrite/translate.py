@@ -9,7 +9,7 @@ the value is used. Branches become if/else up to where the ways meet again, and 
 idioms of the compiler are recognised (reading and setting a block state's property, making and freeing a text, releasing a
 shared pointer). What the translator does not know it refuses (Unsupported) instead of guessing."""
 import results
-import collections, copy, os, re, struct, sys
+import collections, copy, itertools, os, re, struct, sys
 from extents import separate_objects, stepped_into
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -338,7 +338,9 @@ class Translator:
         self.escaped = sorted({self.offset(i) for b in f.blocks.values() for i in b.code if i.op == 'addi' and i.args[1] == 'r1' and i.args[0] != 'r1' and int(i.args[2]) >= 0})
         self.escaped = separate_objects(self.escaped, self.machine, address)
         self.reached, self.indexed = set(), set()
-        self.steps = {o: o + step for o, step in stepped_into(self.machine.lines.get(address, ())).items()}          # where a loop starts, one element before an object: the object
+        self.sizes = {}
+        if self.raw: self.escaped = [min([0] + [i.memory(i.args[-1])[0] for b in f.blocks.values() for i in b.code if i.op in (self.LOADS.keys() | self.STORE.keys()) and i.args[-1].endswith('(r1)') and i.op != 'stwu']) & -8]
+        self.steps = {} if self.raw else {o: o + step for o, step in stepped_into(self.machine.lines.get(address, ())).items()}          # where a loop starts, one element before an object: the object
         self.takes, self.smallness = self.machine.takes[address], {}
         self.predecessors = collections.Counter(n for b in f.blocks.values() for n in b.next)
         self.find_loops()
@@ -354,13 +356,16 @@ class Translator:
         # an argument on the stack that the function changes where it stands
         for i in [i for b in f.blocks.values() for i in b.code if i.op in self.STORE and i.args[-1].endswith('(r1)')]:
             o, size = i.memory(i.args[-1])[0], self.STORE[i.op]
-            if o >= f.frame + 0x50 and o not in state.stack: state.stack[o] = (size, self.load(state, size, ('sp', o), []))
+            if not self.raw and o >= f.frame + 0x50 and o not in state.stack: state.stack[o] = (size, self.load(state, size, ('sp', o), []))
+        given = [Store('u64', ('sp', f.frame + 0x10 + 8 * n), ('arg', f's{n}')) for n in range(8, self.stack_count(address))] if self.raw else []
         out, end = self.run(address, None, state)
+        out[:0] = given
         if end is not None: raise Unsupported('falls off the end')
         while out and isinstance(out[-1], Return) and out[-1].value is None: out.pop()
         return out
 
     cut, unset, patience, wanted, pose = None, {}, 1, set(), None
+    raw = False                      # the frame is kept as memory, for functions that put things there in ways that cannot be followed
 
     def settled_test(self, first):
         """a test at the end of the first block between two numbers that are known is no test"""
@@ -825,6 +830,9 @@ class Translator:
         return ('and', value, C((1 << 8 * width) - 1))
 
     def load(self, state, size, address, out):
+        if address[0] == 'sp' and self.raw:
+            kept = state.stack.get(address[1])
+            return kept[1] if kept and kept[0] == size else ('ld', size, address)
         if address[0] == 'sp':
             o = address[1]
             if o in state.stack:
@@ -930,7 +938,12 @@ class Translator:
         return ('fc', struct.unpack('>f' if size == 'f32' else '>d', raw)[0], size)
 
     def store(self, state, size, address, value, out, live):
-        if address[0] == 'sp':
+        if size == 'f64' and value[0] == 'fctiw' and self.raw: size, address, value = 'u32', add(address, C(4)), ('d2i', value[1])
+        if address[0] == 'sp' and self.raw:
+            o = address[1]
+            if value[0] == 'arg' and re.fullmatch(r'[rf](1[4-9]|2\d|3[01])', value[1]) and size in ('u64', 'f64'): state.stack[o] = (size, value); return          # a register kept for the caller
+            self.sizes[o] = size
+        elif address[0] == 'sp':
             o = address[1]; self.outgoing.add(o); self.reached.add(o)
             width = {'u8': 1, 'u16': 2, 'u32': 4, 'f32': 4}.get(size, 8)
             for k in [k for k, (s, _) in state.stack.items() if k < o + width and o < k + {'u8': 1, 'u16': 2, 'u32': 4, 'f32': 4}.get(s, 8)]: del state.stack[k]
@@ -956,6 +969,13 @@ class Translator:
                 values = [v for v in (x[1].init, getattr(x[1], 'first', None), *(arm.value for arm in getattr(x[1], 'arms', ()))) if v is not None]
                 if any(self.into_frame(v, (*seen, x[1])) for v in values): return True
         return False
+
+    HEAVY = 60                       # parts of an expression from which on it gets a variable of its own: used twice, and that twice, it would grow without end
+
+    def heavy(self, e):
+        if e[0] in ('s64', 'u64', 'bits', 'single'): return False
+        if e[0] in ('sp', 'compared', 'subfc', 'sarcarry', 'carry', 'fctiw', 'fctid', 'seedtimes', 'seedplus', 'seeds', 'var', 'arg', 'call'): return False
+        return sum(1 for _ in itertools.islice(walk(e), self.HEAVY + 1)) > self.HEAVY
 
     def simple(self, e): return all(x[0] != 'ld' or self.stable(x) for x in walk(e))
 
@@ -1038,6 +1058,10 @@ class Translator:
             if name not in regs: raise Unsupported(f'{i.text}: {name} holds nothing known')
             return regs[name]
         def put(value, name=None):
+            if value[0] in ('s64', 'u64', 'bits') and self.heavy(value[1]):          # the conversion stays in sight
+                variable = Var(value[1], self.floating(value[1]), self.here(), 'load'); out.append(Let(variable, value[1])); value = (value[0], ('var', variable))
+            elif self.heavy(value):
+                variable = Var(value, self.floating(value), self.here(), 'load'); variable.truth = boolean(value); out.append(Let(variable, value)); value = ('var', variable)
             regs[name or a[0]] = value
         if op in ('twllei', 'twlgei', 'tdllei', 'tdlgei', 'twi', 'mflr', 'mtlr', 'nop', 'lwsync', 'sync', 'dcbt'): return
         if op == 'bl':
@@ -1552,6 +1576,20 @@ class Translator:
         return not given or any(max(given) < e <= offset for e in self.escaped)          # a number between the two kinds of register
 
     def direct(self, target, state, out, live, tail=False):
+        if not self.raw: return self.direct_call(target, state, out, live, tail)
+        kept = self.outgoing_words(state)
+        try: return self.direct_call(target, state, out, live, tail)
+        finally:
+            for o in kept: state.stack.pop(o, None)
+
+    def outgoing_words(self, state):
+        """what the frame holds where a call's ninth and later arguments go"""
+        base = state.regs['r1'][1] + 0x50
+        kept = [o for o in self.sizes if base <= o < self.f.frame and o not in state.stack]
+        for o in kept: state.stack[o] = (self.sizes[o], ('ld', self.sizes[o], ('sp', o)))
+        return kept
+
+    def direct_call(self, target, state, out, live, tail=False):
         if target not in self.machine.takes: raise Unsupported(f'calls {target:08X}, which is not known')
         takes = self.machine.takes[target]
         open_from = self.machine.variadic(target)
@@ -1562,7 +1600,7 @@ class Translator:
             source = state.regs['r4']; self.pose = C(0) if source == ('sp', self.f.frame + 0x50) and self.f.address in self.poses() else source         # 0: the one this function was given
             for r in ('r4', 'r5'): self.unread.pop(r, None)
             return
-        if target == MEMORY_COPY and self.handed_over(state): return
+        if target == MEMORY_COPY and not self.raw and self.handed_over(state): return
         args = self.posed(takes, state) if target in self.poses() else self.with_stack(takes, state, target)
         self.finish_call(Call('direct', target, args), state, out, live, tail)
 

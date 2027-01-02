@@ -478,7 +478,9 @@ class System(Family):
                     self.extra[address] = *self.extra[address][:3], ('void', name, parameters, first), self.extra[address][4]; continue
                 if result == 'double' and str(e).endswith('r3 holds nothing known'):          # the number is only what its last call left there
                     self.extra[address] = *self.extra[address][:3], ('void', name, parameters, first), self.extra[address][4]; continue
-                if not m or m[1] in self.forced[address]: raise
+                if not m or m[1] in self.forced[address]:
+                    if self.group != LOOSE or address in write_blocks.RAW_FRAMES: raise
+                    write_blocks.RAW_FRAMES.add(address); continue
                 self.forced[address].add(m[1])
                 self.describe(address)
         raise Unsupported('parameters that do not settle')

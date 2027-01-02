@@ -375,6 +375,14 @@ class Frame:
         return None
 
 
+class RawFrame(Frame):
+    """the whole frame as one piece of memory"""
+    def __init__(self, names, writer, statements, escaped, frame, steps):
+        r = Region(escaped[0], frame - escaped[0] + HOME + 8 * 24)          # with the room for the arguments the caller put on the stack
+        r.name = writer.unique('frame')
+        self.declarations, self.regions, self.steps = [f'OnStack<char[{r.size}]> {r.name};'], [r], {}
+
+
 class Names:
     def __init__(self, known, translator): self.known, self.translator = known, translator
     def stable(self, load): return self.translator.stable(load)
@@ -385,7 +393,7 @@ class Names:
 
     def frame(self, writer, statements):
         self.constants = {}
-        return Frame(self, writer, statements, self.translator.escaped, self.translator.f.frame, self.translator.steps)
+        return (RawFrame if self.translator.raw else Frame)(self, writer, statements, self.translator.escaped, self.translator.f.frame, self.translator.steps)
 
     def parameter_kind(self, call, i):
         if call.kind == 'virtual' and call.owner and self.known.is_block(call.owner) and self.known.method_of(call.owner, call.slot):
@@ -876,6 +884,7 @@ class Family:
         registers = self.registers(parameters, first, cls, static)
         self.known.parameters, self.known.owner = registers, cls
         translator = Translator(self.machine, self.known)
+        translator.raw = address in RAW_FRAMES
         this = 'r4' if first else 'r3'
         wide_arguments = {r for r, (kind, _) in registers.items() if r[0] == 'r' and kind in ('uint64_t', 'int64_t')}
         code = translator.translate(address, {'void': None, 'double': 'f1'}.get(result, 'r3'), {this: ('add', ('arg', this), ('c', base))} if base else {}, wide_arguments)
@@ -883,6 +892,9 @@ class Family:
         widen(code, result == 'uint64_t', self.known.doublewords()[0], self.known.implementations)
         lowest_byte(code)
         return registers, translator, code
+
+
+RAW_FRAMES = set()                     # functions whose stack frame is written as plain memory (Translator.raw)
 
 
 def lowest_byte(code):
